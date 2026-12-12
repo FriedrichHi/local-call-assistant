@@ -1,4 +1,4 @@
-"""Command line: ``lca status | recover | ingest | ingest-dir | process | retry``.
+"""Command line: ``lca status | recover | ingest | ingest-dir | consent | process | retry | delete``.
 
 ``lca transcribe-stdin`` is the server side of homeserver transcription; it
 reads no configuration (see integrations/homeserver_server).
@@ -13,11 +13,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from local_call_assistant.config import Config, config_path, load_config
+from local_call_assistant.consent import ConsentState, confirmed_now
 from local_call_assistant.integrations.claude_cli import claude_handler
 from local_call_assistant.integrations import homeserver_server
 from local_call_assistant.integrations.hermes import analysis_handler
 from local_call_assistant.integrations.homeserver import homeserver_handler
-from local_call_assistant.integrations.obsidian import note_handler
+from local_call_assistant.integrations.obsidian import existing_note, note_handler
 from local_call_assistant.models import PROCESSABLE_STATUSES
 from local_call_assistant.processing import STAGE_ORDER, Pipeline
 from local_call_assistant.storage.ingest import ingest_directory, ingest_file
@@ -40,7 +41,8 @@ def build_pipeline(config: Config) -> Pipeline:
 
 def cmd_status(config: Config, args: argparse.Namespace) -> int:
     spool = RecordingSpool(config.runtime_root)
-    rows = [m.to_dict() for m in spool.iter_manifests()]
+    rows = [{**m.to_dict(), "consent": _consent_dict(spool, m.job_id)}
+            for m in spool.iter_manifests()]
     if args.json:
         print(json.dumps(rows, indent=2))
         return 0
@@ -49,8 +51,54 @@ def cmd_status(config: Config, args: argparse.Namespace) -> int:
     for row in rows:
         stages = " ".join(f"{name}={row['stages'].get(name, {}).get('status', 'pending')}"
                           for name in STAGE_ORDER)
-        print(f"{row['job_id']}  {row['status']:<11} {row['started_at'][:19]}  {stages}")
+        consent = row["consent"]["state"] if row["consent"] else NOT_CONFIRMED
+        print(f"{row['job_id']}  {row['status']:<11} {row['started_at'][:19]}  "
+              f"consent={consent}  {stages}")
+        for note in row["notes"]:
+            print(f"    {note}")
+    for job_id in spool.damaged_jobs():
+        print(f"{job_id}  damaged manifest; its audio, if any, is untouched")
     return 0
+
+
+def _consent_dict(spool: RecordingSpool, job_id: str) -> dict[str, object] | None:
+    consent = spool.consent.get(job_id)
+    return consent.to_dict() if consent else None
+
+
+def cmd_consent(config: Config, args: argparse.Namespace) -> int:
+    spool = RecordingSpool(config.runtime_root)
+    if args.state != ConsentState.WITHDRAWN:
+        spool.confirm_consent(args.job, confirmed_now(ConsentState(args.state), args.remark))
+        print(f"{args.job}: consent recorded ({args.state}); run 'lca process {args.job}'")
+        return 0
+    finished = spool.withdraw_consent(args.job, args.remark)
+    print(f"{args.job}: consent withdrawn; it is not processed any more")
+    print("transcript and analysis are removed" if finished else UNFINISHED_MESSAGE)
+    print(f"the audio is still kept; 'lca delete {args.job} --yes' removes it")
+    _print_kept_notes(config, args.job)
+    return 0 if finished else 1
+
+
+def cmd_delete(config: Config, args: argparse.Namespace) -> int:
+    if not args.yes:
+        print(f"this removes the audio, transcript and analysis of {args.job} for good; "
+              "add --yes to do it", file=sys.stderr)
+        return 2
+    finished = RecordingSpool(config.runtime_root).delete(args.job)
+    print(f"{args.job}: deleted" if finished
+          else f"{args.job}: marked for deletion, but {UNFINISHED_MESSAGE}")
+    _print_kept_notes(config, args.job)
+    return 0 if finished else 1
+
+
+def _print_kept_notes(config: Config, job_id: str) -> None:
+    """Notes belong to the user, so they are named and never removed."""
+    if config.obsidian.inbox is None or not config.obsidian.inbox.is_dir():
+        return
+    note = existing_note(config.obsidian.inbox, job_id)
+    if note is not None:
+        print(f"a note about it is still in your vault: {note}")
 
 
 def cmd_recover(config: Config, args: argparse.Namespace) -> int:
@@ -71,7 +119,11 @@ def cmd_ingest(config: Config, args: argparse.Namespace) -> int:
         results = ingest_directory(spool, Path(args.directory), recursive=args.recursive,
                                    min_age_seconds=min_age)
     else:
-        results = [ingest_file(spool, Path(p), min_age_seconds=min_age) for p in args.paths]
+        if args.state and len(args.paths) != 1:
+            raise ValueError("confirm consent for one recording at a time")
+        results = [ingest_file(spool, Path(p), min_age_seconds=min_age,
+                               consent=confirmed_now(ConsentState(args.state), args.remark)
+                               if args.state else None) for p in args.paths]
     for result in results:
         suffix = f" -> {result.job_id}" if result.job_id else ""
         print(f"{result.outcome:<9} {result.path.name}{suffix}")
@@ -86,11 +138,25 @@ def cmd_process(config: Config, args: argparse.Namespace) -> int:
                             if m.status in PROCESSABLE_STATUSES]
     failed = False
     for job_id in job_ids:
+        if not pipeline.spool.consent.is_confirmed(job_id):
+            pipeline.spool.load(job_id)  # an unknown job is an error, not a held one
+            print(f"{job_id}  held: {_why_held(pipeline.spool, job_id)}")
+            continue
         manifest = pipeline.process(job_id)
+        if not pipeline.spool.consent.is_confirmed(job_id):
+            print(f"{job_id}  stopped: consent was withdrawn")
+            continue
         summary = {name: str(manifest.stage(name).status) for name in STAGE_ORDER}
         failed |= "failed" in summary.values()
         print(f"{job_id}  " + " ".join(f"{k}={v}" for k, v in summary.items()))
     return 1 if failed else 0
+
+
+def _why_held(spool: RecordingSpool, job_id: str) -> str:
+    consent = spool.consent.get(job_id)
+    if consent is None:
+        return HELD_MESSAGE
+    return "it is being deleted" if consent.state is ConsentState.DELETED else "consent was withdrawn"
 
 
 def cmd_retry(config: Config, args: argparse.Namespace) -> int:
@@ -114,6 +180,15 @@ def parser() -> argparse.ArgumentParser:
     for command in (ingest, ingest_dir):
         command.add_argument("--min-age", type=float, default=None,
                              help="skip files modified fewer than this many seconds ago")
+    _add_consent_options(ingest, required=False)
+    consent = sub.add_parser("consent", help="confirm or withdraw consent for a recording")
+    consent.add_argument("job")
+    _add_consent_options(consent, required=True).add_argument(
+        "--withdrawn", dest="state", action="store_const", const=str(ConsentState.WITHDRAWN),
+        help="stop processing and remove the transcript and analysis")
+    delete = sub.add_parser("delete", help="remove a recording and everything made from it")
+    delete.add_argument("job")
+    delete.add_argument("--yes", action="store_true", help="really delete it")
     process = sub.add_parser("process", help="run pending stages")
     process.add_argument("jobs", nargs="*")
     retry = sub.add_parser("retry", help="reset a failed or skipped stage")
@@ -125,9 +200,26 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
+def _add_consent_options(command: argparse.ArgumentParser, *, required: bool):
+    group = command.add_mutually_exclusive_group(required=required)
+    group.add_argument("--everyone-agreed", dest="state", action="store_const",
+                       const=str(ConsentState.EVERYONE_AGREED),
+                       help="everyone who can be heard agreed to the recording")
+    group.add_argument("--only-me", dest="state", action="store_const",
+                       const=str(ConsentState.ONLY_ME), help="nobody else can be heard")
+    command.add_argument("--remark", default="", help="for example who agreed, and how")
+    return group
+
+
+NOT_CONFIRMED = "not-confirmed"
+HELD_MESSAGE = ("consent is not confirmed; if everyone agreed, run "
+                "'lca consent <job> --everyone-agreed'")
+UNFINISHED_MESSAGE = ("not everything could be removed yet: it is still being worked on, or a file "
+                      "is open in another program. Run 'lca recover' afterwards to finish")
 SERVER_COMMAND = "transcribe-stdin"
 COMMANDS = {"status": cmd_status, "recover": cmd_recover, "ingest": cmd_ingest,
-            "ingest-dir": cmd_ingest, "process": cmd_process, "retry": cmd_retry}
+            "ingest-dir": cmd_ingest, "consent": cmd_consent, "process": cmd_process,
+            "retry": cmd_retry, "delete": cmd_delete}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

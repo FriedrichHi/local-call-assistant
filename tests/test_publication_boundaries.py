@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import FakeTranscriber
+from conftest import AGREED, FakeTranscriber
 
 from local_call_assistant.config import HermesConfig, ObsidianConfig, TranscriptionConfig
 from local_call_assistant.integrations import obsidian as obsidian_module
@@ -86,7 +86,7 @@ def test_raw_file_name_is_synced_before_recording_starts(
     synced: list[tuple[Path, list[str]]] = []
     monkeypatch.setattr(spool_module, "fsync_directory",
                         lambda d: synced.append((d, sorted(p.name for p in d.iterdir()))))
-    manifest = spool.start(sample_rate=16_000, channels=1)
+    manifest = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     raw_name = spool.raw_path(manifest.job_id).name
     assert (spool.pending, [raw_name]) in synced
     spool.finalize(manifest.job_id)

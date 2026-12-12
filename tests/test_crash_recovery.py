@@ -16,11 +16,13 @@ LOCK_RELEASE_TIMEOUT_SECONDS = 5.0
 CHILD = f"""
 import sys, time
 from pathlib import Path
+from local_call_assistant.consent import ConsentState, confirmed_now
 from local_call_assistant.recording.session import RecordingSession
 from local_call_assistant.storage.spool import RecordingSpool
 
+AGREED = confirmed_now(ConsentState.EVERYONE_AGREED)
 session = RecordingSession(RecordingSpool(Path(sys.argv[1])))
-session.start(sample_rate=16_000, channels=1)
+session.start(sample_rate=16_000, channels=1, consent=AGREED)
 for index in range(10**9):
     session.write(b"\\x10\\x00" * ({CHUNK_BYTES} // 2))
     if index == {READY_AFTER_CHUNKS} - 1:

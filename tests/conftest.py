@@ -2,9 +2,12 @@ from pathlib import Path
 
 import pytest
 
+from local_call_assistant.consent import ConsentState, confirmed_now
 from local_call_assistant.models import Manifest
 from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.transcription import Segment, Transcript
+
+AGREED = confirmed_now(ConsentState.EVERYONE_AGREED)
 
 
 class FakeTranscriber:
@@ -31,6 +34,6 @@ def spool(tmp_path: Path) -> RecordingSpool:
 
 @pytest.fixture
 def recorded(spool: RecordingSpool) -> Manifest:
-    manifest = spool.start(sample_rate=16_000, channels=1)
+    manifest = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(manifest.job_id, b"\x00\x01" * 16_000)
     return spool.finalize(manifest.job_id)

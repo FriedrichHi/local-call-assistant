@@ -20,6 +20,11 @@ def test_ingest_status_and_process_through_the_cli(
     assert main(["--home", str(home), "status", "--json"]) == 0
     [job] = json.loads(capsys.readouterr().out)
     assert job["status"] == "complete" and job["source_kind"] == "ingest"
+    assert job["consent"] is None
+    # An import waits for consent, which is not a failure.
+    assert main(["--home", str(home), "process"]) == 0
+    assert "held" in capsys.readouterr().out
+    assert main(["--home", str(home), "consent", job["job_id"], "--everyone-agreed"]) == 0
     # Default config: transcription disabled, so processing skips it and succeeds.
     assert main(["--home", str(home), "process"]) == 0
     assert "transcription=skipped" in capsys.readouterr().out

@@ -73,8 +73,9 @@ It copies files and never changes or deletes the originals:
 
 ```powershell
 lca ingest-dir "<recorder output folder>" --recursive
-lca process
 lca status
+lca consent <job> --everyone-agreed   # for each one, if everyone agreed
+lca process
 ```
 
 **Stop or finish every recording in the recorder before running this.** Files

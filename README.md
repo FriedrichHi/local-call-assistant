@@ -16,6 +16,8 @@ The core guarantee is simple: **record locally first; process whenever possible*
   a Hermes API server; off by default.
 - Draft notes written to an Obsidian inbox, never overwriting existing files.
 - Retry and recovery state visible per recording.
+- Consent per recording: without it nothing is recorded or processed, and it can
+  be withdrawn.
 
 Live capture comes from an existing recorder for now; choosing it is the
 [phase 0 test](docs/phase0-recorder-test.md).
@@ -25,11 +27,12 @@ Live capture comes from an existing recorder for now; choosing it is the
 ```bash
 pip install -e ".[transcription]"
 lca ingest-dir "<recorder output folder>" --recursive
+lca status                              # shows the job IDs, held until consent
+lca consent <job> --everyone-agreed     # only if everyone did
 lca process
-lca status
 ```
 
-See [architecture](docs/architecture.md) for the configuration file, runtime
+See [privacy and consent](docs/privacy-and-consent.md) first. See [architecture](docs/architecture.md) for the configuration file, runtime
 folder and guarantees, [transcription](docs/transcription.md) for GPU setup,
 and [homeserver](docs/homeserver.md) for transcribing on another machine.
 
@@ -42,9 +45,11 @@ pytest
 
 ## Privacy and consent
 
-This project is intended for lawful, disclosed recording. Users are responsible
-for obtaining any required consent and complying with applicable law, contracts,
-workplace policy, and platform rules. Recordings, transcripts and notes stay on
+This project is for lawful, disclosed recording. Ask everyone first: the program
+refuses to record or process anything until you confirm that they agreed, but it
+cannot check that, and complying with the law, contracts, workplace policy and
+platform rules stays your responsibility. See
+[privacy and consent](docs/privacy-and-consent.md). Recordings, transcripts and notes stay on
 your machine unless you enable analysis, which sends transcript text (never
 audio) to the service you choose, or homeserver transcription, which sends the
 audio over SSH to a machine you configure.
