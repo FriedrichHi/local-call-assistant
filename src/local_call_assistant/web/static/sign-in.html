@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Local Call Assistant</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/page.css">
+<script src="/static/sign-in.js" defer></script>
+</head>
+<body>
+<main class="narrow">
+  <h1>Local Call Assistant</h1>
+  <form id="sign-in" class="card">
+    <label for="key">Page key</label>
+    <input id="key" type="password" autocomplete="current-password" required>
+    <p class="hint">On the computer that runs this page, the command <code>lca page-key</code> shows it. You stay signed in on this device for 30 days.</p>
+    <button class="primary">Sign in</button>
+    <p id="message" class="message" role="alert"></p>
+  </form>
+</main>
+</body>
+</html>

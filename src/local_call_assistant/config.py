@@ -15,6 +15,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 APP_DIR_NAME = "local-call-assistant"
 CONFIG_FILE_NAME = "config.toml"
@@ -68,6 +69,14 @@ class HomeserverConfig:
 
 
 @dataclass(frozen=True)
+class PageConfig:
+    """The local page (``lca serve``). It always listens on this machine only."""
+    port: int = 8377
+    # The https address of a private-network proxy in front of it, for a phone.
+    public_origin: str | None = None
+
+
+@dataclass(frozen=True)
 class ObsidianConfig:
     inbox: Path | None = None
 
@@ -82,6 +91,7 @@ class Config:
     hermes: HermesConfig = field(default_factory=HermesConfig)
     homeserver: HomeserverConfig = field(default_factory=HomeserverConfig)
     obsidian: ObsidianConfig = field(default_factory=ObsidianConfig)
+    page: PageConfig = field(default_factory=PageConfig)
 
 
 def _require_bool(section: dict[str, Any], name: str) -> None:
@@ -147,6 +157,25 @@ def _homeserver_from(section: dict[str, Any], transcription: TranscriptionConfig
     return config
 
 
+def _page_from(section: dict[str, Any]) -> PageConfig:
+    unknown = set(section) - {"port", "public_origin"}
+    if unknown:
+        raise ValueError(f"unknown [page] settings: {', '.join(sorted(unknown))}")
+    port = section.get("port", PageConfig.port)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError("[page] port must be a number from 1024 to 65535")
+    origin = section.get("public_origin")
+    if origin is not None and (not isinstance(origin, str) or not _is_https_origin(origin)):
+        raise ValueError("[page] public_origin must look like \"https://name.example\", "
+                         "in lower case and without a path")
+    return PageConfig(port=port, public_origin=origin)
+
+
+def _is_https_origin(text: str) -> bool:
+    return (re.fullmatch(r"https://[a-z0-9.-]+(:[0-9]{1,5})?", text) is not None
+            and not text.endswith(":443") and bool(urlsplit(text).hostname))
+
+
 def _check_remote_transcription(transcription: TranscriptionConfig) -> None:
     # The server accepts plain model names only: no local paths or repository IDs.
     if not WHISPER_MODEL_PATTERN.fullmatch(str(transcription.model)):
@@ -207,4 +236,5 @@ def _from_dict(root: Path, data: dict[str, Any]) -> Config:
         hermes=hermes,
         homeserver=homeserver,
         obsidian=ObsidianConfig(inbox=Path(inbox).expanduser() if inbox else None),
+        page=_page_from(data.get("page", {})),
     )

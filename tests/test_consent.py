@@ -542,6 +542,9 @@ def test_clean_up_that_fails_is_not_reported_as_done(
     if command[0] == "consent":
         assert lca("consent", recorded.job_id, "--everyone-agreed") == 2
         assert "not finished" in capsys.readouterr().err
+    capsys.readouterr()
+    assert lca("recover") == 1  # says so for as long as it is not finished
+    assert "not everything could be removed yet" in capsys.readouterr().out
     monkeypatch.undo()
     assert lca("recover") == 0
     _assert_gone(spool, recorded.job_id, "withdraw" if command[0] == "consent" else "delete")

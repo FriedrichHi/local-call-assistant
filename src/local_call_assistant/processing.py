@@ -133,6 +133,10 @@ class Pipeline:
             self.spool.save(manifest)
             return manifest
 
+    def has_work(self, manifest: Manifest) -> bool:
+        """Whether process() would run a stage now."""
+        return any(self._ready(manifest, name) for name in STAGE_ORDER)
+
     def _ready(self, manifest: Manifest, name: str) -> bool:
         stage = manifest.stage(name)
         if stage.status in {StageStatus.DONE, StageStatus.SKIPPED, StageStatus.RUNNING}:

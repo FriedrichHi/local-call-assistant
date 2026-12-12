@@ -195,8 +195,12 @@ class RecordingSpool:
 
     def delete(self, job_id: str) -> bool:
         """Delete a recording and everything made from it. Returns whether all of it is gone."""
-        self.consent.mark_deleted(job_id, self._audio_checksums(job_id))
+        self.mark_deleted(job_id)
         return self._clean_up(job_id)
+
+    def mark_deleted(self, job_id: str) -> None:
+        """Only the mark: nothing may use the job from now on. delete() does the rest."""
+        self.consent.mark_deleted(job_id, self._audio_checksums(job_id))
 
     def _audio_checksums(self, job_id: str) -> tuple[str, ...]:
         self._require_job(job_id)
@@ -286,6 +290,10 @@ class RecordingSpool:
                 return self._seal(manifest, JobStatus.INTERRUPTED)
             self._reconcile_sealed(manifest)
             return None
+
+    def unfinished_clean_ups(self) -> list[str]:
+        """Withdrawn or deleted jobs of which something is still there."""
+        return [job_id for job_id in self.consent.job_ids() if not is_clean(self, job_id)]
 
     def _finish_marked_jobs(self) -> None:
         for job_id in self.consent.job_ids():
