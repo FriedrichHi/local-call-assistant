@@ -261,6 +261,27 @@ Fails if any of these is untrue:
 - **on the phone, by Fred:** one in-person recording goes from the recorder app
   to a transcript
 
+### Stage 5: summaries without surnames
+
+Added after decision 4. Before text goes to Claude or Hermes, a small model on this
+computer finds names, and rules find contact details. People keep their first name;
+surnames, email addresses, phone numbers and postal addresses go. The list of what
+was replaced stays on this computer. Each recording can be left out, and the page
+shows the exact text that was sent.
+
+Fails if any of these is untrue:
+
+- the text that the service receives is exactly the cleaned text, and it is kept for
+  the user to read
+- without the name model, or when it does not work on this computer, nothing is sent
+- how many surnames and contact details get through is measured on made-up German,
+  English and Portuguese text that was not used to write the rules, and the guide
+  says that number and that the text is not anonymous
+- a recording whose owner was not asked, or said no, is never sent, also when the
+  answer changes while the text is being prepared
+- switching the summary off removes it, the sent copy and the list, stops a running
+  call to the service, and lets the rest of the processing go on
+
 ### Later, not in this plan
 
 Recording directly in the phone's browser (consent would come first, but a locked
@@ -277,8 +298,9 @@ Linux and macOS capture, a native phone app, automatic deletion after a set time
 
 ## Review
 
-Every stage: GLM 5.3 (Z.ai) reviews the final diff, because Claude writes the
-code. This plan also gets a second, separate Claude review. Findings and what
+Every stage: a reviewer from another model family reviews the final diff, because
+Claude writes the code: GLM 5.3, first on Z.ai and then through OpenRouter; from
+stage 5 on Codex first, if it is available. This plan also gets a second, separate Claude review. Findings and what
 was done about them go in the pull request.
 
 First round on this plan: both reviewers asked for changes. Adopted: the separate
@@ -291,18 +313,19 @@ and confirming again after a withdrawal were corrected. Not adopted: keeping man
 recordings without asking) and showing the consent sentence in one language only
 (both languages are needed for real calls).
 
-## Decisions for Fred
+## Decisions (answered by Fred, 2026-12-12)
 
-1. **Build the laptop recorder into this program (stage 3), or finish the
-   Meetily test first?** On 2026-10-17 and again on 2026-11-15 the choice was to
-   test Meetily and LocalScribe first, with an own recorder as the fallback.
-   Recommended now: build it in. No test results are recorded yet, Meetily cannot
-   ask for consent before it records, and its files need a second step. Importing
-   from other recorders keeps working either way.
-2. **May the always-on machine run the page for the phone?** It needs one
-   background service and one proxy rule, limited to the private network.
-   Nothing is set up until this is answered.
-3. **On the phone: use its recorder app and then upload (planned), or record in
-   the page?** Recommended: start with the upload.
-4. **Should Claude summaries be on by default?** They send the transcript text to
-   Anthropic. Recommended: leave them off until the transcripts are good.
+1. **Build the laptop recorder into this program, or finish the Meetily test first?**
+   Build it in. On 2026-10-17 and 2026-11-15 the choice had been to test Meetily and
+   LocalScribe first. Reasons for the change: no test results were recorded, Meetily
+   cannot ask for consent before it records, and its files need a second step.
+   Importing from other recorders keeps working.
+2. **May the always-on machine run the page for the phone?** Yes: on the private
+   network only, on its own port. It is set up after the merge.
+3. **On the phone: use its recorder app and then upload, or record in the page?**
+   The recorder app, then upload.
+4. **Claude summaries?** On, but de-identified: first names only, and surnames, email
+   addresses, phone numbers and postal addresses removed before anything is sent; the
+   mapping stays local; each recording can be left out. See stage 5. The program's own
+   default stays off, because other people use it too; the machines this plan is for
+   switch it on in their configuration.
