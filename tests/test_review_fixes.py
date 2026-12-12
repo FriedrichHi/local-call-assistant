@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from conftest import FakeTranscriber
+from conftest import AGREED, FakeTranscriber
 
 from local_call_assistant.config import HermesConfig, ObsidianConfig, TranscriptionConfig
 from local_call_assistant.integrations.hermes import HermesError, analyse, analysis_handler
@@ -38,7 +38,7 @@ def _pipeline(spool: RecordingSpool, inbox: Path | None = None) -> Pipeline:
 
 def _sealed_with_raw_retained(spool: RecordingSpool) -> Manifest:
     """Manifest marked complete, but the raw backup was never removed."""
-    manifest = spool.start(sample_rate=16_000, channels=1)
+    manifest = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(manifest.job_id, b"\x07\x00" * 40)
     spool._close(manifest.job_id)
     spool_module._build_wav(spool.raw_path(manifest.job_id), spool.path_of(manifest), manifest)
@@ -78,7 +78,7 @@ def test_lock_files_are_kept_after_sealing(spool: RecordingSpool, recorded: Mani
 
 def test_finalize_keeps_its_lock_while_sealing(
         spool: RecordingSpool, monkeypatch: pytest.MonkeyPatch) -> None:
-    manifest = spool.start(sample_rate=16_000, channels=1)
+    manifest = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(manifest.job_id, b"\x01\x00" * 30)
     real_build = spool_module._build_wav
     observed: list[list[Manifest]] = []
@@ -95,7 +95,7 @@ def test_finalize_keeps_its_lock_while_sealing(
 
 def test_failed_close_still_releases_the_lock(
         spool: RecordingSpool, monkeypatch: pytest.MonkeyPatch) -> None:
-    manifest = spool.start(sample_rate=16_000, channels=1)
+    manifest = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(manifest.job_id, b"\x01\x00" * 30)
 
     def failing_fsync(descriptor: int) -> None:
@@ -181,7 +181,7 @@ def test_create_new_text_leaves_no_temp_files(tmp_path: Path) -> None:
 
 def test_note_is_found_again_under_another_name(recorded: Manifest, tmp_path: Path) -> None:
     # Same job written earlier under a stem from another time zone.
-    text = render_note(recorded, [Segment(0, 1, "x")], None, Path("t.json"))
+    text = render_note(recorded, [Segment(0, 1, "x")], None, Path("t.json"), AGREED)
     earlier = tmp_path / f"2026-01-01 0000 call {recorded.job_id[:8]}.md"
     earlier.write_text(text, encoding="utf-8")
     assert write_note(tmp_path, recorded, text) == earlier

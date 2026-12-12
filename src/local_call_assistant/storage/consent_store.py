@@ -1,0 +1,115 @@
+"""The consent files: ``consent/<job id>.json``, one per job (see consent.py)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from local_call_assistant.consent import Consent, ConsentError, ConsentState, clean_remark
+from local_call_assistant.models import JOB_ID, utc_now
+from local_call_assistant.storage.atomic import atomic_write_text, read_shared_text
+from local_call_assistant.storage.filelock import JobLock, acquire_within
+
+LOCK_WAIT_SECONDS = 5.0
+
+logger = logging.getLogger(__name__)
+
+
+class ConsentStore:
+    def __init__(self, directory: Path, locks: Path) -> None:
+        self.directory = directory
+        self.locks = locks
+        directory.mkdir(parents=True, exist_ok=True)
+
+    def path(self, job_id: str) -> Path:
+        if not JOB_ID.fullmatch(job_id):
+            raise KeyError(f"unknown job: {job_id}")
+        return self.directory / f"{job_id}.json"
+
+    def get(self, job_id: str) -> Consent | None:
+        path = self.path(job_id)
+        try:
+            return Consent.from_dict(json.loads(read_shared_text(path)))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            # Fails closed: unreadable consent is no consent.
+            logger.warning("consent file of job %s cannot be read (%s); treated as not confirmed",
+                           job_id, type(error).__name__)
+            return None
+
+    def is_confirmed(self, job_id: str) -> bool:
+        consent = self.get(job_id)
+        return consent is not None and consent.confirmed
+
+    def is_marked(self, job_id: str) -> bool:
+        """Whether consent was taken back. An unreadable file does not say that, so it
+        blocks processing but does not cut off a recording that is running."""
+        consent = self.get(job_id)
+        return consent is not None and not consent.confirmed
+
+    def job_ids(self) -> list[str]:
+        return [p.stem for p in sorted(self.directory.glob("*.json")) if JOB_ID.fullmatch(p.stem)]
+
+    def confirm(self, job_id: str, consent: Consent, *,
+                replacing: Consent | None = None) -> None:
+        """Record a confirmation.
+
+        A withdrawal is replaced only if it is ``replacing``, the one the caller has
+        finished cleaning up after (RecordingSpool.confirm_consent). One that
+        arrived since then stays.
+        """
+        if not consent.confirmed:
+            raise ConsentError(f"{consent.state} is not a confirmation")
+        with self._locked(job_id):
+            current = self.get(job_id)
+            if current is not None and current.state is ConsentState.DELETED:
+                raise ConsentError(f"job {job_id} was deleted")
+            if (current is not None and current.state is ConsentState.WITHDRAWN
+                    and current != replacing):
+                raise ConsentError(f"consent for job {job_id} was just withdrawn")
+            self._write(job_id, consent)
+
+    def withdraw(self, job_id: str, remark: str = "") -> None:
+        with self._locked(job_id):
+            current = self.get(job_id)
+            if current is not None and current.state is ConsentState.DELETED:
+                return  # the stronger mark stays
+            self._write(job_id, Consent(ConsentState.WITHDRAWN, utc_now(), clean_remark(remark)))
+
+    def mark_deleted(self, job_id: str, audio_sha256: tuple[str, ...]) -> None:
+        with self._locked(job_id):
+            current = self.get(job_id)
+            if current is not None and current.state is ConsentState.DELETED:
+                audio_sha256 = tuple(dict.fromkeys(current.audio_sha256 + audio_sha256))
+            self._write(job_id, Consent(ConsentState.DELETED, utc_now(), audio_sha256=audio_sha256))
+
+    def find_deleted(self, sha256: str) -> str | None:
+        """The job whose deleted audio had this checksum, if any."""
+        for job_id in self.job_ids():
+            consent = self.get(job_id)
+            if (consent is not None and consent.state is ConsentState.DELETED
+                    and sha256 in consent.audio_sha256):
+                return job_id
+        return None
+
+    def _write(self, job_id: str, consent: Consent) -> None:
+        atomic_write_text(self.path(job_id), json.dumps(consent.to_dict(), indent=2) + "\n")
+
+    @contextmanager
+    def _locked(self, job_id: str) -> Iterator[None]:
+        """Serialises changes to one job's consent, so a deletion cannot be overwritten.
+
+        Separate from the job lock, which a worker may hold for an hour.
+        """
+        self.path(job_id)  # validates the ID before it becomes a file name
+        lock = JobLock(self.locks / f"{job_id}.consent.lock")
+        if not acquire_within(lock, LOCK_WAIT_SECONDS):
+            raise ConsentError(f"the consent of job {job_id} is being changed; try again")
+        try:
+            yield
+        finally:
+            lock.release()

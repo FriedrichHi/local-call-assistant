@@ -6,12 +6,17 @@ moved or restored without rewriting every manifest.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any
 
-MANIFEST_SCHEMA_VERSION = 1
+JOB_ID = re.compile(r"[0-9a-f]{32}")
+# 2: consent is recorded beside the manifest (see consent.py). The fields are the
+# same; the new number makes versions that never check consent refuse the job.
+MANIFEST_SCHEMA_VERSION = 2
+READABLE_SCHEMA_VERSIONS = frozenset({1, 2})
 
 
 def utc_now() -> str:
@@ -105,7 +110,7 @@ class Manifest:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Manifest:
         version = data.get("schema_version")
-        if version != MANIFEST_SCHEMA_VERSION:
+        if version not in READABLE_SCHEMA_VERSIONS:
             raise ValueError(f"unsupported manifest schema version: {version!r}")
         return cls(
             job_id=str(data["job_id"]), status=JobStatus(data["status"]),

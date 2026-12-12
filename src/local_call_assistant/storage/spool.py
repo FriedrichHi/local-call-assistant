@@ -11,35 +11,60 @@ Ordering rules that keep audio safe across a crash at any point:
    between any two steps leaves the raw file, so recovery can rebuild the WAV.
 4. Recovery takes the job lock first, never replaces an existing WAV with an
    empty one, and also finishes seals interrupted after the manifest update.
+
+Consent: no recording starts without it, and whoever holds a job lock applies a
+withdrawal or deletion before letting go (see consent.py and cleanup.py).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import time
 import uuid
 import wave
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import IO
 
+from local_call_assistant.consent import Consent, ConsentError, ConsentState
 from local_call_assistant.models import (
-    JobStatus, LIVE_STATUSES, Manifest, utc_now,
+    JOB_ID, JobStatus, LIVE_STATUSES, Manifest, utc_now,
 )
-from local_call_assistant.storage.atomic import atomic_write_text, fsync_directory
-from local_call_assistant.storage.filelock import JobLock
+from local_call_assistant.storage.atomic import atomic_write_text, fsync_directory, read_shared_text
+from local_call_assistant.storage.cleanup import adopt_stray_audio, apply_marks, is_clean
+from local_call_assistant.storage.consent_store import LOCK_WAIT_SECONDS, ConsentStore
+from local_call_assistant.storage.filelock import JobLock, acquire_within
 
 SAMPLE_WIDTH_BYTES = 2
 FSYNC_INTERVAL_SECONDS = 1.0
 COPY_CHUNK_BYTES = 1024 * 1024
 AUDIO_NAME = re.compile(r"(?P<job>[0-9a-f]{32})\.[a-z0-9]{1,5}")
 
+logger = logging.getLogger(__name__)
+
+
+# What reading a damaged or foreign manifest can raise.
+MANIFEST_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError)
+
 
 class SpoolError(RuntimeError):
     pass
+
+
+def _known_shape(job_id: str) -> str:
+    """Refuse anything but a job ID before it becomes part of a path."""
+    if JOB_ID.fullmatch(job_id) is None:
+        raise KeyError(f"unknown job: {job_id}")
+    return job_id
+
+
+def _read_manifest(path: Path) -> Manifest:
+    return Manifest.from_dict(json.loads(read_shared_text(path)))
 
 
 class RecordingSpool:
@@ -51,6 +76,7 @@ class RecordingSpool:
         self.locks = root / "locks"
         for directory in (self.pending, self.completed, self.manifests, self.locks):
             directory.mkdir(parents=True, exist_ok=True)
+        self.consent = ConsentStore(root / "consent", self.locks)
         for directory in (root / "recordings", root, root.parent):
             fsync_directory(directory)
         self._open: dict[str, _OpenRecording] = {}
@@ -84,17 +110,107 @@ class RecordingSpool:
             raise SpoolError(f"job {manifest.job_id}: audio file is not inside the spool")
         return path
 
+    @staticmethod
+    def is_job_id(text: str) -> bool:
+        return JOB_ID.fullmatch(text) is not None
+
     def raw_path(self, job_id: str) -> Path:
-        return self.pending / f"{job_id}.raw"
+        return self.pending / f"{_known_shape(job_id)}.raw"
 
     def manifest_path(self, job_id: str) -> Path:
-        return self.manifests / f"{job_id}.json"
+        return self.manifests / f"{_known_shape(job_id)}.json"
 
     def lock_path(self, job_id: str) -> Path:
-        return self.locks / f"{job_id}.lock"
+        return self.locks / f"{_known_shape(job_id)}.lock"
+
+    # ----- job lock ----------------------------------------------------
+    @contextmanager
+    def job(self, job_id: str, wait_seconds: float = 0.0) -> Iterator[bool]:
+        """Hold the job lock (yields False if another process has it).
+
+        On the way out, after everything the holder wrote, a withdrawal or
+        deletion is applied. Every change to a job goes through here or through
+        a recording, which does the same.
+        """
+        lock = JobLock(self.lock_path(job_id))
+        if not acquire_within(lock, wait_seconds):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            self._apply_marks_and_release(job_id, lock)
+
+    def _apply_marks_and_release(self, job_id: str, lock: JobLock) -> None:
+        try:
+            apply_marks(self, job_id)
+        except Exception as error:
+            # A file that is open elsewhere on Windows, or a damaged manifest.
+            # Never raised from here: it would hide the caller's own result or
+            # stop the recovery of other jobs. The mark stays, processing stays
+            # blocked, callers check is_clean, and the next start tries again.
+            logger.warning("job %s: clean-up is not finished (%s); it continues on the next start",
+                           job_id, type(error).__name__)
+        finally:
+            lock.release()
+
+    # ----- consent -----------------------------------------------------
+    def confirm_consent(self, job_id: str, consent: Consent) -> None:
+        """Record a fresh confirmation for a finished or imported recording."""
+        self.load(job_id)
+        previous = self.consent.get(job_id)
+        if previous is None or previous.state is not ConsentState.WITHDRAWN:
+            self.consent.confirm(job_id, consent)
+            return
+        # After a withdrawal: only once nothing works on the job any more and
+        # its results are gone. Otherwise a worker that is still running could
+        # see the new consent and keep a result from before the withdrawal.
+        lock = JobLock(self.lock_path(job_id))
+        if not acquire_within(lock, LOCK_WAIT_SECONDS):
+            raise ConsentError(f"job {job_id} is still busy; try again when it has stopped")
+        try:
+            try:
+                apply_marks(self, job_id)
+            except OSError:
+                raise ConsentError(f"clean-up after the withdrawal of job {job_id} is not "
+                                   "finished; close the file if it is open elsewhere") from None
+            self.consent.confirm(job_id, consent, replacing=previous)
+        finally:
+            lock.release()
+
+    def withdraw_consent(self, job_id: str, remark: str = "") -> bool:
+        """Stop all use of a recording.
+
+        Returns whether its transcript and analysis are gone. If not, a worker or
+        another program still has them; the next recovery removes them.
+        """
+        self._require_job(job_id)
+        self.consent.withdraw(job_id, remark)
+        return self._clean_up(job_id)
+
+    def _clean_up(self, job_id: str) -> bool:
+        with self.job(job_id, LOCK_WAIT_SECONDS) as owned:
+            pass  # leaving applies the mark
+        return owned and is_clean(self, job_id)
+
+    def delete(self, job_id: str) -> bool:
+        """Delete a recording and everything made from it. Returns whether all of it is gone."""
+        self.consent.mark_deleted(job_id, self._audio_checksums(job_id))
+        return self._clean_up(job_id)
+
+    def _audio_checksums(self, job_id: str) -> tuple[str, ...]:
+        self._require_job(job_id)
+        try:
+            manifest = self.load(job_id)
+        except MANIFEST_ERRORS:  # damaged: it must still be possible to delete it
+            return tuple(sha256_of(p) for p in self.completed.glob(f"{job_id}.*"))
+        found = (manifest.sha256, manifest.source.get("original_sha256"))
+        return tuple(dict.fromkeys(str(s) for s in found if s))
 
     # ----- recording ---------------------------------------------------
-    def start(self, *, sample_rate: int, channels: int) -> Manifest:
+    def start(self, *, sample_rate: int, channels: int, consent: Consent) -> Manifest:
+        if not isinstance(consent, Consent) or not consent.confirmed:
+            raise ConsentError("a recording cannot start before consent is confirmed")
         if sample_rate <= 0 or channels <= 0:
             raise ValueError("sample_rate and channels must be positive")
         job_id = uuid.uuid4().hex
@@ -107,6 +223,7 @@ class RecordingSpool:
                 started_at=utc_now(), sample_rate=sample_rate, channels=channels,
                 audio_file=f"recordings/completed/{job_id}.wav",
             )
+            self.consent.confirm(job_id, consent)  # durable before anything is recorded
             self.save(manifest)
             handle = self.raw_path(job_id).open("ab")
             fsync_directory(self.pending)  # the raw file's name must survive a power cut
@@ -120,6 +237,8 @@ class RecordingSpool:
         recording = self._open.get(job_id)
         if recording is None:
             raise ValueError("recording is not recording")
+        if recording.sync_is_due() and self.consent.is_marked(job_id):
+            raise ConsentError("consent was withdrawn; the recording has to stop")
         if data:
             recording.write(data)
 
@@ -132,31 +251,48 @@ class RecordingSpool:
             recording.close_file()  # the lock stays held until sealing is done
             return self._seal(manifest, JobStatus.COMPLETE)
         finally:
-            recording.lock.release()
+            self._apply_marks_and_release(job_id, recording.lock)
 
     # ----- recovery ----------------------------------------------------
     def recover_incomplete(self) -> list[Manifest]:
         """Seal recordings whose owning process is gone; finish interrupted seals.
 
         Each job is handled only while holding its lock, so a live recorder,
-        a finalizer or another recoverer is never raced.
+        a finalizer or another recoverer is never raced. A job that cannot be
+        recovered is reported and does not stop the others.
         """
+        self._finish_marked_jobs()
+        adopt_stray_audio(self, sha256_of)
         recovered = []
         for candidate in self.iter_manifests():
             if candidate.job_id in self._open or not self._may_need_recovery(candidate):
                 continue
-            lock = JobLock(self.lock_path(candidate.job_id))
-            if not lock.acquire():
-                continue  # owned by a live process
             try:
-                manifest = self.load(candidate.job_id)  # re-read under the lock
-                if manifest.status in LIVE_STATUSES:
-                    recovered.append(self._seal(manifest, JobStatus.INTERRUPTED))
-                else:
-                    self._reconcile_sealed(manifest)
-            finally:
-                lock.release()
+                manifest = self._recover(candidate.job_id)
+            except Exception as error:  # one bad recording must not hide the others
+                logger.warning("job %s cannot be recovered: %s: %s", candidate.job_id,
+                               type(error).__name__, error)
+            else:
+                if manifest is not None:
+                    recovered.append(manifest)
         return recovered
+
+    def _recover(self, job_id: str) -> Manifest | None:
+        with self.job(job_id) as owned:
+            if not owned or not self.manifest_path(job_id).exists():
+                return None  # owned by a live process, or deleted by one just now
+            manifest = self.load(job_id)  # re-read under the lock
+            if manifest.status in LIVE_STATUSES:
+                return self._seal(manifest, JobStatus.INTERRUPTED)
+            self._reconcile_sealed(manifest)
+            return None
+
+    def _finish_marked_jobs(self) -> None:
+        for job_id in self.consent.job_ids():
+            consent = self.consent.get(job_id)
+            if consent is not None and not consent.confirmed and job_id not in self._open:
+                with self.job(job_id):
+                    pass  # taking and releasing the lock applies the mark
 
     def _may_need_recovery(self, manifest: Manifest) -> bool:
         return manifest.status in LIVE_STATUSES or self.raw_path(manifest.job_id).exists()
@@ -199,15 +335,40 @@ class RecordingSpool:
         text = json.dumps(manifest.to_dict(), indent=2) + "\n"
         atomic_write_text(self.manifest_path(manifest.job_id), text)
 
-    def load(self, job_id: str) -> Manifest:
+    def _require_job(self, job_id: str) -> Path:
         path = self.manifest_path(job_id)
         if not path.exists():
-            raise KeyError(f"unknown job: {job_id}")
-        return Manifest.from_dict(json.loads(path.read_text(encoding="utf-8")))
+            consent = self.consent.get(job_id)
+            deleted = consent is not None and consent.state is ConsentState.DELETED
+            raise KeyError(f"job {job_id} was deleted" if deleted else f"unknown job: {job_id}")
+        return path
+
+    def load(self, job_id: str) -> Manifest:
+        path = self._require_job(job_id)
+        return _read_manifest(path)
 
     def iter_manifests(self) -> Iterator[Manifest]:
+        """Every readable manifest. Damaged ones are reported, see damaged_jobs."""
         for path in sorted(self.manifests.glob("*.json")):
-            yield Manifest.from_dict(json.loads(path.read_text(encoding="utf-8")))
+            try:
+                manifest = _read_manifest(path)
+            except FileNotFoundError:
+                continue  # deleted while listing
+            except MANIFEST_ERRORS as error:
+                logger.warning("manifest %s cannot be read: %s", path.name, type(error).__name__)
+            else:
+                yield manifest
+
+    def damaged_jobs(self) -> list[str]:
+        damaged = []
+        for path in sorted(self.manifests.glob("*.json")):
+            try:
+                _read_manifest(path)
+            except FileNotFoundError:
+                continue
+            except MANIFEST_ERRORS:
+                damaged.append(path.stem)
+        return damaged
 
     def _close(self, job_id: str) -> None:
         recording = self._open.pop(job_id, None)
@@ -224,13 +385,15 @@ class _OpenRecording:
         self.lock = lock
         self._last_sync = time.monotonic()
 
+    def sync_is_due(self) -> bool:
+        return time.monotonic() - self._last_sync >= FSYNC_INTERVAL_SECONDS
+
     def write(self, data: bytes) -> None:
         self.handle.write(data)
         self.handle.flush()
-        now = time.monotonic()
-        if now - self._last_sync >= FSYNC_INTERVAL_SECONDS:
+        if self.sync_is_due():
             os.fsync(self.handle.fileno())
-            self._last_sync = now
+            self._last_sync = time.monotonic()
 
     def close_file(self) -> None:
         try:

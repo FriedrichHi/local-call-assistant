@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from local_call_assistant.consent import Consent
 from local_call_assistant.domain import RecordingState, can_transition
 from local_call_assistant.models import Manifest
 from local_call_assistant.storage.spool import RecordingSpool
@@ -11,9 +12,10 @@ class RecordingSession:
         self.state = RecordingState.READY
         self._manifest: Manifest | None = None
 
-    def start(self, *, sample_rate: int, channels: int) -> None:
+    def start(self, *, sample_rate: int, channels: int, consent: Consent) -> None:
         self._require(RecordingState.RECORDING)
-        self._manifest = self.spool.start(sample_rate=sample_rate, channels=channels)
+        self._manifest = self.spool.start(sample_rate=sample_rate, channels=channels,
+                                          consent=consent)
         self.state = RecordingState.RECORDING
 
     def write(self, data: bytes) -> None:

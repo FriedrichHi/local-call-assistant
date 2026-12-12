@@ -1,13 +1,45 @@
-"""Durable file writes: unique temp file, fsync, rename, then sync the directory."""
+"""Durable file writes: unique temp file, fsync, rename, then sync the directory.
+
+Windows refuses to replace a file that someone has open, and to open one that is
+being replaced. Both last only moments, so readers and writers of files that are
+polled while they change wait for each other briefly.
+"""
 
 from __future__ import annotations
 
 import errno
 import os
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 _UNSUPPORTED_DIRECTORY_FSYNC = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EBADF})
+SHARING_WAIT_SECONDS = 2.0
+SHARING_POLL_SECONDS = 0.01
+
+T = TypeVar("T")
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def wait_out_sharing(operation: Callable[[], T]) -> T:
+    """Run a file operation, retrying briefly while Windows says the file is in use."""
+    deadline = time.monotonic() + SHARING_WAIT_SECONDS
+    while True:
+        try:
+            return operation()
+        except PermissionError:
+            if not _is_windows() or time.monotonic() >= deadline:
+                raise
+            time.sleep(SHARING_POLL_SECONDS)
+
+
+def read_shared_text(path: Path) -> str:
+    return wait_out_sharing(lambda: path.read_text(encoding="utf-8"))
 
 
 def fsync_directory(directory: Path) -> None:
@@ -29,7 +61,7 @@ def fsync_directory(directory: Path) -> None:
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     temporary = _stage(path, data)
     try:
-        os.replace(temporary, path)
+        wait_out_sharing(lambda: os.replace(temporary, path))
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise

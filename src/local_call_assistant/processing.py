@@ -3,20 +3,22 @@
 Stages: transcription -> analysis -> note. A stage only reads the spooled
 audio (whose checksum is verified first) and writes its own outputs, so a
 failure anywhere leaves the recording untouched and the stage retryable.
+
+No stage runs without confirmed consent. It is read again before every stage,
+and a withdrawal during a stage is applied when the job lock is released.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from local_call_assistant.consent import Consent, ConsentError
 from local_call_assistant.models import (
     Attempt, Manifest, PROCESSABLE_STATUSES, Stage, StageStatus, utc_now,
 )
-from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool, sha256_of
 
 STAGE_ORDER = ("transcription", "analysis", "note")
@@ -33,6 +35,13 @@ class StageContext:
     spool: RecordingSpool
     manifest: Manifest
     audio_path: Path
+
+    def require_consent(self) -> Consent:
+        """Consent as it is right now. For a step that cannot be undone afterwards."""
+        consent = self.spool.consent.get(self.manifest.job_id)
+        if consent is None or not consent.confirmed:
+            raise ConsentError("consent is not confirmed")
+        return consent
 
 
 # A handler returns the outputs to record, or raises StageSkipped / any error.
@@ -68,7 +77,7 @@ class Pipeline:
         for candidate in self.spool.iter_manifests():
             if not any(s.status is StageStatus.RUNNING for s in candidate.stages.values()):
                 continue
-            with _job_lock(self.spool, candidate.job_id) as owned:
+            with self.spool.job(candidate.job_id) as owned:
                 if not owned:
                     continue
                 manifest = self.spool.load(candidate.job_id)
@@ -81,12 +90,18 @@ class Pipeline:
         return touched
 
     def process(self, job_id: str) -> Manifest:
-        """Run every ready stage of one job. A job busy elsewhere is returned unchanged."""
-        with _job_lock(self.spool, job_id) as owned:
+        """Run every ready stage of one job.
+
+        A job that is busy elsewhere, or whose consent is not confirmed, is
+        returned unchanged.
+        """
+        with self.spool.job(job_id) as owned:
             manifest = self.spool.load(job_id)
             if not owned or manifest.status not in PROCESSABLE_STATUSES:
                 return manifest
             for name in STAGE_ORDER:
+                if not self.spool.consent.is_confirmed(job_id):
+                    break
                 if self._ready(manifest, name) and not self._run_stage(manifest, name):
                     break
             return manifest
@@ -95,7 +110,7 @@ class Pipeline:
         """Reset a failed or skipped stage. Refused when it would leave outputs stale."""
         if stage_name not in STAGE_ORDER:
             raise ValueError(f"unknown stage: {stage_name}")
-        with _job_lock(self.spool, job_id) as owned:
+        with self.spool.job(job_id) as owned:
             if not owned:
                 raise ValueError(f"job {job_id} is busy in another process")
             manifest = self.spool.load(job_id)
@@ -160,17 +175,6 @@ def _verify_audio(audio_path: Path, manifest: Manifest) -> None:
     if not matches:
         raise AudioVerificationError("spooled audio does not match its recorded checksum; "
                                      "not processing it")
-
-
-@contextmanager
-def _job_lock(spool: RecordingSpool, job_id: str) -> Iterator[bool]:
-    lock = JobLock(spool.lock_path(job_id))
-    owned = lock.acquire()
-    try:
-        yield owned
-    finally:
-        if owned:
-            lock.release()
 
 
 def _finish(stage: Stage, status: StageStatus, outcome: str, error: str | None,

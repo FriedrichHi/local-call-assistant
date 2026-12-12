@@ -7,12 +7,14 @@ again.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from local_call_assistant.config import ObsidianConfig
+from local_call_assistant.consent import Consent
 from local_call_assistant.models import Manifest, StageStatus
 from local_call_assistant.processing import StageContext, StageSkipped
 from local_call_assistant.storage.atomic import create_new_text, fsync_directory
@@ -28,12 +30,17 @@ NO_ANALYSIS = "_No analysis yet. Analysis is disabled or has not run._"
 
 
 def render_note(manifest: Manifest, segments: list[Segment], analysis: str | None,
-                transcript_path: Path) -> str:
+                transcript_path: Path, consent: Consent) -> str:
     frontmatter = "\n".join([
         "---", "type: call-note", "status: draft",
         f"job_id: {manifest.job_id}", f"recorded_at: {manifest.started_at}",
         f"recording_sha256: {manifest.sha256}", f"source: {manifest.source_kind}",
-        f"transcript: \"{transcript_path.as_posix()}\"", "---",
+        f"transcript: \"{transcript_path.as_posix()}\"",
+        f"consent: {consent.state}",
+        # A JSON string is also a valid YAML one, whatever the file contained.
+        f"consent_confirmed_at: {json.dumps(consent.at)}",
+        *([f"consent_remark: {json.dumps(consent.remark, ensure_ascii=False)}"]
+          if consent.remark else []), "---",
     ])
     lines = [f"- [{_clock(s.start)}] {s.text.strip()}" for s in segments]
     return "\n".join([
@@ -46,7 +53,7 @@ def render_note(manifest: Manifest, segments: list[Segment], analysis: str | Non
 def write_note(inbox: Path, manifest: Manifest, text: str) -> Path:
     inbox.mkdir(parents=True, exist_ok=True)
     stem = f"{_file_time(manifest.started_at)} call {manifest.job_id[:8]}"
-    existing = _existing_note(inbox, manifest.job_id)
+    existing = existing_note(inbox, manifest.job_id)
     if existing is not None:
         # Written before a crash stopped the manifest update: finish its durability.
         fsync_directory(inbox)
@@ -69,7 +76,7 @@ def note_handler(config: ObsidianConfig):
         if analysis_stage.status is StageStatus.DONE:
             analysis = (root / analysis_stage.outputs["analysis_markdown"]).read_text(encoding="utf-8")
         text = render_note(manifest, load_segments(root, transcription), analysis,
-                           root / transcription["transcript_json"])
+                           root / transcription["transcript_json"], context.require_consent())
         path = write_note(config.inbox, manifest, text)
         return {"note_path": str(path)}
     return handle
@@ -122,7 +129,7 @@ def _outside_fences(lines: list[str]) -> list[bool]:
     return flags
 
 
-def _existing_note(inbox: Path, job_id: str) -> Path | None:
+def existing_note(inbox: Path, job_id: str) -> Path | None:
     # Matched on the job ID only, so a change of time zone cannot hide a note.
     marker = f"\njob_id: {job_id}\n"
     for candidate in sorted(inbox.glob(f"* call {job_id[:8]}*.md")):

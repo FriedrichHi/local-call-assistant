@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import FakeTranscriber
+from conftest import AGREED, FakeTranscriber
 
 from local_call_assistant import cli
 from local_call_assistant.config import HomeserverConfig, TranscriptionConfig, load_config
@@ -256,7 +256,7 @@ def test_redirected_spool_folders_are_refused(
 
 def test_timeout_holds_when_ssh_never_reads(
         spool: RecordingSpool, fake_ssh: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    manifest = spool.start(sample_rate=16_000, channels=1)
+    manifest = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(manifest.job_id, b"\x00\x01" * 2_000_000)  # 4 MB, beyond any pipe buffer
     manifest = spool.finalize(manifest.job_id)
     monkeypatch.setenv("FAKE_SSH_MODE", "never-reads")
@@ -313,7 +313,7 @@ def test_symlinked_audio_is_refused(
 
 def test_symlink_to_another_jobs_audio_inside_the_spool_is_refused(
         spool: RecordingSpool, recorded: Manifest, fake_ssh: Path) -> None:
-    other = spool.start(sample_rate=16_000, channels=1)
+    other = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(other.job_id, b"\x00\x02" * 100)
     other = spool.finalize(other.job_id)
     link = spool.completed / f"{recorded.job_id}.flac"
@@ -355,11 +355,11 @@ def test_everything_but_transcription_works_without_ssh(
     audio.write_bytes(b"RIFF" + b"\x00" * 100)
     os.utime(audio, (0, 0))
     home = ["--home", str(root)]
-    assert cli.main([*home, "ingest", str(audio)]) == 0
+    assert cli.main([*home, "ingest", "--everyone-agreed", str(audio)]) == 0
     assert cli.main([*home, "recover"]) == 0
     assert cli.main([*home, "status"]) == 0
     spool = RecordingSpool(root)
-    session = spool.start(sample_rate=16_000, channels=1)
+    session = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(session.job_id, b"\x00\x01" * 100)
     assert spool.finalize(session.job_id).sha256
     for _ in range(3):

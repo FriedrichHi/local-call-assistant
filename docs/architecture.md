@@ -20,13 +20,14 @@ All data lives outside the repository, in a per-user folder:
 
 Set `LCA_HOME` or pass `--home` to use another folder. Inside it:
 `recordings/` (audio), `manifests/` (one JSON per recording), `transcripts/`,
-`analysis/`, `locks/` and the optional `config.toml`.
+`analysis/`, `consent/` (one JSON per recording), `locks/` and the optional
+`config.toml`.
 
 ## Guarantees
 
 - **Audio first.** A recording's manifest exists before its first byte of audio,
   and audio is flushed on every write. Nothing downstream deletes or rewrites
-  spooled audio.
+  spooled audio; only `lca delete`, which you run, does.
 - **Crash recovery.** A recording whose process died is sealed as
   `interrupted` with the audio it had (`lca recover`, also run by
   `lca process`). A recording still owned by a live process is left alone: the
@@ -36,8 +37,18 @@ Set `LCA_HOME` or pass `--home` to use another folder. Inside it:
 - **Visible retries.** Every stage attempt is recorded with its time, outcome
   and error. Failed stages retry on the next `lca process`, up to
   `max_attempts`; `lca retry <job> --stage <name>` resets the budget.
+- **Consent.** No recording starts, and no stage runs, without confirmed consent
+  (see [privacy and consent](privacy-and-consent.md)). It is stored beside the
+  manifest, not in it, because a running stage holds the manifest in memory and
+  writes it back later. Withdraw and delete write their mark first. Whoever holds
+  a job's lock applies the mark after its own last write, so no result can come
+  back. Manifests have schema version 2, which versions without consent refuse;
+  version 1 is still read, as not confirmed.
+- **One bad recording does not stop the others.** A damaged manifest is listed by
+  `lca status`, and a recording that cannot be recovered is reported.
 - **Ingest is read-only.** `lca ingest` copies a recorder's file, verifies the
-  copy and never modifies the original. The same file is not ingested twice.
+  copy and never modifies the original. The same file is not ingested
+  twice, and not again after it was deleted.
 
 ## Configuration (`config.toml`)
 

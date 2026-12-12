@@ -9,6 +9,7 @@ Lock files are never deleted (on POSIX that would let two holders coexist).
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import IO
 
@@ -18,6 +19,7 @@ else:
     import fcntl
 
 _LOCK_BYTES = 1
+_POLL_SECONDS = 0.02
 
 
 class JobLock:
@@ -45,6 +47,15 @@ class JobLock:
         finally:
             self._handle.close()
             self._handle = None
+
+
+def acquire_within(lock: JobLock, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while not lock.acquire():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_POLL_SECONDS)
+    return True
 
 
 def _lock(handle: IO[bytes]) -> None:

@@ -2,7 +2,10 @@
 
 The source file is only read, never moved or modified. A copy is verified by
 checksum before its manifest is written, and a file already ingested (same
-SHA-256) is not ingested twice.
+SHA-256) is not ingested twice. Nor is one that was deleted here: the job it
+belonged to is reported instead.
+
+An imported recording is kept but not processed until consent is confirmed.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from local_call_assistant.consent import Consent
 from local_call_assistant.models import JobStatus, Manifest, utc_now
 from local_call_assistant.storage.atomic import fsync_directory
 from local_call_assistant.storage.filelock import JobLock
@@ -32,12 +36,13 @@ class SourceChanged(SpoolError):
 @dataclass(frozen=True)
 class IngestResult:
     path: Path
-    outcome: str  # "ingested", "duplicate", "too-new", "busy" or "not-audio"
+    outcome: str  # "ingested", "duplicate", "deleted", "too-new", "busy" or "not-audio"
     job_id: str | None = None
 
 
 def ingest_file(spool: RecordingSpool, path: Path, *,
-                min_age_seconds: float = DEFAULT_MIN_AGE_SECONDS) -> IngestResult:
+                min_age_seconds: float = DEFAULT_MIN_AGE_SECONDS,
+                consent: Consent | None = None) -> IngestResult:
     if path.suffix.lower() not in AUDIO_EXTENSIONS or not path.is_file():
         return IngestResult(path, "not-audio")
     # Heuristic: a recorder may still be writing a recent file. min_age <= 0
@@ -48,18 +53,29 @@ def ingest_file(spool: RecordingSpool, path: Path, *,
     if not lock.acquire():
         return IngestResult(path, "busy")  # another ingest is running
     try:
-        return _ingest_locked(spool, path)
+        return _ingest_locked(spool, path, consent)
     finally:
         lock.release()
 
 
-def _ingest_locked(spool: RecordingSpool, path: Path) -> IngestResult:
+def _ingest_locked(spool: RecordingSpool, path: Path, consent: Consent | None) -> IngestResult:
     before = path.stat()
     digest = sha256_of(path)
     existing = _find_by_source_digest(spool, digest)
     if existing is not None:
-        return IngestResult(path, "duplicate", existing)
+        return IngestResult(path, "duplicate", existing)  # its own consent is left as it is
+    deleted = spool.consent.find_deleted(digest)
+    if deleted is not None:
+        return IngestResult(path, "deleted", deleted)
     job_id = uuid.uuid4().hex
+    with spool.job(job_id) as owned:  # so that recovery leaves the unfinished import alone
+        if not owned:
+            raise SpoolError(f"could not lock new job {job_id}")
+        return _copy_into_job(spool, path, job_id, digest, before, consent)
+
+
+def _copy_into_job(spool: RecordingSpool, path: Path, job_id: str, digest: str,
+                   before: os.stat_result, consent: Consent | None) -> IngestResult:
     target_name = f"recordings/completed/{job_id}{path.suffix.lower()}"
     try:
         _copy_verified(path, spool.root / target_name, digest)
@@ -75,6 +91,8 @@ def _ingest_locked(spool: RecordingSpool, path: Path) -> IngestResult:
         audio_file=target_name, sha256=digest, audio_bytes=stat.st_size,
         source={"original_path": str(path.resolve()), "original_sha256": digest},
     )
+    if consent is not None:
+        spool.consent.confirm(job_id, consent)
     spool.save(manifest)
     return IngestResult(path, "ingested", job_id)
 
