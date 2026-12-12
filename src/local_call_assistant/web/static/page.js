@@ -71,7 +71,7 @@ function state(job) {
   if (job.status === "recording") return ["Recording now", "bad"];
   if (job.consent === "withdrawn") return ["Consent withdrawn. Not processed.", "wait"];
   if (!job.confirmed) return ["Waiting for you to confirm consent", "wait"];
-  if (job.activity === "working") return ["Being transcribed", "wait"];
+  if (job.activity === "working") return [analysis.status === "running" ? "Summary being written" : "Being transcribed", "wait"];
   if (job.activity === "waiting") return ["Waiting its turn", "wait"];
   if (job.problem) return ["Something failed. Open for details.", "bad"];
   const failed = [transcription, analysis, note].find((stage) => stage.status === "failed");
@@ -86,6 +86,27 @@ const stateLine = (job) => {
   return el("span", { class: `meta state-${style}`, text });
 };
 
+// ----- summaries ---------------------------------------------------------------
+
+let summariesBy = null; // "Claude", or nothing when no service is switched on
+
+function setSummariesBy(name) {
+  summariesBy = name;
+  document.body.classList.toggle("summaries", Boolean(name));
+  for (const node of document.querySelectorAll(".summaries-by")) node.textContent = name || "";
+}
+
+/** Ticked to begin with. Never shown, and then always a no, without such a service. */
+function summaryChoice() {
+  const box = el("input", { type: "checkbox", checked: true, class: "summary-choice" });
+  return {
+    node: el("label", { class: "choice for-summaries" }, box,
+      el("span", {}, "Let ", el("span", { class: "summaries-by", text: summariesBy || "" }),
+        " write a summary. It gets the text with first names only, without contact details.")),
+    answer: () => Boolean(summariesBy) && box.checked,
+  };
+}
+
 // ----- the consent question, always without a ticked answer --------------------
 
 function consentQuestion(prefix, question, onAnswer) {
@@ -96,16 +117,19 @@ function consentQuestion(prefix, question, onAnswer) {
   const choice = (value, text) => el("label", { class: "choice" },
     el("input", { type: "radio", name: `${prefix}-consent`, value, on: { change: onAnswer } }),
     el("span", { text }));
+  const summary = summaryChoice();
   const node = el("div", {},
     el("fieldset", {},
       el("legend", { text: question }),
       choice("everyone-agreed", "Yes, everyone who can be heard agreed"),
       choice("only-me", "Only my own voice can be heard")),
+    summary.node,
     el("label", { class: "remark" }, el("span", { text: "Remark (optional)" }), remark));
   return {
     node,
     answer: () => node.querySelector("input[type=radio]:checked")?.value || "",
     remark: () => remark.value,
+    summary: summary.answer,
   };
 }
 
@@ -150,14 +174,15 @@ const OUTCOME = {
 };
 
 /** XMLHttpRequest, because fetch cannot report upload progress. */
-function upload(file, consent, remark) {
+function upload(file, question) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", "/api/import");
     request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     request.setRequestHeader("X-Modified", String(file.lastModified));
-    request.setRequestHeader("X-Consent", consent);
-    request.setRequestHeader("X-Remark", encodeURIComponent(remark));
+    request.setRequestHeader("X-Consent", question.answer());
+    request.setRequestHeader("X-Remark", encodeURIComponent(question.remark()));
+    request.setRequestHeader("X-Summary", question.summary() ? "yes" : "no");
     request.upload.onprogress = (event) => { byId("progress").value = event.loaded / event.total; };
     request.onerror = () => reject(new Refused("The connection broke. Nothing was stored; try again."));
     request.onload = () => {
@@ -177,7 +202,7 @@ async function submitAdd(event) {
   byId("progress").hidden = false;
   say("Sending. Keep this page open.");
   try {
-    const answer = await upload(add.file, add.question.answer(), add.question.remark());
+    const answer = await upload(add.file, add.question);
     resetAdd();
     say(OUTCOME[answer.outcome] || "");
     await refresh();
@@ -224,6 +249,7 @@ async function startRecording(event) {
   try {
     await api("/api/recorder/start", {
       state: recording.question.answer(), remark: recording.question.remark(),
+      summary: recording.question.summary(),
       microphone: byId("device-microphone").value, computer: byId("device-computer").value,
     });
   } catch (error) {
@@ -376,7 +402,7 @@ function confirmCard(job, act) {
   const question = consentQuestion("confirm", "Did everyone agree to this recording?",
     () => { button.disabled = false; });
   button.addEventListener("click", act(() => api(`/api/jobs/${job.job_id}/consent`,
-    { state: question.answer(), remark: question.remark() })));
+    { state: question.answer(), remark: question.remark(), summary: question.summary() })));
   return el("div", { class: "card" }, question.node,
     el("p", { class: "hint", text: "Until you confirm, this recording is only stored." }), button);
 }
@@ -403,6 +429,8 @@ function results(job, act) {
   if (job.analysis) {
     parts.push(el("section", {}, el("h2", { text: "Summary" }), el("p", { class: "analysis", text: job.analysis })));
   }
+  const silent = job.stages.transcription.status === "done" && !job.segments.length;
+  if (job.confirmed && !silent && (job.summaries_by || job.analysis)) parts.push(summaryCard(job, act));
   if (job.segments.length) {
     parts.push(el("section", {}, el("h2", { text: "Transcript" }),
       el("ol", { class: "transcript" }, ...job.segments.map((segment) => el("li", {},
@@ -413,6 +441,24 @@ function results(job, act) {
     parts.push(el("p", { class: "hint", text: "No speech was found in this recording." }));
   }
   return parts;
+}
+
+function summaryCard(job, act) {
+  const by = job.summaries_by || "the service";
+  const on = job.summary_allowed && job.stages.analysis.status !== "skipped";
+  const change = (allowed) => act(async () => {
+    if (!allowed && job.sent !== null
+      && !confirm(`Remove the summary? The text that ${by} already got cannot be taken back.`)) return;
+    tellResult(await api(`/api/jobs/${job.job_id}/summary`, { allowed }));
+  });
+  return el("section", { class: "card" },
+    el("p", { class: "hint", text: on
+      ? `${by} may write a summary of this recording. It gets the text with first names only, without contact details.`
+      : "No summary is written of this recording." }),
+    job.sent !== null && el("details", {},
+      el("summary", { text: `What ${by} was given` }), el("p", { class: "sent", text: job.sent })),
+    on && el("button", { type: "button", text: job.sent === null ? "No summary for this one" : "Remove the summary", on: { click: change(false) } }),
+    !on && job.summaries_by && el("button", { type: "button", text: `Let ${by} write a summary`, on: { click: change(true) } }));
 }
 
 function playFrom(seconds) {
@@ -462,7 +508,7 @@ let shown = "";
 let shownList = false;
 
 /** An answer that is being given on the open recording, which a redraw would erase. */
-const answering = () => Boolean(byId("detail").querySelector("input:checked"))
+const answering = () => Boolean(byId("detail").querySelector("input[type=radio]:checked, .summary-choice:not(:checked)"))
   || Boolean(byId("confirm-remark")?.value);
 
 async function refresh(force = false) {
@@ -482,6 +528,7 @@ async function refresh(force = false) {
   if (now === shown) return;
   if (!force && jobId && shown.startsWith(jobId) && answering()) return;
   shown = now;
+  setSummariesBy(data.summaries_by);
   byId("overview").hidden = Boolean(jobId);
   byId("detail").hidden = !jobId;
   if (jobId) {

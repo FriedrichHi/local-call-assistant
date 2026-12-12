@@ -9,6 +9,8 @@ This opens a page on this computer and runs until you press Ctrl+C. There you ca
 - record a call on this computer (Windows, see [recording](recording.md))
 - add a recording: choose the file, say whether everyone agreed, done
 - see the state of every recording, play it, and read its transcript
+- have a summary written, if you switched that on, and see exactly what was sent for
+  it (see [summaries](summaries.md))
 - confirm or withdraw consent, and delete a recording
 
 A recording with confirmed consent is transcribed by itself when transcription is

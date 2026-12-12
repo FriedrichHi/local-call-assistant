@@ -4,7 +4,7 @@
 capture (existing recorder, or RecordingSession)
   -> spool: audio file + manifest, checksummed, crash-safe
   -> transcription (optional, faster-whisper, local; or on the homeserver over SSH)
-  -> analysis (optional, Claude CLI or Hermes, transcript text only)
+  -> analysis (optional, Claude CLI or Hermes, cleaned text only)
   -> note (optional, Obsidian draft, never overwrites)
 ```
 
@@ -110,9 +110,14 @@ api_key_env = "LCA_HERMES_API_KEY"
 
 Recording, transcription and note writing run on this machine by default, and
 audio never leaves it unless `[homeserver]` is enabled. Enabling analysis
-sends transcript text only:
+sends text only, and never as it was said. `integrations/analysis.py` is the one way
+to both services: it checks that this recording may be summarised, takes out surnames
+and contact details (`privacy/`), checks again, keeps a copy of the exact text
+(`analysis/<job>.sent.txt`) and of what was replaced (`<job>.replaced.json`), and
+only then hands the text over. Any problem on the way fails the stage before
+anything is sent. See [summaries](summaries.md).
 
-- **`[claude]`** runs `claude -p` locally, which sends the transcript to
+- **`[claude]`** runs `claude -p` locally, which sends that text to
   Anthropic under the signed-in Claude account. The call is isolated: no
   tools, no MCP servers, no user or project settings (so no hooks or plugins
   that could copy the transcript elsewhere), no saved session, and an empty

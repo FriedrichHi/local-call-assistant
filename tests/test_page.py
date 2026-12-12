@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,11 +19,10 @@ from conftest import FakeTranscriber
 
 from local_call_assistant.capture import Device
 from local_call_assistant.cli import build_pipeline, main
-from local_call_assistant.config import Config, TranscriptionConfig, load_config
+from local_call_assistant.config import ClaudeConfig, Config, TranscriptionConfig, load_config
 from local_call_assistant.models import Manifest, StageStatus
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool
-from local_call_assistant.transcription import write_transcript
 from local_call_assistant.web import auth
 from local_call_assistant.web import server as server_module
 from local_call_assistant.web import service as service_module
@@ -56,6 +55,15 @@ class Transcriber(FakeTranscriber):
 config = Config(runtime_root=root)
 pipeline = build_pipeline(config)
 pipeline.handlers["transcription"] = transcription_handler(TranscriptionConfig(enabled=True), Transcriber())
+if (root / "claude").exists():  # its text is a mode of fake_claude.py
+    import os
+    from conftest import knows
+    from local_call_assistant.config import ClaudeConfig
+    from local_call_assistant.integrations import claude_cli
+    os.environ.update(FAKE_CLAUDE_MODE=(root / "claude").read_text(), FAKE_CLAUDE_RECORD=str(root / "record"))
+    claude_cli.ENV_ALLOWLIST |= {"FAKE_CLAUDE_MODE", "FAKE_CLAUDE_RECORD"}
+    command = (sys.executable, str(Path(sys.modules["conftest"].__file__).with_name("fake_claude.py")))
+    pipeline.handlers["analysis"] = claude_cli.claude_handler(ClaudeConfig(enabled=True, command=command), knows("invoice"))
 pipeline.process(job)
 """
 
@@ -139,7 +147,7 @@ def _example(route) -> str:
 
 
 def test_the_route_table_is_what_the_tests_below_walk_through() -> None:
-    assert len(ROUTES) == 23
+    assert len(ROUTES) == 24
     assert {_example(r) for r in ROUTES if r.public} == {
         "/sign-in", "/api/sign-in", "/static/sign-in.js", "/static/page.css", "/static/icon.svg"}
 
@@ -447,6 +455,68 @@ def test_a_withdrawn_transcript_is_not_shown(page: Page) -> None:
         blocker.release()
 
 
+def _switch_on_claude(page: Page, mode: str) -> None:
+    (page.root / "claude").write_text(mode)
+    page.service.config = replace(page.service.config, claude=ClaudeConfig(enabled=True))
+
+
+def test_the_page_shows_what_was_sent_and_takes_a_summary_back(page: Page) -> None:
+    assert page.json("GET", "/api/jobs")["summaries_by"] is None
+    _switch_on_claude(page, "ok")
+    assert page.json("GET", "/api/jobs")["summaries_by"] == "Claude"
+    job_id = page.upload(**{"X-Summary": "yes"})["job_id"]
+    job = page.wait_for(job_id, lambda j: j["stages"]["note"]["status"] == "skipped")
+    assert job["summary_allowed"] is True and "Ship on Friday." in job["analysis"]
+    assert job["sent"] == "We agreed to ship on Friday.\nAnna will send the [Person 1].\n"
+    assert json.loads((page.root / "record").read_text())["stdin"].endswith("\n\n" + job["sent"].strip())
+    for wrong in ({"allowed": "no"}, {"allowed": None}):
+        page.json("POST", f"/api/jobs/{job_id}/summary", wrong, expect=400)
+    page.service.spool.consent.set_summary(job_id, False)  # marked, not cleaned up yet
+    job = page.json("GET", f"/api/jobs/{job_id}")
+    assert (job["analysis"], job["sent"]) == (None, None)
+    assert page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": False})["finished"] is True
+    job = page.json("GET", f"/api/jobs/{job_id}")
+    assert (job["analysis"], job["sent"], job["summary_allowed"]) == (None, None, False)
+    assert job["confirmed"] and job["segments"]
+    assert page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": True})["finished"] is True
+    page.wait_for(job_id, lambda j: j["analysis"])
+
+
+@pytest.mark.parametrize("header", [{}, {"X-Summary": "no"}, {"X-Summary": "true"}])
+def test_without_a_yes_an_upload_is_not_summarised(page: Page, header: dict[str, str]) -> None:
+    _switch_on_claude(page, "ok")
+    job_id = page.upload(**header)["job_id"]
+    page.wait_for(job_id, lambda j: j["stages"]["note"]["status"] == "skipped")
+    assert not (page.root / "record").exists()
+
+
+def test_a_confirmation_later_carries_the_answer_about_the_summary(page: Page) -> None:
+    _switch_on_claude(page, "ok")
+    for number, summary in enumerate((True, False)):
+        job_id = page.upload(data=bytes([number]) * 99, consent="", **{"X-Summary": "yes"})["job_id"]
+        page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": True}, expect=409)
+        page.json("POST", f"/api/jobs/{job_id}/consent", {"state": "only-me", "summary": summary})
+        job = page.wait_for(job_id, lambda j: j["stages"]["note"]["status"] == "skipped")
+        assert bool(job["analysis"]) is summary
+
+
+def test_switching_the_summary_off_stops_the_service_at_once(page: Page) -> None:
+    _switch_on_claude(page, "slow")
+    job_id = page.upload(**{"X-Summary": "yes"})["job_id"]
+    page.wait_for(job_id, lambda j: (page.root / "record").exists())
+    begun = time.monotonic()
+    assert page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": False})["finished"] is True
+    assert time.monotonic() - begun < 5
+    job = page.wait_for(job_id, lambda j: j["stages"]["note"]["status"] == "skipped")  # the rest goes on
+    assert job["segments"] and (job["sent"], job["problem"]) == (None, None)
+    assert job["stages"]["analysis"]["status"] == "skipped"
+
+
+def test_summaries_cannot_be_switched_on_without_a_service(page: Page) -> None:
+    job_id = page.upload()["job_id"]
+    page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": True}, expect=409)
+
+
 def test_failed_stage_can_be_retried(page: Page) -> None:
     job_id = page.upload()["job_id"]
     page.wait_for(job_id, lambda j: j["segments"] and not j["activity"])
@@ -521,7 +591,7 @@ class StandInRecorder:
         return {"microphone": [Device("m", "Mic", True)], "computer": []}
 
     def start(self, consent, chosen) -> str:
-        self.calls.append((str(consent.state), consent.remark, chosen))
+        self.calls.append((str(consent.state), consent.remark, consent.summary, chosen))
         return NO_JOB
 
     def stop_job(self, job_id: str) -> None:
@@ -568,10 +638,13 @@ def test_recording_is_started_with_a_fresh_answer(page: Page) -> None:
     for state in ("", "withdrawn", "yes"):
         page.json("POST", "/api/recorder/start", {"state": state}, expect=400)
     page.json("POST", "/api/recorder/start", {"microphone": 5}, expect=400)
+    page.json("POST", "/api/recorder/start", {"state": "only-me", "summary": "yes"}, expect=400)
     assert recorder.calls == []
     page.json("POST", "/api/recorder/start",
               {"state": "everyone-agreed", "remark": "Anna", "microphone": "m", "computer": ""})
-    assert recorder.calls == [("everyone-agreed", "Anna", {"microphone": "m"})]
+    page.json("POST", "/api/recorder/start", {"state": "only-me", "summary": True})
+    assert recorder.calls == [("everyone-agreed", "Anna", False, {"microphone": "m"}),
+                              ("only-me", "", True, {})]
     assert page.json("GET", "/api/recorder/devices")["microphone"] == [
         {"id": "m", "name": "Mic", "default": True}]
 
@@ -687,17 +760,13 @@ def test_terminating_the_page_stops_its_work_and_leaves_it_resumable(
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    # A "claude" that never answers keeps the work going until it is stopped.
-    claude = tmp_path / "claude"
-    claude.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/pid\nexec sleep 60\n")
-    claude.chmod(0o755)
+    # An "ssh" that never answers keeps the work going until it is stopped.
+    ssh = tmp_path / "ssh"
+    ssh.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/pid\nexec sleep 60\n")
+    ssh.chmod(0o755)
     (spool.root / "config.toml").write_text(
-        f'[page]\nport = {port}\n[claude]\nenabled = true\ncommand = ["{claude}"]\n')
-    manifest = spool.load(recorded.job_id)
-    manifest.stage("transcription").status = StageStatus.DONE
-    manifest.stage("transcription").outputs = write_transcript(
-        spool.root, recorded.job_id, FakeTranscriber().transcribe(tmp_path), "local")
-    spool.save(manifest)
+        f'[page]\nport = {port}\n[transcription]\nenabled = true\n[homeserver]\nenabled = true\n'
+        f'host = "somewhere"\nssh_command = "{ssh}"\nremote_command = "/opt/lca"\n')
     running = subprocess.Popen([sys.executable, "-m", "local_call_assistant", "--home",
                                 str(spool.root), "serve", "--no-browser"], stdout=subprocess.DEVNULL)
     try:

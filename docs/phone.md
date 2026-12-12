@@ -94,6 +94,10 @@ the laptop. Each computer has its own list.
    loginctl enable-linger       # keeps it running when you are not logged in
    ```
 
+For [summaries](summaries.md), install `".[transcription,summaries]"` in step 1, sign
+in once with `claude` as the same user, add `[claude]` with `enabled = true` to the
+file in step 2, and restart the service.
+
 To undo it: `systemctl --user disable --now local-call-assistant`,
 `tailscale serve --https=9443 off`, and `loginctl disable-linger` if nothing else
 needs it. The recordings stay in `~/.local/share/local-call-assistant`.

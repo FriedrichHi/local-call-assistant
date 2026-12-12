@@ -12,8 +12,9 @@ The core guarantee is simple: **record locally first; process whenever possible*
 - Ingest from an existing recorder's output folder, read-only and checksummed.
 - Optional local transcription with faster-whisper, GPU or CPU.
 - Optional transcription on a homeserver over SSH, as a secondary route.
-- Optional analysis through the Claude Code CLI (your Claude subscription) or
-  a Hermes API server; off by default.
+- Optional [summaries](docs/summaries.md) through the Claude Code CLI (your Claude
+  subscription) or a Hermes API server. Surnames and contact details are taken out of
+  the text on your computer first, and each recording can be left out. Off by default.
 - Draft notes written to an Obsidian inbox, never overwriting existing files.
 - Retry and recovery state visible per recording.
 - A [page](docs/page.md) on your own computer to add recordings, confirm consent
@@ -57,8 +58,8 @@ refuses to record or process anything until you confirm that they agreed, but it
 cannot check that, and complying with the law, contracts, workplace policy and
 platform rules stays your responsibility. See
 [privacy and consent](docs/privacy-and-consent.md). Recordings, transcripts and notes stay on
-your machine unless you enable analysis, which sends transcript text (never
-audio) to the service you choose, or homeserver transcription, which sends the
+your machine unless you enable summaries, which send the text (never audio, and
+without surnames and contact details) to the service you choose, or homeserver transcription, which sends the
 audio over SSH to a machine you configure.
 
 ## License

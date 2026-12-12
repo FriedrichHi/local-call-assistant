@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from local_call_assistant.consent import Consent, ConsentError, ConsentState, clean_remark
@@ -79,6 +80,14 @@ class ConsentStore:
             if current is not None and current.state is ConsentState.DELETED:
                 return  # the stronger mark stays
             self._write(job_id, Consent(ConsentState.WITHDRAWN, utc_now(), clean_remark(remark)))
+
+    def set_summary(self, job_id: str, allowed: bool) -> None:
+        """Change only whether this recording may be summarised."""
+        with self._locked(job_id):
+            current = self.get(job_id)
+            if current is None or not current.confirmed:
+                raise ConsentError("consent is not confirmed")
+            self._write(job_id, replace(current, summary=allowed))
 
     def mark_deleted(self, job_id: str, audio_sha256: tuple[str, ...]) -> None:
         with self._locked(job_id):

@@ -4,7 +4,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import FakeTranscriber
+from conftest import FakeTranscriber, knows
 
 from local_call_assistant.config import (
     ClaudeConfig, ObsidianConfig, TranscriptionConfig, load_config,
@@ -55,7 +55,7 @@ def _config(**overrides: object) -> ClaudeConfig:
 def _pipeline(spool: RecordingSpool, config: ClaudeConfig, inbox: Path) -> Pipeline:
     return Pipeline(spool, {
         "transcription": transcription_handler(TranscriptionConfig(enabled=True), FakeTranscriber()),
-        "analysis": claude_handler(config),
+        "analysis": claude_handler(config, knows()),
         "note": note_handler(ObsidianConfig(inbox=inbox)),
     }, max_attempts=3)
 

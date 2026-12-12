@@ -33,7 +33,7 @@ from typing import IO
 
 from local_call_assistant.consent import Consent, ConsentError, ConsentState
 from local_call_assistant.models import (
-    JOB_ID, JobStatus, LIVE_STATUSES, Manifest, utc_now,
+    JOB_ID, JobStatus, LIVE_STATUSES, Manifest, StageStatus, utc_now,
 )
 from local_call_assistant.storage.atomic import atomic_write_text, fsync_directory, read_shared_text
 from local_call_assistant.storage.cleanup import adopt_stray_audio, apply_marks, is_clean
@@ -161,6 +161,8 @@ class RecordingSpool:
         previous = self.consent.get(job_id)
         if previous is None or previous.state is not ConsentState.WITHDRAWN:
             self.consent.confirm(job_id, consent)
+            if not consent.summary:
+                self._clean_up(job_id)
             return
         # After a withdrawal: only once nothing works on the job any more and
         # its results are gone. Otherwise a worker that is still running could
@@ -187,6 +189,42 @@ class RecordingSpool:
         self._require_job(job_id)
         self.consent.withdraw(job_id, remark)
         return self._clean_up(job_id)
+
+    def set_summary(self, job_id: str, allowed: bool) -> bool:
+        """Allow or forbid a summary of one recording.
+
+        Returns whether nothing of a forbidden one is left and none is being written.
+        """
+        self._require_job(job_id)
+        self.consent.set_summary(job_id, allowed)
+        if allowed:
+            self._summary_again(job_id)
+            return True
+        # A recorder or a transcription may hold the job for long; there is then
+        # nothing to wait for, since every summary is preceded by a look at the mark.
+        writing = self._analysis_status(job_id) is StageStatus.RUNNING
+        wait = LOCK_WAIT_SECONDS if writing or not is_clean(self, job_id) else 0.0
+        with self.job(job_id, wait) as owned:
+            pass  # leaving applies the mark
+        return is_clean(self, job_id) and (owned or not writing)
+
+    def _summary_again(self, job_id: str) -> None:
+        """Let a summary that was skipped, or that failed too often, run after all."""
+        stopped = {StageStatus.SKIPPED, StageStatus.FAILED}
+        if self._analysis_status(job_id) not in stopped:
+            return  # its turn comes by itself
+        with self.job(job_id, LOCK_WAIT_SECONDS) as owned:
+            if not owned:
+                raise ConsentError(f"job {job_id} is still busy; try again when it has stopped")
+            manifest = self.load(job_id)
+            stage = manifest.stage("analysis")
+            if stage.status in stopped:
+                stage.status, stage.reason = StageStatus.PENDING, "switched on for this recording"
+                self.save(manifest)
+
+    def _analysis_status(self, job_id: str) -> StageStatus | None:
+        stage = self.load(job_id).stages.get("analysis")
+        return stage.status if stage is not None else None
 
     def _clean_up(self, job_id: str) -> bool:
         with self.job(job_id, LOCK_WAIT_SECONDS) as owned:
@@ -298,7 +336,8 @@ class RecordingSpool:
     def _finish_marked_jobs(self) -> None:
         for job_id in self.consent.job_ids():
             consent = self.consent.get(job_id)
-            if consent is not None and not consent.confirmed and job_id not in self._open:
+            unmarked = consent is None or (consent.confirmed and consent.summary)
+            if not unmarked and job_id not in self._open:
                 with self.job(job_id):
                     pass  # taking and releasing the lock applies the mark
 

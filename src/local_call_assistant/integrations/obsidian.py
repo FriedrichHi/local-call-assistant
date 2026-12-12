@@ -72,8 +72,8 @@ def note_handler(config: ObsidianConfig):
         root, manifest = context.spool.root, context.manifest
         transcription = manifest.stage("transcription").outputs
         analysis_stage = manifest.stage("analysis")
-        analysis = None
-        if analysis_stage.status is StageStatus.DONE:
+        analysis, consent = None, context.require_consent()
+        if analysis_stage.status is StageStatus.DONE and consent.summary:
             analysis = (root / analysis_stage.outputs["analysis_markdown"]).read_text(encoding="utf-8")
         text = render_note(manifest, load_segments(root, transcription), analysis,
                            root / transcription["transcript_json"], context.require_consent())

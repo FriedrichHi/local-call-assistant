@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from local_call_assistant.consent import ConsentState
-from local_call_assistant.models import JobStatus, Manifest, utc_now
+from local_call_assistant.models import JobStatus, Manifest, StageStatus, utc_now
 from local_call_assistant.storage.atomic import fsync_directory, wait_out_sharing
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 DERIVED_DIRS = ("transcripts", "analysis")
 PARTIAL_SUFFIX = ".part"
 WITHDRAWN_REASON = "consent was withdrawn"
+NO_SUMMARY_REASON = "the summary is switched off for this recording"
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,11 @@ logger = logging.getLogger(__name__)
 def apply_marks(spool: RecordingSpool, job_id: str) -> None:
     """Remove whatever the job's consent no longer allows. Call with the job lock held."""
     consent = spool.consent.get(job_id)
-    if consent is None or consent.confirmed:
+    if consent is None:
+        return
+    if consent.confirmed:
+        if not consent.summary:
+            _drop_summary(spool, job_id)
         return
     _remove(_derived_files(spool, job_id))
     if consent.state is ConsentState.DELETED:
@@ -42,8 +47,10 @@ def apply_marks(spool: RecordingSpool, job_id: str) -> None:
 def is_clean(spool: RecordingSpool, job_id: str) -> bool:
     """Whether everything that a withdrawn or deleted mark forbids is really gone."""
     consent = spool.consent.get(job_id)
-    if consent is None or consent.confirmed:
+    if consent is None:
         return True
+    if consent.confirmed:
+        return consent.summary or not _summary_files(spool, job_id)
     if consent.state is ConsentState.DELETED:
         return not (_derived_files(spool, job_id) or _own_files(spool, job_id))
     return not _derived_files(spool, job_id)
@@ -54,6 +61,24 @@ def _own_files(spool: RecordingSpool, job_id: str) -> list[Path]:
     before that point still shows the job."""
     return [*spool.completed.glob(f"{job_id}.*"), *spool.pending.glob(f"{job_id}.*"),
             *spool.manifests.glob(f".{job_id}.*"), *spool.manifests.glob(f"{job_id}.json")]
+
+
+def _summary_files(spool: RecordingSpool, job_id: str) -> list[Path]:
+    folder = spool.root / "analysis"
+    return [*folder.glob(f"{job_id}.*"), *folder.glob(f".{job_id}.*")]
+
+
+def _drop_summary(spool: RecordingSpool, job_id: str) -> None:
+    """The user switched the summary off: remove one that was made, and what was sent."""
+    _remove(_summary_files(spool, job_id))
+    if not spool.manifest_path(job_id).exists():
+        return
+    manifest = spool.load(job_id)
+    stage = manifest.stages.get("analysis")
+    # Also a failed one: it would hold back the note.
+    if stage is not None and stage.status in {StageStatus.DONE, StageStatus.FAILED}:
+        stage.status, stage.outputs, stage.reason = StageStatus.SKIPPED, {}, NO_SUMMARY_REASON
+        spool.save(manifest)
 
 
 def _derived_files(spool: RecordingSpool, job_id: str) -> list[Path]:

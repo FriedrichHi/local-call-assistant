@@ -9,12 +9,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import AGREED, FakeTranscriber
+from conftest import AGREED, FakeTranscriber, knows
 
 from local_call_assistant.cli import main
 from local_call_assistant.config import ObsidianConfig, TranscriptionConfig
 from local_call_assistant.consent import Consent, ConsentError, ConsentState, confirmed_now
-from local_call_assistant.integrations.analysis import write_analysis
+from local_call_assistant.integrations.analysis import prepare, write_analysis
 from local_call_assistant.integrations.obsidian import note_handler
 from local_call_assistant.models import JobStatus, Manifest, StageStatus
 from local_call_assistant.processing import Pipeline, StageContext
@@ -35,7 +35,8 @@ def _pipeline(spool: RecordingSpool, transcriber: FakeTranscriber | None = None,
     return Pipeline(spool, {
         "transcription": transcription_handler(TranscriptionConfig(enabled=True),
                                                transcriber or FakeTranscriber()),
-        "analysis": lambda context: write_analysis(context, "# Summary\nfine", "fake", None),
+        "analysis": lambda context: write_analysis(
+            context, "# Summary\nfine", prepare(context, knows()), "fake", None),
         "note": note_handler(ObsidianConfig(inbox=inbox)),
     }, max_attempts=3)
 

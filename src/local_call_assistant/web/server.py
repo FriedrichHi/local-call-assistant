@@ -292,12 +292,17 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self.server.service.import_upload(
             self.rfile, length, name=self._text_header("X-File-Name"),
             state=self._text_header("X-Consent"), remark=self._text_header("X-Remark"),
+            summary=self._only("X-Summary") == "yes",
             modified_ms=float(modified) if modified.isdecimal() else None))
 
     def post_consent(self, job_id: str) -> None:
         body = self._body()
-        self.server.service.confirm(job_id, _text(body, "state"), _text(body, "remark"))
+        self.server.service.confirm(job_id, _text(body, "state"), _text(body, "remark"),
+                                    _flag(body, "summary"))
         self._json({})
+
+    def post_summary(self, job_id: str) -> None:
+        self._json(self.server.service.set_summary(job_id, _flag(self._body(), "allowed")))
 
     def post_withdraw(self, job_id: str) -> None:
         self._json(self.server.service.withdraw(job_id, _text(self._body(), "remark")))
@@ -349,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
         self._json({"job_id": self.server.service.start_recording(
-            _text(body, "state"), _text(body, "remark"), chosen)})
+            _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen)})
 
     def post_pause(self) -> None:
         self._body()
@@ -457,6 +462,14 @@ def _text(body: dict[str, Any], name: str) -> str:
     return value
 
 
+def _flag(body: dict[str, Any], name: str) -> bool:
+    """Only a real ``true`` counts; a missing answer is a no."""
+    value = body.get(name, False)
+    if not isinstance(value, bool):
+        raise RequestError("the request is malformed")
+    return value
+
+
 def _load_static() -> dict[str, bytes]:
     folder = resources.files("local_call_assistant.web") / "static"
     return {entry.name: entry.read_bytes() for entry in folder.iterdir()
@@ -486,6 +499,7 @@ ROUTES = (
     _route("GET", f"{JOB}/audio", Handler.get_audio),
     _route("POST", "/api/import", Handler.post_import),
     _route("POST", f"{JOB}/consent", Handler.post_consent),
+    _route("POST", f"{JOB}/summary", Handler.post_summary),
     _route("POST", f"{JOB}/withdraw", Handler.post_withdraw),
     _route("POST", f"{JOB}/delete", Handler.post_delete),
     _route("POST", f"{JOB}/retry", Handler.post_retry),

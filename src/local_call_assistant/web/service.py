@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 from local_call_assistant.config import Config
 from local_call_assistant.consent import Consent, ConsentState, confirmed_now
+from local_call_assistant.integrations.analysis import sent_path
 from local_call_assistant.integrations.obsidian import existing_note
 from local_call_assistant.models import Manifest, PROCESSABLE_STATUSES, StageStatus
 from local_call_assistant.processing import STAGE_ORDER, Pipeline
@@ -63,7 +64,8 @@ class Service:
         jobs = [self._summary(m, working_on, waiting) for m in self.spool.iter_manifests()]
         jobs.sort(key=lambda job: job["started_at"], reverse=True)
         return {"jobs": jobs, "damaged": self.spool.damaged_jobs(),
-                "transcription_enabled": self.config.transcription.enabled}
+                "transcription_enabled": self.config.transcription.enabled,
+                "summaries_by": self.config.summaries_by}
 
     def job(self, job_id: str) -> dict[str, Any]:
         manifest = self.spool.load(job_id)
@@ -73,9 +75,15 @@ class Service:
         result["remark"] = consent.remark if consent else ""
         result["consent_at"] = consent.at if consent else None
         result["messages"] = manifest.notes
-        result["segments"], result["analysis"] = [], None
+        result["summaries_by"] = self.config.summaries_by
+        result["summary_allowed"] = consent is not None and consent.summary
+        result["segments"], result["analysis"], result["sent"] = [], None, None
         if consent is not None and consent.confirmed:
             result["segments"], result["analysis"] = self._results(manifest)
+            if consent.summary:
+                result["sent"] = self._sent(job_id)
+            else:  # a clean-up that is not finished yet
+                result["analysis"] = None
         return result
 
     def _results(self, manifest: Manifest) -> tuple[list[dict[str, Any]], str | None]:
@@ -90,6 +98,13 @@ class Service:
         except FileNotFoundError:
             pass  # withdrawn or deleted while we were reading
         return segments, analysis
+
+    def _sent(self, job_id: str) -> str | None:
+        """Exactly what the service that writes summaries was given."""
+        try:
+            return sent_path(self.spool.root, job_id).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
 
     def audio(self, job_id: str) -> Path:
         path = self.spool.path_of(self.spool.load(job_id))
@@ -128,8 +143,9 @@ class Service:
         return {side: [{"id": d.id, "name": d.name, "default": d.default} for d in found]
                 for side, found in self._recorder().devices().items()}
 
-    def start_recording(self, state: str, remark: str, chosen: dict[str, str]) -> str:
-        return self._recorder().start(self._confirmation(state, remark), chosen)
+    def start_recording(self, state: str, remark: str, summary: bool,
+                        chosen: dict[str, str]) -> str:
+        return self._recorder().start(self._confirmation(state, remark, summary), chosen)
 
     def _recorder(self) -> Recorder:
         if self.recorder is None:
@@ -153,13 +169,13 @@ class Service:
 
     # ----- changing ------------------------------------------------------
     def import_upload(self, stream: BinaryIO, length: int, name: str, state: str, remark: str,
-                      modified_ms: float | None) -> dict[str, Any]:
+                      summary: bool, modified_ms: float | None) -> dict[str, Any]:
         """Store an uploaded recording. ``state`` may be empty: it is then held."""
         suffix = Path(name).suffix.lower()
         if suffix not in AUDIO_EXTENSIONS:
             raise RequestError("this is not a recording the program can read "
                                f"({', '.join(sorted(AUDIO_EXTENSIONS))})", 415)
-        consent = self._confirmation(state, remark) if state else None
+        consent = self._confirmation(state, remark, summary) if state else None
         self._check_size(length)
         # The name on disk is ours; the user's file name is only ever displayed.
         target = self.incoming / f"{uuid.uuid4().hex}{suffix}"
@@ -188,9 +204,24 @@ class Service:
         if shutil.disk_usage(self.incoming).free < 2 * length + DISK_RESERVE_BYTES:
             raise RequestError("there is not enough free disk space for this file", 507)
 
-    def confirm(self, job_id: str, state: str, remark: str) -> None:
-        self.spool.confirm_consent(job_id, self._confirmation(state, remark))
+    def confirm(self, job_id: str, state: str, remark: str, summary: bool) -> None:
+        self.spool.confirm_consent(job_id, self._confirmation(state, remark, summary))
         self._process_if_allowed(job_id)
+
+    def set_summary(self, job_id: str, allowed: bool) -> dict[str, Any]:
+        """Switch the summary of one recording on, or off and remove it."""
+        if allowed and self.config.summaries_by is None:
+            raise RequestError("summaries are switched off in the configuration file", 409)
+        if not allowed:
+            self.spool.load(job_id)
+            self.spool.consent.set_summary(job_id, False)  # the mark first, then stop the work
+            analysis = self.spool.load(job_id).stages.get("analysis")
+            if analysis is not None and analysis.status is StageStatus.RUNNING:
+                self.worker.stop_job(job_id)
+                self.pipeline.recover_stages()
+        finished = self.spool.set_summary(job_id, allowed)
+        self._process_if_allowed(job_id)
+        return {"finished": finished}
 
     def withdraw(self, job_id: str, remark: str) -> dict[str, Any]:
         self.spool.load(job_id)
@@ -214,9 +245,9 @@ class Service:
         self.pipeline.retry(job_id, stage)
         self._process_if_allowed(job_id)
 
-    def _confirmation(self, state: str, remark: str) -> Consent:
+    def _confirmation(self, state: str, remark: str, summary: bool) -> Consent:
         try:
-            return confirmed_now(ConsentState(state), remark)
+            return confirmed_now(ConsentState(state), remark, summary=summary)
         except ValueError:
             raise RequestError("say whether everyone agreed, or only you can be heard") from None
 

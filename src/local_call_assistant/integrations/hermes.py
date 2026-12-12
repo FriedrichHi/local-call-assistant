@@ -1,9 +1,10 @@
 """Send a finished transcript to Hermes for analysis.
 
 Uses the OpenAI-compatible ``POST /v1/chat/completions`` endpoint of the
-Hermes API server. Only transcript text is sent, never audio. Disabled by
-default: enabling it sends call content to Hermes and therefore to whichever
-model provider Hermes is configured to use.
+Hermes API server. Only transcript text is sent, never audio, and surnames and
+contact details are taken out first (see analysis.py). Disabled by default:
+enabling it sends call content to Hermes and therefore to whichever model
+provider Hermes is configured to use.
 """
 
 from __future__ import annotations
@@ -14,13 +15,15 @@ import json
 import os
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
 from local_call_assistant.config import HermesConfig
 from local_call_assistant.integrations.analysis import (
-    SYSTEM_PROMPT, transcript_text, user_message, write_analysis,
+    SYSTEM_PROMPT, local_names, prepare, user_message, write_analysis,
 )
+from local_call_assistant.privacy.deidentify import NameFinder
 from local_call_assistant.processing import StageContext, StageSkipped
 
 PROVIDER = "hermes"
@@ -73,12 +76,13 @@ def analyse(config: HermesConfig, job_id: str, text: str) -> str:
     return _content_of(raw)
 
 
-def analysis_handler(config: HermesConfig):
+def analysis_handler(config: HermesConfig, names: Callable[[], NameFinder] = local_names):
     def handle(context: StageContext) -> dict[str, Any]:
         if not config.enabled:
             raise StageSkipped("Hermes analysis is disabled in the configuration")
-        markdown = analyse(config, context.manifest.job_id, transcript_text(context))
-        return write_analysis(context, markdown, PROVIDER, config.model)
+        outgoing = prepare(context, names)
+        markdown = analyse(config, context.manifest.job_id, outgoing.text)
+        return write_analysis(context, markdown, outgoing, PROVIDER, config.model)
     return handle
 
 
