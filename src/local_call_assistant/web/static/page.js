@@ -1,0 +1,510 @@
+"use strict";
+
+// All text from recordings, file names and remarks is inserted with textContent.
+
+const POLL_MS = 3000;
+const byId = (id) => document.getElementById(id);
+
+function el(tag, options = {}, ...children) {
+  const node = document.createElement(tag);
+  const { text, on, ...attributes } = options;
+  if (text !== undefined) node.textContent = text;
+  for (const [name, handler] of Object.entries(on || {})) node.addEventListener(name, handler);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value === true) node.setAttribute(name, "");
+    else if (value !== false && value !== null) node.setAttribute(name, value);
+  }
+  node.append(...children.filter(Boolean));
+  return node;
+}
+
+// ----- talking to the program ------------------------------------------------
+
+class Refused extends Error {}
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    byId("offline").hidden = false;
+    throw new Refused("The program cannot be reached.");
+  }
+  byId("offline").hidden = true;
+  return readAnswer(response.status, await response.json().catch(() => ({})));
+}
+
+function readAnswer(status, answer) {
+  if (status === 401) location.replace("/sign-in");
+  if (status < 200 || status > 299) throw new Refused(answer.error || "That did not work.");
+  return answer;
+}
+
+// ----- words -----------------------------------------------------------------
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const clock = (seconds) => {
+  const total = Math.floor(seconds);
+  const parts = [Math.floor(total / 60) % 60, total % 60].map((n) => String(n).padStart(2, "0"));
+  return (total >= 3600 ? [Math.floor(total / 3600), ...parts] : parts).join(":");
+};
+// Messages from the program start with an exact time; show it like all others.
+const readableTime = (text) => text.replace(/^\d{4}-\d\d-\d\dT[\d:.]+\+00:00(?=: )/,
+  (time) => dateFormat.format(new Date(time)));
+const title = (job) => job.name || "Recording";
+const when = (job) => dateFormat.format(new Date(job.started_at));
+
+const CONSENT = {
+  "everyone-agreed": "Everyone agreed",
+  "only-me": "Only my own voice",
+  withdrawn: "Consent withdrawn",
+  deleted: "Being deleted",
+};
+
+/** One line about a job: [text, style]. */
+function state(job) {
+  const { transcription, analysis, note } = job.stages;
+  if (job.consent === "deleted") return ["Being deleted", "wait"];
+  if (job.status === "recording") return ["Recording now", "bad"];
+  if (job.consent === "withdrawn") return ["Consent withdrawn. Not processed.", "wait"];
+  if (!job.confirmed) return ["Waiting for you to confirm consent", "wait"];
+  if (job.activity === "working") return ["Being transcribed", "wait"];
+  if (job.activity === "waiting") return ["Waiting its turn", "wait"];
+  if (job.problem) return ["Something failed. Open for details.", "bad"];
+  const failed = [transcription, analysis, note].find((stage) => stage.status === "failed");
+  if (failed) return ["Something failed. Open for details.", "bad"];
+  if (transcription.status === "done") return ["Transcript ready", "done"];
+  if (transcription.status === "skipped") return ["Stored. Transcription is switched off.", "wait"];
+  return ["Stored, not transcribed yet", "wait"];
+}
+
+const stateLine = (job) => {
+  const [text, style] = state(job);
+  return el("span", { class: `meta state-${style}`, text });
+};
+
+// ----- the consent question, always without a ticked answer --------------------
+
+function consentQuestion(prefix, question, onAnswer) {
+  const remark = el("input", {
+    type: "text", id: `${prefix}-remark`, maxlength: 200, autocomplete: "off",
+    placeholder: "for example: asked at the start, Anna and Ben",
+  });
+  const choice = (value, text) => el("label", { class: "choice" },
+    el("input", { type: "radio", name: `${prefix}-consent`, value, on: { change: onAnswer } }),
+    el("span", { text }));
+  const node = el("div", {},
+    el("fieldset", {},
+      el("legend", { text: question }),
+      choice("everyone-agreed", "Yes, everyone who can be heard agreed"),
+      choice("only-me", "Only my own voice can be heard")),
+    el("label", { class: "remark" }, el("span", { text: "Remark (optional)" }), remark));
+  return {
+    node,
+    answer: () => node.querySelector("input[type=radio]:checked")?.value || "",
+    remark: () => remark.value,
+  };
+}
+
+// ----- adding a recording -------------------------------------------------------
+
+const add = { file: null, question: null };
+
+function resetAdd() {
+  add.file = null;
+  byId("add").reset();
+  byId("file-name").textContent = "Choose a recording";
+  byId("add-rest").hidden = true;
+  byId("progress").hidden = true;
+  byId("file").disabled = false;
+}
+
+function chooseFile() {
+  const [file] = byId("file").files;
+  if (!file) return;
+  add.file = file;
+  add.question = consentQuestion("add", "Did everyone agree to this recording?", labelAddButton);
+  byId("add-consent").replaceChildren(add.question.node);
+  byId("file-name").textContent = file.name;
+  byId("add-rest").hidden = false;
+  say("");
+  labelAddButton();
+}
+
+function labelAddButton() {
+  byId("add-button").textContent = add.question.answer() ? "Add and transcribe" : "Add, confirm later";
+}
+
+function say(text, isError = false) {
+  byId("add-message").textContent = text;
+  byId("add-message").classList.toggle("error", isError);
+}
+
+const OUTCOME = {
+  ingested: "Added.",
+  duplicate: "This recording is already in the list. Its consent was not changed.",
+  deleted: "You deleted this recording before, so it was not added again.",
+};
+
+/** XMLHttpRequest, because fetch cannot report upload progress. */
+function upload(file, consent, remark) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", "/api/import");
+    request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+    request.setRequestHeader("X-Modified", String(file.lastModified));
+    request.setRequestHeader("X-Consent", consent);
+    request.setRequestHeader("X-Remark", encodeURIComponent(remark));
+    request.upload.onprogress = (event) => { byId("progress").value = event.loaded / event.total; };
+    request.onerror = () => reject(new Refused("The connection broke. Nothing was stored; try again."));
+    request.onload = () => {
+      let answer = {};
+      try { answer = JSON.parse(request.responseText); } catch { /* handled as a failure below */ }
+      try { resolve(readAnswer(request.status, answer)); } catch (error) { reject(error); }
+    };
+    request.send(file);
+  });
+}
+
+async function submitAdd(event) {
+  event.preventDefault();
+  if (!add.file) return;
+  byId("add-button").disabled = byId("file").disabled = true;
+  byId("progress").value = 0;
+  byId("progress").hidden = false;
+  say("Sending. Keep this page open.");
+  try {
+    const answer = await upload(add.file, add.question.answer(), add.question.remark());
+    resetAdd();
+    say(OUTCOME[answer.outcome] || "");
+    await refresh();
+  } catch (error) {
+    byId("progress").hidden = true;
+    byId("file").disabled = false;
+    say(error.message, true);
+  } finally {
+    byId("add-button").disabled = false;
+  }
+}
+
+// ----- recording on this computer --------------------------------------------------
+
+const recording = { status: { state: "unavailable", message: "" }, question: null, busy: false, problem: "", answeredAt: 0 };
+const ANSWER_MS = 5000;
+const RUNNING = ["recording", "paused", "saving"];
+const SIDE_NAMES = { microphone: "your microphone", computer: "this computer's sound" };
+
+/** A fresh, unanswered question for every recording. */
+function askForRecording() {
+  recording.question = consentQuestion("record", "Has everyone agreed to be recorded?",
+    () => { byId("record-button").disabled = recording.busy; });
+  byId("record-consent").replaceChildren(recording.question.node);
+  byId("record-button").disabled = true;
+}
+
+async function loadDevices() {
+  const found = await api("/api/recorder/devices");
+  for (const [side, devices] of Object.entries(found)) {
+    const select = byId(`device-${side}`);
+    const before = select.value;
+    select.replaceChildren(...devices.map((device) => el("option",
+      { value: device.id, text: device.name, selected: device.default })));
+    if (devices.some((device) => device.id === before)) select.value = before;
+  }
+}
+
+async function startRecording(event) {
+  event.preventDefault();
+  recording.busy = true;
+  byId("record-button").disabled = true;
+  byId("record-message").textContent = "";
+  try {
+    await api("/api/recorder/start", {
+      state: recording.question.answer(), remark: recording.question.remark(),
+      microphone: byId("device-microphone").value, computer: byId("device-computer").value,
+    });
+  } catch (error) {
+    byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
+  } finally {
+    recording.busy = false;
+    askForRecording(); // one answer is good for one attempt
+  }
+}
+
+async function controlRecording(action) {
+  recording.problem = "";
+  byId("rec-pause").disabled = byId("rec-stop").disabled = true;
+  try {
+    await api(`/api/recorder/${action}`, {});
+  } catch (error) {
+    recording.problem = `That did not work: ${error.message}`;
+  }
+}
+
+function showRecording(status) {
+  const before = recording.status;
+  recording.status = status;
+  const running = RUNNING.includes(status.state);
+  if (status.state !== before.state) {
+    recording.problem = "";
+    // A form that was filled in before this recording must not start the next one.
+    if (status.state !== "unavailable") askForRecording();
+    if (status.state === "idle") loadDevices().catch((error) => { byId("record-message").textContent = error.message; });
+  }
+  byId("recording").hidden = !running;
+  byId("record").hidden = running || status.state === "unavailable";
+  document.title = running ? `● ${status.state === "paused" ? "Paused" : "REC"} · Local Call Assistant` : "Local Call Assistant";
+  if (running) {
+    byId("recording").classList.toggle("paused", status.state === "paused");
+    byId("rec-state").textContent = { recording: "Recording", paused: "Paused, nothing is recorded", saving: "Saving" }[status.state];
+    byId("rec-clock").textContent = clock(status.seconds);
+    for (const side of Object.keys(SIDE_NAMES)) {
+      // Loudness is heard in steps of ten, so the bar shows it that way.
+      byId(`level-${side}`).value = Math.max(0, 1 + Math.log10(Math.max(status.level[side], 0.001)) / 3);
+    }
+    byId("rec-pause").textContent = status.state === "paused" ? "Continue" : "Pause";
+    byId("rec-pause").disabled = byId("rec-stop").disabled = status.state === "saving";
+    byId("rec-warning").textContent = recordingWarning(status);
+  } else if (RUNNING.includes(before.state)) {
+    byId("record-message").textContent = status.message || "Saved.";
+    refresh();
+  } else if (status.message && status.state !== before.state) {
+    byId("record-message").textContent = status.message;
+  }
+}
+
+function recordingWarning(status) {
+  const lines = [recording.problem, status.message].filter(Boolean);
+  if (status.overflows) lines.push(`The computer was too busy and lost some sound (${status.overflows} times). Close other programs if you can.`);
+  for (const side of status.lost) lines.push(`The device for ${SIDE_NAMES[side]} has stopped. Only the other side is being recorded.`);
+  if (status.silent.includes("microphone")) lines.push("Your microphone has been silent for a while. If you are speaking, another device is selected, or it is muted.");
+  if (status.silent.includes("computer")) lines.push("This computer has played nothing for a while. That is normal while the others are quiet; if you hear them, another output is selected.");
+  return lines.join(" ");
+}
+
+/**
+ * Tells the program that this page is alive. Sent when a status line arrives, not by a
+ * timer: browsers slow timers down behind another window, but a frozen page is silent.
+ * Also while nothing is recorded: a recording can only be started from a living page.
+ */
+function answer() {
+  if (Date.now() - recording.answeredAt < ANSWER_MS) return;
+  recording.answeredAt = Date.now();
+  api("/api/recorder/answer", {}).catch(() => {});
+}
+
+/**
+ * Follows the recorder through one connection that stays open. Without any page that
+ * is connected and answers, a recording is stopped and saved.
+ */
+async function followRecorder() {
+  for (;;) {
+    let broken = false;
+    try {
+      const response = await fetch("/api/recorder");
+      if (response.status === 401) { location.replace("/sign-in"); return; }
+      if (response.status === 403) return; // another device: this computer's sound is not for it
+      if (!response.ok) throw new Refused("");
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const lines = (rest + value).split("\n");
+        rest = lines.pop();
+        if (lines.length) showRecording(JSON.parse(lines[lines.length - 1]));
+        answer();
+      }
+    } catch { broken = true; } // tried again below
+    if (broken && RUNNING.includes(recording.status.state)) {
+      byId("rec-warning").textContent = "No connection to the program. It may have stopped recording.";
+    }
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+  }
+}
+
+// ----- the list --------------------------------------------------------------------
+
+function showList(data) {
+  if (!shownList && !data.jobs.length) byId("ask").open = true;
+  shownList = true;
+  byId("jobs").replaceChildren(...data.jobs.map((job) => el("li", {},
+    el("a", { href: `#${job.job_id}` },
+      el("strong", { text: title(job) }),
+      el("span", { class: "meta", text: `${when(job)} · ` }),
+      stateLine(job)))));
+  byId("empty").hidden = data.jobs.length > 0;
+  const notices = [];
+  if (!data.transcription_enabled) {
+    notices.push("Transcription is switched off in the configuration file. Recordings are only stored.");
+  }
+  if (data.damaged.length) {
+    notices.push(`${data.damaged.length} recording(s) have a damaged record. "lca status" names them.`);
+  }
+  byId("notice").textContent = notices.join(" ");
+  byId("notice").hidden = notices.length === 0;
+}
+
+// ----- one recording ------------------------------------------------------------------
+
+const STAGE_NAMES = { transcription: "Transcription", analysis: "Summary", note: "Draft note" };
+
+function showDetail(job) {
+  const message = el("p", { class: "message error", role: "alert" });
+  const act = (work) => async () => {
+    message.textContent = "";
+    try { await work(); await refresh(true); } catch (error) { message.textContent = error.message; }
+  };
+  byId("detail").replaceChildren(...[
+    el("p", {}, el("a", { href: "#", text: "← All recordings" })),
+    el("h1", { text: title(job) }),
+    el("p", {}, el("span", { class: "meta", text: `${when(job)} · ` }), stateLine(job)),
+    message,
+    ...(job.confirmed ? [] : [confirmCard(job, act)]),
+    playerCard(job),
+    ...results(job, act),
+    consentCard(job, act),
+  ].filter(Boolean));
+}
+
+function confirmCard(job, act) {
+  if (job.consent === "deleted") return null;
+  const button = el("button", { class: "primary", type: "button", disabled: true, text: "Confirm" });
+  const question = consentQuestion("confirm", "Did everyone agree to this recording?",
+    () => { button.disabled = false; });
+  button.addEventListener("click", act(() => api(`/api/jobs/${job.job_id}/consent`,
+    { state: question.answer(), remark: question.remark() })));
+  return el("div", { class: "card" }, question.node,
+    el("p", { class: "hint", text: "Until you confirm, this recording is only stored." }), button);
+}
+
+function playerCard(job) {
+  if (job.status === "recording" || job.consent === "deleted") return null;
+  return el("audio", { id: "player", controls: true, preload: "metadata",
+    src: `/api/jobs/${job.job_id}/audio` });
+}
+
+function results(job, act) {
+  const parts = [];
+  if (job.problem) {
+    parts.push(el("p", { class: "card error", text: `Not processed: ${job.problem}. It is tried again when the program starts; "lca process" shows the details.` }));
+  }
+  for (const [name, label] of Object.entries(STAGE_NAMES)) {
+    const stage = job.stages[name];
+    if (stage.status !== "failed") continue;
+    parts.push(el("div", { class: "card" },
+      el("p", { class: "error", text: `${label} failed: ${stage.error || "unknown reason"}` }),
+      el("button", { type: "button", text: "Try again",
+        on: { click: act(() => api(`/api/jobs/${job.job_id}/retry`, { stage: name })) } })));
+  }
+  if (job.analysis) {
+    parts.push(el("section", {}, el("h2", { text: "Summary" }), el("p", { class: "analysis", text: job.analysis })));
+  }
+  if (job.segments.length) {
+    parts.push(el("section", {}, el("h2", { text: "Transcript" }),
+      el("ol", { class: "transcript" }, ...job.segments.map((segment) => el("li", {},
+        el("button", { type: "button", text: clock(segment.start), title: "Play from here",
+          on: { click: () => playFrom(segment.start) } }),
+        el("span", { text: segment.text }))))));
+  } else if (job.stages.transcription.status === "done") {
+    parts.push(el("p", { class: "hint", text: "No speech was found in this recording." }));
+  }
+  return parts;
+}
+
+function playFrom(seconds) {
+  const player = byId("player");
+  player.currentTime = seconds;
+  player.play().catch(() => {});
+}
+
+function consentCard(job, act) {
+  if (job.consent === "deleted") {
+    return el("p", { class: "hint", text: "The rest is removed as soon as the program lets go of it." });
+  }
+  const lines = [CONSENT[job.consent] || "Not confirmed"];
+  if (job.consent_at) lines.push(dateFormat.format(new Date(job.consent_at)));
+  if (job.remark) lines.push(job.remark);
+  const withdraw = act(async () => {
+    if (!confirm("Withdraw consent? Processing stops, and the transcript and summary are removed. The audio stays until you delete it.")) return;
+    tellResult(await api(`/api/jobs/${job.job_id}/withdraw`, {}));
+  });
+  const remove = act(async () => {
+    if (!confirm("Delete this recording for good, with its transcript and summary?")) return;
+    const answer = await api(`/api/jobs/${job.job_id}/delete`, {});
+    tellResult(answer);
+    location.hash = "";
+  });
+  return el("section", { class: "card" },
+    el("h2", { text: "Consent" }),
+    el("p", { text: lines.join(" · ") }),
+    ...job.messages.map((text) => el("p", { class: "hint", text: readableTime(text) })),
+    el("div", { class: "actions" },
+      job.confirmed && el("button", { type: "button", text: "Withdraw consent", on: { click: withdraw } }),
+      el("button", { type: "button", class: "danger", text: "Delete recording", on: { click: remove } })));
+}
+
+function tellResult(answer) {
+  const lines = [];
+  if (!answer.finished) {
+    lines.push("Not everything could be removed yet, for example because a file is open in another program. It is not used any more, and the rest is removed when this program starts again.");
+  }
+  if (answer.kept_note) lines.push(`A note about it is still in your vault:\n${answer.kept_note}`);
+  if (lines.length) alert(lines.join("\n\n"));
+}
+
+// ----- keeping the page up to date ---------------------------------------------------------
+
+let shown = "";
+let shownList = false;
+
+/** An answer that is being given on the open recording, which a redraw would erase. */
+const answering = () => Boolean(byId("detail").querySelector("input:checked"))
+  || Boolean(byId("confirm-remark")?.value);
+
+async function refresh(force = false) {
+  const jobId = location.hash.slice(1);
+  let data;
+  try {
+    data = await api(jobId ? `/api/jobs/${jobId}` : "/api/jobs");
+  } catch (error) {
+    if (jobId && !byId("offline").hidden) return;
+    if (jobId) location.hash = "";
+    return;
+  }
+  if (location.hash.slice(1) !== jobId) return; // moved on while waiting
+  // Redrawn only when something changed: a redraw would stop the player and
+  // clear an answer that is being given.
+  const now = jobId + JSON.stringify(data);
+  if (now === shown) return;
+  if (!force && jobId && shown.startsWith(jobId) && answering()) return;
+  shown = now;
+  byId("overview").hidden = Boolean(jobId);
+  byId("detail").hidden = !jobId;
+  if (jobId) {
+    showDetail(data);
+  } else {
+    byId("detail").replaceChildren(); // also stops its player
+    showList(data);
+  }
+}
+
+byId("file").addEventListener("change", chooseFile);
+byId("add").addEventListener("submit", submitAdd);
+byId("record").addEventListener("submit", startRecording);
+byId("devices").addEventListener("toggle", () => { if (byId("devices").open) loadDevices().catch(() => {}); });
+byId("rec-stop").addEventListener("click", () => controlRecording("stop"));
+byId("rec-pause").addEventListener("click",
+  () => controlRecording(recording.status.state === "paused" ? "resume" : "pause"));
+byId("sign-out").addEventListener("click", async () => {
+  await api("/api/sign-out", {}).catch(() => {});
+  location.replace("/sign-in");
+});
+window.addEventListener("hashchange", () => { refresh(); scrollTo(0, 0); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+followRecorder();
+setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+refresh();

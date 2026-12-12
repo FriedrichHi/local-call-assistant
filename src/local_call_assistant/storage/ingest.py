@@ -25,7 +25,9 @@ from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool, SpoolError, sha256_of
 
 INGEST_LOCK_NAME = "ingest.lock"
-AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".ogg", ".opus", ".flac", ".webm", ".aac"})
+# .mp4 is what Meetily writes; .3gp and .amr come from phone call recorders.
+AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".mp4", ".ogg", ".oga", ".opus", ".flac",
+                              ".webm", ".aac", ".3gp", ".amr"})
 DEFAULT_MIN_AGE_SECONDS = 60.0
 
 
@@ -42,7 +44,9 @@ class IngestResult:
 
 def ingest_file(spool: RecordingSpool, path: Path, *,
                 min_age_seconds: float = DEFAULT_MIN_AGE_SECONDS,
-                consent: Consent | None = None) -> IngestResult:
+                consent: Consent | None = None,
+                original_name: str | None = None) -> IngestResult:
+    """Import one file. ``original_name`` is for display, when ``path`` is only a temporary copy."""
     if path.suffix.lower() not in AUDIO_EXTENSIONS or not path.is_file():
         return IngestResult(path, "not-audio")
     # Heuristic: a recorder may still be writing a recent file. min_age <= 0
@@ -53,12 +57,19 @@ def ingest_file(spool: RecordingSpool, path: Path, *,
     if not lock.acquire():
         return IngestResult(path, "busy")  # another ingest is running
     try:
-        return _ingest_locked(spool, path, consent)
+        return _ingest_locked(spool, path, consent, _source_of(path, original_name))
     finally:
         lock.release()
 
 
-def _ingest_locked(spool: RecordingSpool, path: Path, consent: Consent | None) -> IngestResult:
+def _source_of(path: Path, original_name: str | None) -> dict[str, str]:
+    if original_name is not None:
+        return {"original_name": original_name}
+    return {"original_name": path.name, "original_path": str(path.resolve())}
+
+
+def _ingest_locked(spool: RecordingSpool, path: Path, consent: Consent | None,
+                   source: dict[str, str]) -> IngestResult:
     before = path.stat()
     digest = sha256_of(path)
     existing = _find_by_source_digest(spool, digest)
@@ -71,11 +82,12 @@ def _ingest_locked(spool: RecordingSpool, path: Path, consent: Consent | None) -
     with spool.job(job_id) as owned:  # so that recovery leaves the unfinished import alone
         if not owned:
             raise SpoolError(f"could not lock new job {job_id}")
-        return _copy_into_job(spool, path, job_id, digest, before, consent)
+        return _copy_into_job(spool, path, job_id, digest, before, consent, source)
 
 
 def _copy_into_job(spool: RecordingSpool, path: Path, job_id: str, digest: str,
-                   before: os.stat_result, consent: Consent | None) -> IngestResult:
+                   before: os.stat_result, consent: Consent | None,
+                   source: dict[str, str]) -> IngestResult:
     target_name = f"recordings/completed/{job_id}{path.suffix.lower()}"
     try:
         _copy_verified(path, spool.root / target_name, digest)
@@ -89,7 +101,7 @@ def _copy_into_job(spool: RecordingSpool, path: Path, job_id: str, digest: str,
         job_id=job_id, status=JobStatus.COMPLETE, source_kind="ingest",
         started_at=_iso_from_timestamp(stat.st_mtime), ended_at=utc_now(),
         audio_file=target_name, sha256=digest, audio_bytes=stat.st_size,
-        source={"original_path": str(path.resolve()), "original_sha256": digest},
+        source={**source, "original_sha256": digest},
     )
     if consent is not None:
         spool.consent.confirm(job_id, consent)

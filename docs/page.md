@@ -1,0 +1,63 @@
+# The page
+
+```bash
+lca serve
+```
+
+This opens a page on this computer and runs until you press Ctrl+C. There you can
+
+- record a call on this computer (Windows, see [recording](recording.md))
+- add a recording: choose the file, say whether everyone agreed, done
+- see the state of every recording, play it, and read its transcript
+- confirm or withdraw consent, and delete a recording
+
+A recording with confirmed consent is transcribed by itself when transcription is
+switched on (see [transcription](transcription.md)). One without it is stored and
+waits for you (see [privacy and consent](privacy-and-consent.md)).
+
+The date shown is the file's own, which is normally when the recording ended.
+
+## Signing in
+
+The browser that `lca serve` opens is signed in by itself, with a link that works
+once and for one minute. Any other browser asks for the page key:
+
+```bash
+lca page-key             # shows it
+lca page-key --replace   # makes a new one; restart lca serve afterwards
+```
+
+A browser stays signed in for 30 days. "Sign out" ends that on the device you use.
+If a device is lost, replace the key and restart `lca serve`: that signs out every
+device. Until the restart the old key and all devices keep working.
+
+## Settings
+
+```toml
+[page]
+port = 8377
+# The https address of a proxy on your private network, to use the page from
+# another device. Without it, only this computer can reach the page.
+# public_origin = "https://computer.your-network.example"
+```
+
+The proxy has to pass the browser's `Host` header on unchanged (`tailscale serve`
+does). If it does not, the page opens but every button is refused.
+
+## How it is protected
+
+The page shows private conversations, so:
+
+- It listens on 127.0.0.1 only, and there is no setting to change that.
+- Every request except for the sign-in page needs a signed cookie that scripts
+  cannot read. Requests that change something must also come from the page itself.
+- Requests for any address other than this computer's or `public_origin` are
+  refused, which stops other websites from reaching the page through your browser.
+- Recording can only be started and controlled on this computer, not through
+  `public_origin`. Nobody can switch on your microphone from another device.
+- After five wrong keys, signing in is locked for a minute.
+- The page loads nothing from the internet and keeps no log of requests.
+
+The key is in `page-key` in the runtime folder, readable only by you. Another
+program running under your own user account could read it, as it could read the
+recordings themselves.

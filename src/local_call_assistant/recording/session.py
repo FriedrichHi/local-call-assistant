@@ -12,11 +12,12 @@ class RecordingSession:
         self.state = RecordingState.READY
         self._manifest: Manifest | None = None
 
-    def start(self, *, sample_rate: int, channels: int, consent: Consent) -> None:
+    def start(self, *, sample_rate: int, channels: int, consent: Consent) -> str:
         self._require(RecordingState.RECORDING)
         self._manifest = self.spool.start(sample_rate=sample_rate, channels=channels,
                                           consent=consent)
         self.state = RecordingState.RECORDING
+        return self._manifest.job_id
 
     def write(self, data: bytes) -> None:
         if self.state != RecordingState.RECORDING or self._manifest is None:

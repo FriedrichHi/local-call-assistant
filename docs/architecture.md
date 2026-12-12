@@ -20,8 +20,8 @@ All data lives outside the repository, in a per-user folder:
 
 Set `LCA_HOME` or pass `--home` to use another folder. Inside it:
 `recordings/` (audio), `manifests/` (one JSON per recording), `transcripts/`,
-`analysis/`, `consent/` (one JSON per recording), `locks/` and the optional
-`config.toml`.
+`analysis/`, `consent/` (one JSON per recording), `incoming/` (uploads in
+progress), `locks/`, `page-key` and the optional `config.toml`.
 
 ## Guarantees
 
@@ -49,6 +49,23 @@ Set `LCA_HOME` or pass `--home` to use another folder. Inside it:
 - **Ingest is read-only.** `lca ingest` copies a recorder's file, verifies the
   copy and never modifies the original. The same file is not ingested
   twice, and not again after it was deleted.
+
+## The page
+
+`lca serve` is a small HTTP server on 127.0.0.1 ([page](page.md)). It does nothing
+the command line cannot do. `web/server.py` checks requests, `web/service.py` does
+the work through the same spool and pipeline, and `web/worker.py` runs
+`lca process <job>` as a child process, one at a time. A crash in the speech model
+therefore cannot end the page, and withdrawing consent ends the work and
+everything it started (on Windows as far as `taskkill` can reach it).
+
+## Recording
+
+`capture/` delivers sound and knows nothing else; there is one backend, for
+Windows. `recording/recorder.py` asks for consent, owns the one running recording
+and writes it through `RecordingSession` into the spool, so everything the spool
+guarantees holds for it. `recording/timeline.py` puts both sound sources on one
+clock. See [recording](recording.md).
 
 ## Configuration (`config.toml`)
 
@@ -78,6 +95,10 @@ enabled = false
 command = ["claude"]
 # model = "sonnet"     # omit to use the CLI's default model
 timeout_seconds = 600
+
+[page]                 # the local page, see page.md
+port = 8377
+# public_origin = "https://computer.your-network.example"
 
 [hermes]               # alternative: a Hermes API server
 enabled = false
@@ -120,5 +141,4 @@ refused before anything reads or sends it.
 
 ## Not built yet
 
-Own WASAPI capture (fallback if no existing recorder passes phase 0), a tray
-interface and Linux/macOS capture (OPS-60).
+A tray icon, an installer, names for the speakers and Linux/macOS capture (OPS-60).

@@ -1,0 +1,493 @@
+"""The page's HTTP server: loopback only, standard library only.
+
+Every request passes the same checks in the same order, whatever the route:
+Host, then (for changes) Origin, then the session, then size. Responses are
+never cached, never framed and may load nothing from elsewhere. One request per
+connection: a refused request's unread body can then never be taken for a second
+request.
+
+Requests are not logged: their addresses contain job IDs, and file names and
+remarks travel in headers.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import select
+import shutil
+import socket
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from local_call_assistant.capture import CaptureError
+from local_call_assistant.consent import ConsentError
+from local_call_assistant.storage.spool import SpoolError
+from local_call_assistant.web.auth import Gate, SESSION_SECONDS, SignInLocked
+from local_call_assistant.web.service import RequestError, Service
+
+LOOPBACK = "127.0.0.1"
+MAX_JSON_BYTES = 64 * 1024
+SOCKET_TIMEOUT_SECONDS = 60.0
+DISCARD_SECONDS = 5.0
+LOCAL_COOKIE = "lca_session"
+SECURE_COOKIE = "__Host-lca_session"  # browsers accept this name only over HTTPS
+STATUS_SECONDS = 0.5
+IDLE_STATUS_SECONDS = 2.0
+MAX_STATUS_STREAMS = 4
+RANGE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
+HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "media-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'"),
+    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+    "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
+}
+STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+AUDIO_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "audio/mp4",
+               ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg",
+               ".flac": "audio/flac", ".webm": "audio/webm", ".aac": "audio/aac",
+               ".3gp": "audio/3gpp", ".amr": "audio/amr"}
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Address:
+    """One way to reach the page."""
+    host: str    # as in the Host header, lower case
+    origin: str  # as in the Origin header, lower case
+
+    local: bool  # this computer itself, not a proxy
+
+    @property
+    def secure(self) -> bool:
+        return self.origin.startswith("https://")
+
+
+def addresses(port: int, public_origin: str | None) -> list[Address]:
+    local = [Address(f"{name}:{port}", f"http://{name}:{port}", local=True)
+             for name in (LOOPBACK, "localhost")]
+    if public_origin is None:
+        return local
+    return [*local, Address(urlsplit(public_origin).netloc, public_origin, local=False)]
+
+
+@dataclass(frozen=True)
+class Route:
+    method: str
+    pattern: re.Pattern[str]
+    handler: Callable[..., None]
+    public: bool = False  # reachable without a session
+    local: bool = False   # only from this computer, never through public_origin
+
+
+class StatusStreams:
+    """Keeps the number of open status connections below a browser's limit.
+
+    A browser opens six connections to one address at most. With six tabs, their
+    status connections would leave none for pressing Stop. A new one therefore ends
+    the oldest, whose page simply connects again.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: list[object] = []
+
+    @contextmanager
+    def one(self) -> Iterator[Callable[[], bool]]:
+        """Yields a function that tells whether this connection may stay open."""
+        me = object()
+        with self._lock:
+            self._open = [*self._open, me][-MAX_STATUS_STREAMS:]
+        try:
+            yield lambda: me in self._open
+        finally:
+            with self._lock:
+                self._open = [other for other in self._open if other is not me]
+
+
+class PageServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # Without this, Linux refuses a restart for a minute. On Windows the same
+    # option would let another program take over the port, so there the opposite
+    # is asked for in server_bind.
+    allow_reuse_address = os.name != "nt"
+
+    def __init__(self, port: int, service: Service, gate: Gate,
+                 public_origin: str | None = None) -> None:
+        super().__init__((LOOPBACK, port), Handler)
+        self.service = service
+        self.gate = gate
+        self.streams = StatusStreams()
+        self.addresses = {a.host: a for a in addresses(self.server_address[1], public_origin)}
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # The default prints a traceback with request details.
+        kind = sys.exc_info()[0]
+        logger.warning("a request ended with an unexpected error: %s", kind and kind.__name__)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: PageServer
+    timeout = SOCKET_TIMEOUT_SECONDS
+    server_version, sys_version = "lca", ""
+    address: Address
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    # ----- the checks every request passes --------------------------------
+    def do_GET(self) -> None:
+        self._serve("GET")
+
+    def do_POST(self) -> None:
+        self._serve("POST")
+
+    def _serve(self, method: str) -> None:
+        try:
+            self._checked(method)
+        except RequestError as error:
+            self._json({"error": str(error)}, error.status)
+        except ConsentError as error:
+            self._json({"error": str(error)}, 409)
+        except KeyError:
+            self._json({"error": "there is no such recording"}, 404)
+        except (TimeoutError, ConnectionError):
+            self.close_connection = True  # nobody is listening any more
+        except (CaptureError, SpoolError, ValueError) as error:
+            self._json({"error": str(error)}, 409)
+        except OSError as error:
+            logger.warning("a request failed: %s: %s", type(error).__name__, error.strerror)
+            self._json({"error": f"the computer reported a problem: {error.strerror}"}, 500)
+
+    def _checked(self, method: str) -> None:
+        address = self.server.addresses.get((self._only("Host") or "").lower())
+        if address is None:
+            raise RequestError("unknown address", 421)
+        self.address = address
+        if method != "GET" and (self._only("Origin") or "").lower() != address.origin:
+            raise RequestError("this request did not come from the page", 403)
+        path = urlsplit(self.path).path
+        matches = [(r, m) for r in ROUTES if r.method == method and (m := r.pattern.fullmatch(path))]
+        public = any(route.public for route, _ in matches)
+        if not public and not self.server.gate.is_session(self._cookie()):
+            if method == "GET" and path == "/":
+                self._redirect("/sign-in")
+                return
+            raise RequestError("sign in first", 401)
+        if not matches:
+            raise RequestError("there is no such page", 404)
+        route, match = matches[0]
+        if route.local and not self.address.local:
+            # Nobody may switch on this computer's microphone from somewhere else.
+            raise RequestError("recording is controlled on the computer itself", 403)
+        route.handler(self, *match.groups())
+
+    def _only(self, name: str) -> str | None:
+        """A header that must appear at most once."""
+        values = self.headers.get_all(name, [])
+        return values[0].strip() if len(values) == 1 else None
+
+    def _cookie_name(self) -> str:
+        return SECURE_COOKIE if self.address.secure else LOCAL_COOKIE
+
+    def _cookie(self) -> str | None:
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(self._cookie_name())
+        except CookieError:
+            return None
+        return morsel.value if morsel else None
+
+    # ----- routes: signing in and the files of the page ---------------------
+    def get_sign_in(self) -> None:
+        self._static("sign-in.html")
+
+    def get_page(self) -> None:
+        self._static("page.html")
+
+    def get_static(self, name: str) -> None:
+        self._static(name)
+
+    def post_sign_in(self) -> None:
+        body, gate = self._body(), self.server.gate
+        try:
+            session = (gate.sign_in_with_code(_text(body, "code")) if "code" in body
+                       else gate.sign_in(_text(body, "key")))
+        except SignInLocked:
+            raise RequestError("too many wrong keys; wait a minute", 429) from None
+        if session is None:
+            raise RequestError("that is not the page key", 403)
+        self._json({}, cookie=self._cookie_header(session, SESSION_SECONDS))
+
+    def post_sign_out(self) -> None:
+        self._json({}, cookie=self._cookie_header("", 0))
+
+    def _cookie_header(self, value: str, max_age: int) -> str:
+        secure = "; Secure" if self.address.secure else ""
+        return (f"{self._cookie_name()}={value}; Path=/; Max-Age={max_age}; "
+                f"HttpOnly; SameSite=Strict{secure}")
+
+    # ----- routes: recordings ------------------------------------------------
+    def get_jobs(self) -> None:
+        self._json(self.server.service.jobs())
+
+    def get_job(self, job_id: str) -> None:
+        self._json(self.server.service.job(job_id))
+
+    def get_audio(self, job_id: str) -> None:
+        path = self.server.service.audio(job_id)
+        with path.open("rb") as audio:
+            size = path.stat().st_size
+            start, end = self._range(size)
+            partial = (start, end) != (0, size - 1)
+            self.send_response(206 if partial else 200)
+            self._headers(AUDIO_TYPES.get(path.suffix, "application/octet-stream"), end - start + 1)
+            self.send_header("Accept-Ranges", "bytes")
+            if partial:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            audio.seek(start)
+            shutil.copyfileobj(_Limited(audio, end - start + 1), self.wfile)
+
+    def _range(self, size: int) -> tuple[int, int]:
+        """The requested part of a file; the whole file if the header is unusual."""
+        match = RANGE.fullmatch(self._only("Range") or "")
+        if size == 0 or match is None or match.groups() in {("", ""), ("", "0")}:
+            return 0, size - 1
+        first, last = match.groups()
+        if not first:  # the last N bytes
+            return max(0, size - int(last)), size - 1
+        start, end = int(first), min(int(last) if last else size - 1, size - 1)
+        return (start, end) if start <= end else (0, size - 1)
+
+    def post_import(self) -> None:
+        length = self._length()
+        modified = self._only("X-Modified") or ""
+        self._json(self.server.service.import_upload(
+            self.rfile, length, name=self._text_header("X-File-Name"),
+            state=self._text_header("X-Consent"), remark=self._text_header("X-Remark"),
+            modified_ms=float(modified) if modified.isdecimal() else None))
+
+    def post_consent(self, job_id: str) -> None:
+        body = self._body()
+        self.server.service.confirm(job_id, _text(body, "state"), _text(body, "remark"))
+        self._json({})
+
+    def post_withdraw(self, job_id: str) -> None:
+        self._json(self.server.service.withdraw(job_id, _text(self._body(), "remark")))
+
+    def post_delete(self, job_id: str) -> None:
+        self._body()
+        self._json(self.server.service.delete(job_id))
+
+    def post_retry(self, job_id: str) -> None:
+        self.server.service.retry(job_id, _text(self._body(), "stage"))
+        self._json({})
+
+    # ----- routes: recording ---------------------------------------------------
+    def get_recorder_stream(self) -> None:
+        """Status lines for as long as the page is open.
+
+        This open connection is also how the recorder knows that somebody can see
+        the recording. Timers in the page would not do: browsers slow them down
+        while the page is behind another window.
+        """
+        service = self.server.service
+        self.send_response(200)
+        self._headers("application/x-ndjson", None)
+        self.end_headers()
+        viewing = service.recorder.visible() if service.recorder else nullcontext()
+        with viewing, self.server.streams.one() as may_stay:
+            while may_stay():
+                status = service.recorder_status()
+                self.wfile.write(json.dumps(status).encode("utf-8") + b"\n")
+                idle = status["state"] in {"idle", "unavailable"}
+                if self._page_closed(IDLE_STATUS_SECONDS if idle else STATUS_SECONDS):
+                    return
+
+    def _page_closed(self, wait: float) -> bool:
+        """Wait, or return True as soon as the other side has gone."""
+        readable, _, _ = select.select([self.connection], [], [], wait)
+        return bool(readable) and not self.connection.recv(1024)
+
+    def post_answer(self) -> None:
+        self._body()
+        if self.server.service.recorder is not None:
+            self.server.service.recorder.answered()
+        self._json({})
+
+    def get_devices(self) -> None:
+        self._json(self.server.service.devices())
+
+    def post_start(self) -> None:
+        body = self._body()
+        chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
+        self._json({"job_id": self.server.service.start_recording(
+            _text(body, "state"), _text(body, "remark"), chosen)})
+
+    def post_pause(self) -> None:
+        self._body()
+        self.server.service.pause_recording()
+        self._json({})
+
+    def post_resume(self) -> None:
+        self._body()
+        self.server.service.resume_recording()
+        self._json({})
+
+    def post_stop(self) -> None:
+        self._body()
+        self.server.service.stop_recording()
+        self._json({})
+
+    # ----- reading and answering ---------------------------------------------
+    def _text_header(self, name: str) -> str:
+        return unquote(self._only(name) or "")
+
+    def _length(self) -> int:
+        value = self._only("Content-Length") or ""
+        if not value.isdecimal() or self.headers.get("Transfer-Encoding"):
+            raise RequestError("the size of the request is missing", 411)
+        return int(value)
+
+    def _body(self) -> dict[str, Any]:
+        length = self._length()
+        if length > MAX_JSON_BYTES:
+            raise RequestError("the request is too large", 413)
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise RequestError("the request is malformed")
+        return body
+
+    def _static(self, name: str) -> None:
+        self._send(STATIC[name], STATIC_TYPES["." + name.rsplit(".", 1)[-1]])
+
+    def _json(self, value: dict[str, Any], status: int = 200, cookie: str | None = None) -> None:
+        self._send(json.dumps(value).encode("utf-8"), "application/json", status, cookie)
+
+    def _redirect(self, target: str) -> None:
+        self.send_response(303)
+        self._headers("text/plain", 0)
+        self.send_header("Location", target)
+        self.end_headers()
+
+    def _send(self, body: bytes, content_type: str, status: int = 200,
+              cookie: str | None = None) -> None:
+        try:
+            self.send_response(status)
+            self._headers(content_type, len(body))
+            if cookie is not None:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+            if status >= 400:
+                self._discard_rest()
+        except (TimeoutError, ConnectionError):
+            self.close_connection = True
+
+    def _headers(self, content_type: str, length: int | None) -> None:
+        self.send_header("Content-Type", content_type)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        for name, value in HEADERS.items():
+            self.send_header(name, value)
+
+    def _discard_rest(self) -> None:
+        """Let the browser read the refusal before the connection closes.
+
+        Closing with unread data resets the connection, and the browser then
+        shows a network error instead of our message. Bounded in size and time.
+        """
+        self.wfile.flush()
+        self.connection.settimeout(1.0)
+        deadline = time.monotonic() + DISCARD_SECONDS
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while time.monotonic() < deadline and self.connection.recv(64 * 1024):
+                pass
+        except OSError:
+            return
+
+
+class _Limited:
+    """Reads at most ``remaining`` bytes of a file."""
+
+    def __init__(self, stream: Any, remaining: int) -> None:
+        self.stream, self.remaining = stream, remaining
+
+    def read(self, size: int) -> bytes:
+        data = self.stream.read(min(size, self.remaining))
+        self.remaining -= len(data)
+        return data
+
+
+def _text(body: dict[str, Any], name: str) -> str:
+    value = body.get(name, "")
+    if not isinstance(value, str):
+        raise RequestError("the request is malformed")
+    return value
+
+
+def _load_static() -> dict[str, bytes]:
+    folder = resources.files("local_call_assistant.web") / "static"
+    return {entry.name: entry.read_bytes() for entry in folder.iterdir()
+            if "." + entry.name.rsplit(".", 1)[-1] in STATIC_TYPES}
+
+
+STATIC = _load_static()
+PUBLIC_FILES = ("sign-in.js", "page.css", "icon.svg")  # nothing private in them
+JOB = r"/api/jobs/([0-9a-f]{32})"
+
+
+def _route(method: str, pattern: str, handler: Callable[..., None], public: bool = False,
+           local: bool = False) -> Route:
+    return Route(method, re.compile(pattern), handler, public, local)
+
+
+ROUTES = (
+    _route("GET", "/sign-in", Handler.get_sign_in, public=True),
+    *(_route("GET", f"/static/({re.escape(name)})", Handler.get_static, public=True)
+      for name in PUBLIC_FILES),
+    _route("POST", "/api/sign-in", Handler.post_sign_in, public=True),
+    _route("POST", "/api/sign-out", Handler.post_sign_out),
+    _route("GET", "/", Handler.get_page),
+    _route("GET", r"/static/(page\.js)", Handler.get_static),
+    _route("GET", "/api/jobs", Handler.get_jobs),
+    _route("GET", JOB, Handler.get_job),
+    _route("GET", f"{JOB}/audio", Handler.get_audio),
+    _route("POST", "/api/import", Handler.post_import),
+    _route("POST", f"{JOB}/consent", Handler.post_consent),
+    _route("POST", f"{JOB}/withdraw", Handler.post_withdraw),
+    _route("POST", f"{JOB}/delete", Handler.post_delete),
+    _route("POST", f"{JOB}/retry", Handler.post_retry),
+    _route("GET", "/api/recorder", Handler.get_recorder_stream, local=True),
+    _route("POST", "/api/recorder/answer", Handler.post_answer, local=True),
+    _route("GET", "/api/recorder/devices", Handler.get_devices, local=True),
+    _route("POST", "/api/recorder/start", Handler.post_start, local=True),
+    _route("POST", "/api/recorder/pause", Handler.post_pause, local=True),
+    _route("POST", "/api/recorder/resume", Handler.post_resume, local=True),
+    _route("POST", "/api/recorder/stop", Handler.post_stop, local=True),
+)
