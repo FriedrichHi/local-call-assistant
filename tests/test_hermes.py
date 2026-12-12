@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from conftest import FakeTranscriber
+from conftest import FakeTranscriber, knows
 
 from local_call_assistant.config import HermesConfig, ObsidianConfig, TranscriptionConfig
 from local_call_assistant.integrations.hermes import HermesError, analysis_handler, check_endpoint
@@ -55,7 +55,7 @@ def _pipeline(spool: RecordingSpool, base_url: str, inbox: Path) -> Pipeline:
     hermes = HermesConfig(enabled=True, base_url=base_url, api_key_env=KEY_ENV)
     return Pipeline(spool, {
         "transcription": transcription_handler(TranscriptionConfig(enabled=True), FakeTranscriber()),
-        "analysis": analysis_handler(hermes),
+        "analysis": analysis_handler(hermes, knows()),
         "note": note_handler(ObsidianConfig(inbox=inbox)),
     }, max_attempts=3)
 

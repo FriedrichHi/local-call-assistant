@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,16 @@ from local_call_assistant.models import Manifest
 from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.transcription import Segment, Transcript
 
-AGREED = confirmed_now(ConsentState.EVERYONE_AGREED)
+AGREED = confirmed_now(ConsentState.EVERYONE_AGREED, summary=True)
+
+
+def knows(*names: str):
+    """Stands in for the name model (355 MB): finds exactly these names.
+
+    Returned as the part that loads the model, as the handlers want it.
+    """
+    pattern = re.compile("|".join(map(re.escape, sorted(names, key=len, reverse=True))) or r"(?!)")
+    return lambda: lambda lines: [[m.span() for m in pattern.finditer(line)] for line in lines]
 
 
 class FakeTranscriber:

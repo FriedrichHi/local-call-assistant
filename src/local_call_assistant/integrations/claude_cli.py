@@ -13,6 +13,8 @@ isolated:
 - the native executable is run directly. A Windows .cmd/.bat launcher is
   never executed, because cmd.exe would reinterpret the arguments; npm's
   launcher is resolved to the claude.exe it wraps;
+- surnames and contact details are taken out of the transcript first (see
+  analysis.py); without that nothing is sent;
 - the transcript goes in on standard input, never on the command line, from
   a temporary file that is deleted when the call ends.
 
@@ -26,13 +28,15 @@ import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from local_call_assistant.config import ClaudeConfig
 from local_call_assistant.integrations.analysis import (
-    SYSTEM_PROMPT, transcript_text, user_message, write_analysis,
+    SYSTEM_PROMPT, local_names, prepare, user_message, write_analysis,
 )
+from local_call_assistant.privacy.deidentify import NameFinder
 from local_call_assistant.processing import StageContext, StageSkipped
 
 PROVIDER = "claude-cli"
@@ -114,12 +118,13 @@ def analyse(config: ClaudeConfig, job_id: str, text: str) -> str:
     return _result_of(completed.stdout)
 
 
-def claude_handler(config: ClaudeConfig):
+def claude_handler(config: ClaudeConfig, names: Callable[[], NameFinder] = local_names):
     def handle(context: StageContext) -> dict[str, Any]:
         if not config.enabled:
             raise StageSkipped("Claude analysis is disabled in the configuration")
-        markdown = analyse(config, context.manifest.job_id, transcript_text(context))
-        return write_analysis(context, markdown, PROVIDER, config.model)
+        outgoing = prepare(context, names)
+        markdown = analyse(config, context.manifest.job_id, outgoing.text)
+        return write_analysis(context, markdown, outgoing, PROVIDER, config.model)
     return handle
 
 

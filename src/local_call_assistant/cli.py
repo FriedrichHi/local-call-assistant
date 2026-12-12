@@ -1,5 +1,5 @@
 """Command line: ``lca status | recover | ingest | ingest-dir | consent | process | retry | delete``,
-and ``lca serve | page-key`` for the local page.
+``lca preview | summary`` for summaries, and ``lca serve | page-key`` for the local page.
 
 ``lca transcribe-stdin`` is the server side of homeserver transcription; it
 reads no configuration (see integrations/homeserver_server).
@@ -14,14 +14,16 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from local_call_assistant.config import Config, config_path, load_config
-from local_call_assistant.consent import ConsentState, confirmed_now
+from local_call_assistant.consent import Consent, ConsentState, confirmed_now
+from local_call_assistant.integrations.analysis import cleaned_transcript
 from local_call_assistant.integrations.claude_cli import claude_handler
 from local_call_assistant.integrations import homeserver_server
 from local_call_assistant.integrations.hermes import analysis_handler
 from local_call_assistant.integrations.homeserver import homeserver_handler
 from local_call_assistant.integrations.obsidian import existing_note, note_handler
-from local_call_assistant.models import PROCESSABLE_STATUSES
-from local_call_assistant.processing import STAGE_ORDER, Pipeline
+from local_call_assistant.models import PROCESSABLE_STATUSES, StageStatus
+from local_call_assistant.privacy.deidentify import DeidentifyError
+from local_call_assistant.processing import STAGE_ORDER, Pipeline, StageSkipped
 from local_call_assistant.storage.ingest import ingest_directory, ingest_file
 from local_call_assistant.storage.spool import RecordingSpool, SpoolError
 from local_call_assistant.transcription import transcription_handler
@@ -72,7 +74,8 @@ def _consent_dict(spool: RecordingSpool, job_id: str) -> dict[str, object] | Non
 def cmd_consent(config: Config, args: argparse.Namespace) -> int:
     spool = RecordingSpool(config.runtime_root)
     if args.state != ConsentState.WITHDRAWN:
-        spool.confirm_consent(args.job, confirmed_now(ConsentState(args.state), args.remark))
+        spool.confirm_consent(args.job, _confirmation(config, args))
+        _print_summary_choice(config, spool, args.job)
         print(f"{args.job}: consent recorded ({args.state}); run 'lca process {args.job}'")
         return 0
     finished = spool.withdraw_consent(args.job, args.remark)
@@ -81,6 +84,52 @@ def cmd_consent(config: Config, args: argparse.Namespace) -> int:
     print(f"the audio is still kept; 'lca delete {args.job} --yes' removes it")
     _print_kept_notes(config, args.job)
     return 0 if finished else 1
+
+
+def _confirmation(config: Config, args: argparse.Namespace) -> Consent:
+    # Without a service that is switched on there is nothing to agree to yet.
+    summary = config.summaries_by is not None and not args.no_summary
+    return confirmed_now(ConsentState(args.state), args.remark, summary=summary)
+
+
+def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str) -> None:
+    consent = spool.consent.get(job_id)
+    if config.summaries_by is None or consent is None:
+        return
+    print(f"{config.summaries_by} gets the text without surnames and contact details to write a "
+          f"summary; 'lca preview {job_id}' shows it once there is a transcript"
+          if consent.summary else "no summary is made of it")
+
+
+def cmd_summary(config: Config, args: argparse.Namespace) -> int:
+    if args.on and config.summaries_by is None:
+        raise ValueError("no service for summaries is switched on in the configuration file")
+    spool = RecordingSpool(config.runtime_root)
+    finished = spool.set_summary(args.job, args.on)
+    print(f"{args.job}: summary switched {'on' if args.on else 'off'}")
+    if not finished:
+        print(UNFINISHED_MESSAGE)
+    elif args.on:
+        print(f"run 'lca process {args.job}'")
+    else:
+        print("a summary that was made is removed; what was sent before cannot be taken back")
+    return 0 if finished else 1
+
+
+def cmd_preview(config: Config, args: argparse.Namespace) -> int:
+    """What would be sent for a summary. Works without any service; nothing is sent."""
+    spool = RecordingSpool(config.runtime_root)
+    transcription = spool.load(args.job).stage("transcription")
+    if not spool.consent.is_confirmed(args.job):
+        raise ValueError(f"{args.job}: {_why_held(spool, args.job)}")
+    if transcription.status is not StageStatus.DONE:
+        raise ValueError(f"{args.job} has no transcript yet")
+    outgoing = cleaned_transcript(spool, transcription.outputs)
+    print(outgoing.text)
+    print(f"({len(outgoing.replacements.originals)} different names and contact details are "
+          "replaced by placeholders, other surnames are left out; nothing was sent)",
+          file=sys.stderr)
+    return 0
 
 
 def cmd_delete(config: Config, args: argparse.Namespace) -> int:
@@ -131,8 +180,8 @@ def cmd_ingest(config: Config, args: argparse.Namespace) -> int:
         if args.state and len(args.paths) != 1:
             raise ValueError("confirm consent for one recording at a time")
         results = [ingest_file(spool, Path(p), min_age_seconds=min_age,
-                               consent=confirmed_now(ConsentState(args.state), args.remark)
-                               if args.state else None) for p in args.paths]
+                               consent=_confirmation(config, args) if args.state else None)
+                   for p in args.paths]
     for result in results:
         suffix = f" -> {result.job_id}" if result.job_id else ""
         print(f"{result.outcome:<9} {result.path.name}{suffix}")
@@ -211,6 +260,13 @@ def parser() -> argparse.ArgumentParser:
     delete = sub.add_parser("delete", help="remove a recording and everything made from it")
     delete.add_argument("job")
     delete.add_argument("--yes", action="store_true", help="really delete it")
+    summary = sub.add_parser("summary", help="allow or forbid a summary of one recording")
+    summary.add_argument("job")
+    switch = summary.add_mutually_exclusive_group(required=True)
+    switch.add_argument("--on", action="store_true", help="let the configured service write one")
+    switch.add_argument("--off", action="store_true", help="make none, and remove one that was made")
+    preview = sub.add_parser("preview", help="show what would be sent for a summary")
+    preview.add_argument("job")
     process = sub.add_parser("process", help="run pending stages")
     process.add_argument("jobs", nargs="*")
     retry = sub.add_parser("retry", help="reset a failed or skipped stage")
@@ -234,6 +290,8 @@ def _add_consent_options(command: argparse.ArgumentParser, *, required: bool):
     group.add_argument("--only-me", dest="state", action="store_const",
                        const=str(ConsentState.ONLY_ME), help="nobody else can be heard")
     command.add_argument("--remark", default="", help="for example who agreed, and how")
+    command.add_argument("--no-summary", action="store_true",
+                         help="do not send the cleaned text of this recording for a summary")
     return group
 
 
@@ -246,7 +304,7 @@ SERVER_COMMAND = "transcribe-stdin"
 COMMANDS = {"status": cmd_status, "recover": cmd_recover, "ingest": cmd_ingest,
             "ingest-dir": cmd_ingest, "consent": cmd_consent, "process": cmd_process,
             "retry": cmd_retry, "delete": cmd_delete, "serve": cmd_serve,
-            "page-key": cmd_page_key}
+            "page-key": cmd_page_key, "summary": cmd_summary, "preview": cmd_preview}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -256,7 +314,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = load_config(Path(args.home) if args.home else None)
     try:
         return COMMANDS[args.command](config, args)
-    except (KeyError, ValueError, OSError, SpoolError, auth.KeyFileError) as error:
+    except (KeyError, ValueError, OSError, SpoolError, auth.KeyFileError,
+            DeidentifyError, StageSkipped) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 

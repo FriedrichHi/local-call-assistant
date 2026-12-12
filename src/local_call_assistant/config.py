@@ -93,6 +93,13 @@ class Config:
     obsidian: ObsidianConfig = field(default_factory=ObsidianConfig)
     page: PageConfig = field(default_factory=PageConfig)
 
+    @property
+    def summaries_by(self) -> str | None:
+        """The service that writes summaries, if one is switched on."""
+        if self.claude.enabled:
+            return "Claude"
+        return "Hermes" if self.hermes.enabled else None
+
 
 def _require_bool(section: dict[str, Any], name: str) -> None:
     # Fail closed: "false" (a string) must not count as enabled.

@@ -17,7 +17,14 @@ Ask before you press Record, and again when someone joins later:
 > Ich würde das Gespräch gern für meine Notizen aufnehmen. Die Aufnahme bleibt bei
 > mir. Sind alle einverstanden?
 
-Say so too if you send transcripts to a service (see "What leaves this machine").
+If a service writes summaries for you (see [summaries](summaries.md)), say that too:
+
+> An AI service writes me a summary. It gets the text, without surnames and contact
+> details.
+
+> Eine Zusammenfassung schreibt mir ein KI-Dienst. Er bekommt den Text ohne Nachnamen
+> und Kontaktdaten.
+
 If someone says no, do not record.
 
 ## What the program enforces
@@ -74,6 +81,7 @@ Neither can undo everything:
 
 ## What leaves this machine
 
-Nothing, unless you switch it on: `[claude]` or `[hermes]` sends the transcript
-text, `[homeserver]` sends the audio to a machine of yours. See
+Nothing, unless you switch it on: `[claude]` or `[hermes]` sends the text without
+surnames and contact details, and only for recordings you allowed it for
+([summaries](summaries.md)); `[homeserver]` sends the audio to a machine of yours. See
 [architecture](architecture.md#privacy).
