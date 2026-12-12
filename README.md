@@ -17,7 +17,7 @@ The core guarantee is simple: **record locally first; process whenever possible*
 - Draft notes written to an Obsidian inbox, never overwriting existing files.
 - Retry and recovery state visible per recording.
 - A [page](docs/page.md) on your own computer to add recordings, confirm consent
-  and read transcripts.
+  and read transcripts, also [from a phone](docs/phone.md) on your private network.
 - Consent per recording: without it nothing is recorded or processed, and it can
   be withdrawn.
 
