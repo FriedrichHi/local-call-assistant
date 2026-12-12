@@ -16,6 +16,8 @@ The core guarantee is simple: **record locally first; process whenever possible*
   a Hermes API server; off by default.
 - Draft notes written to an Obsidian inbox, never overwriting existing files.
 - Retry and recovery state visible per recording.
+- A [page](docs/page.md) on your own computer to add recordings, confirm consent
+  and read transcripts.
 - Consent per recording: without it nothing is recorded or processed, and it can
   be withdrawn.
 
@@ -35,6 +37,8 @@ lca process
 See [privacy and consent](docs/privacy-and-consent.md) first. See [architecture](docs/architecture.md) for the configuration file, runtime
 folder and guarantees, [transcription](docs/transcription.md) for GPU setup,
 and [homeserver](docs/homeserver.md) for transcribing on another machine.
+
+Or run `lca serve` and do all of this on a page.
 
 ## Development
 

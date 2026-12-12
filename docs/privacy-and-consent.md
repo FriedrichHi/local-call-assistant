@@ -64,7 +64,8 @@ Neither can undo everything:
 
 - A **note in your vault** is your file. The program tells you where it is and
   does not touch it. None is written after a withdrawal, but one that was being
-  written at that very moment may still appear; `lca status` then names it.
+  written at that very moment may still appear. After a withdrawal `lca status`
+  names it; after a deletion, look for the first eight characters of the job ID.
 - **Text already sent** to an analysis service stays subject to that service's
   rules.
 - **Backups and copies** you made, and the original file of an imported

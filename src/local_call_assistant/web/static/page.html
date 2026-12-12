@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Call Assistant</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/page.css">
+<script src="/static/page.js" defer></script>
+</head>
+<body>
+<header>
+  <a href="#" class="home">Local Call Assistant</a>
+  <button id="sign-out" class="quiet">Sign out</button>
+</header>
+<p id="offline" class="banner" role="alert" hidden>No connection to the program. What you see may be out of date.</p>
+
+<main id="overview">
+  <details class="card ask" id="ask">
+    <summary>Ask everyone before you record</summary>
+    <p>Everyone who can be heard has to agree, every time. You can read this out:</p>
+    <blockquote lang="en">I would like to record this conversation for my notes. The recording stays with me. Is that all right with everyone?</blockquote>
+    <blockquote lang="de">Ich würde das Gespräch gern für meine Notizen aufnehmen. Die Aufnahme bleibt bei mir. Sind alle einverstanden?</blockquote>
+    <p>Ask again when someone joins later. If anyone says no, do not record.</p>
+  </details>
+
+  <form id="add" class="card">
+    <h2>Add a recording</h2>
+    <label class="file">
+      <span id="file-name">Choose a recording</span>
+      <input id="file" type="file" accept="audio/*,.m4a,.mp3,.mp4,.wav,.ogg,.oga,.opus,.flac,.webm,.aac,.amr,.3gp">
+    </label>
+    <div id="add-rest" hidden>
+      <div id="add-consent"></div>
+      <button class="primary" id="add-button">Add</button>
+      <progress id="progress" max="1" value="0" hidden></progress>
+    </div>
+    <p id="add-message" class="message" role="status"></p>
+  </form>
+
+  <section aria-labelledby="list-title">
+    <h2 id="list-title">Recordings</h2>
+    <p id="notice" class="banner" hidden></p>
+    <ul id="jobs"></ul>
+    <p id="empty" class="hint" hidden>Nothing here yet. Add a recording above.</p>
+  </section>
+</main>
+
+<main id="detail" hidden></main>
+</body>
+</html>

@@ -1,0 +1,212 @@
+"""What the page can do, without any HTTP. One instance per running ``lca serve``."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from local_call_assistant.config import Config
+from local_call_assistant.consent import ConsentState, confirmed_now
+from local_call_assistant.integrations.obsidian import existing_note
+from local_call_assistant.models import Manifest, PROCESSABLE_STATUSES, StageStatus
+from local_call_assistant.processing import STAGE_ORDER, Pipeline
+from local_call_assistant.storage.ingest import AUDIO_EXTENSIONS, ingest_file
+from local_call_assistant.storage.spool import RecordingSpool
+from local_call_assistant.transcription import load_segments
+from local_call_assistant.web.worker import Worker
+
+INCOMING_DIR = "incoming"
+MAX_UPLOAD_BYTES = 4 * 1024**3
+DISK_RESERVE_BYTES = 512 * 1024**2
+COPY_CHUNK_BYTES = 1024 * 1024
+MAX_NAME_CHARS = 120
+EARLIEST_RECORDING = 946_684_800.0  # 2000-01-01; older file times are clock errors
+
+
+class RequestError(ValueError):
+    """A request that cannot be carried out; the text is shown to the user."""
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class Service:
+    def __init__(self, config: Config, pipeline: Pipeline, worker: Worker) -> None:
+        self.config = config
+        self.pipeline = pipeline
+        self.spool: RecordingSpool = pipeline.spool
+        self.worker = worker
+        self.incoming = config.runtime_root / INCOMING_DIR
+
+    def prepare(self) -> None:
+        """What ``lca process`` does first, plus clearing uploads that were cut off."""
+        shutil.rmtree(self.incoming, ignore_errors=True)
+        self.incoming.mkdir(parents=True, exist_ok=True)
+        self.spool.recover_incomplete()
+        self.pipeline.recover_stages()
+        for manifest in self.spool.iter_manifests():
+            self._process_if_allowed(manifest.job_id)
+
+    # ----- reading -------------------------------------------------------
+    def jobs(self) -> dict[str, Any]:
+        working_on, waiting = self.worker.busy_with()
+        jobs = [self._summary(m, working_on, waiting) for m in self.spool.iter_manifests()]
+        jobs.sort(key=lambda job: job["started_at"], reverse=True)
+        return {"jobs": jobs, "damaged": self.spool.damaged_jobs(),
+                "transcription_enabled": self.config.transcription.enabled}
+
+    def job(self, job_id: str) -> dict[str, Any]:
+        manifest = self.spool.load(job_id)
+        working_on, waiting = self.worker.busy_with()
+        consent = self.spool.consent.get(job_id)
+        result = self._summary(manifest, working_on, waiting)
+        result["remark"] = consent.remark if consent else ""
+        result["consent_at"] = consent.at if consent else None
+        result["messages"] = manifest.notes
+        result["segments"], result["analysis"] = [], None
+        if consent is not None and consent.confirmed:
+            result["segments"], result["analysis"] = self._results(manifest)
+        return result
+
+    def _results(self, manifest: Manifest) -> tuple[list[dict[str, Any]], str | None]:
+        root, segments, analysis = self.spool.root, [], None
+        transcription, analysed = manifest.stage("transcription"), manifest.stage("analysis")
+        try:
+            if transcription.status is StageStatus.DONE:
+                segments = [{"start": s.start, "text": s.text.strip()}
+                            for s in load_segments(root, transcription.outputs)]
+            if analysed.status is StageStatus.DONE:
+                analysis = (root / analysed.outputs["analysis_markdown"]).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            pass  # withdrawn or deleted while we were reading
+        return segments, analysis
+
+    def audio(self, job_id: str) -> Path:
+        path = self.spool.path_of(self.spool.load(job_id))
+        if not path.is_file():
+            raise KeyError(f"unknown job: {job_id}")
+        return path
+
+    def _summary(self, manifest: Manifest, working_on: str | None,
+                 waiting: list[str]) -> dict[str, Any]:
+        consent = self.spool.consent.get(manifest.job_id)
+        activity = ("working" if manifest.job_id == working_on
+                    else "waiting" if manifest.job_id in waiting else None)
+        stages = {}
+        for name in STAGE_ORDER:
+            stage = manifest.stage(name)
+            failed = stage.status is StageStatus.FAILED and stage.attempts
+            stages[name] = {"status": str(stage.status), "reason": stage.reason,
+                            "error": stage.attempts[-1].error if failed else None}
+        return {
+            "job_id": manifest.job_id, "status": str(manifest.status),
+            "started_at": manifest.started_at,
+            "name": manifest.source.get("original_name"), "audio_bytes": manifest.audio_bytes,
+            "consent": str(consent.state) if consent else None,
+            "confirmed": consent is not None and consent.confirmed,
+            "activity": activity, "stages": stages,
+            "problem": self.worker.problem(manifest.job_id),
+        }
+
+    # ----- changing ------------------------------------------------------
+    def import_upload(self, stream: BinaryIO, length: int, name: str, state: str, remark: str,
+                      modified_ms: float | None) -> dict[str, Any]:
+        """Store an uploaded recording. ``state`` may be empty: it is then held."""
+        suffix = Path(name).suffix.lower()
+        if suffix not in AUDIO_EXTENSIONS:
+            raise RequestError("this is not a recording the program can read "
+                               f"({', '.join(sorted(AUDIO_EXTENSIONS))})", 415)
+        consent = self._confirmation(state, remark) if state else None
+        self._check_size(length)
+        # The name on disk is ours; the user's file name is only ever displayed.
+        target = self.incoming / f"{uuid.uuid4().hex}{suffix}"
+        try:
+            _receive(stream, length, target)
+            if modified_ms is not None:
+                _set_recorded_time(target, modified_ms / 1000)
+            result = ingest_file(self.spool, target, min_age_seconds=0, consent=consent,
+                                 original_name=clean_name(name))
+        finally:
+            target.unlink(missing_ok=True)
+        if result.outcome == "busy":
+            raise RequestError("another import is running; try again in a moment", 409)
+        if result.outcome not in {"ingested", "duplicate", "deleted"}:
+            raise RequestError("the recording could not be stored", 500)
+        if result.outcome == "ingested":
+            self._process_if_allowed(str(result.job_id))
+        return {"outcome": result.outcome, "job_id": result.job_id}
+
+    def _check_size(self, length: int) -> None:
+        if length <= 0:
+            raise RequestError("the file is empty")
+        if length > MAX_UPLOAD_BYTES:
+            raise RequestError("the file is larger than 4 GB", 413)
+        # Twice: once as it arrives and once as the checked copy in the store.
+        if shutil.disk_usage(self.incoming).free < 2 * length + DISK_RESERVE_BYTES:
+            raise RequestError("there is not enough free disk space for this file", 507)
+
+    def confirm(self, job_id: str, state: str, remark: str) -> None:
+        self.spool.confirm_consent(job_id, self._confirmation(state, remark))
+        self._process_if_allowed(job_id)
+
+    def withdraw(self, job_id: str, remark: str) -> dict[str, Any]:
+        self.spool.load(job_id)
+        self.spool.consent.withdraw(job_id, remark)  # the mark first, then stop the work
+        self.worker.stop_job(job_id)
+        finished = self.spool.withdraw_consent(job_id, remark)
+        return {"finished": finished, "kept_note": self._kept_note(job_id)}
+
+    def delete(self, job_id: str) -> dict[str, Any]:
+        kept_note = self._kept_note(job_id)
+        self.spool.mark_deleted(job_id)
+        self.worker.stop_job(job_id)
+        return {"finished": self.spool.delete(job_id), "kept_note": kept_note}
+
+    def retry(self, job_id: str, stage: str) -> None:
+        self.pipeline.retry(job_id, stage)
+        self._process_if_allowed(job_id)
+
+    def _confirmation(self, state: str, remark: str):
+        try:
+            return confirmed_now(ConsentState(state), remark)
+        except ValueError:
+            raise RequestError("say whether everyone agreed, or only you can be heard") from None
+
+    def _process_if_allowed(self, job_id: str) -> None:
+        manifest = self.spool.load(job_id)
+        if (manifest.status in PROCESSABLE_STATUSES and self.spool.consent.is_confirmed(job_id)
+                and self.pipeline.has_work(manifest)):
+            self.worker.add(job_id)
+
+    def _kept_note(self, job_id: str) -> str | None:
+        inbox = self.config.obsidian.inbox
+        note = existing_note(inbox, job_id) if inbox is not None and inbox.is_dir() else None
+        return str(note) if note else None
+
+
+def clean_name(name: str) -> str:
+    """A file name for display: one line, no folders, no control characters."""
+    last = name.replace("\\", "/").rsplit("/", 1)[-1]
+    return "".join(c for c in last if c.isprintable()).strip()[:MAX_NAME_CHARS]
+
+
+def _receive(stream: BinaryIO, length: int, target: Path) -> None:
+    remaining = length
+    with target.open("xb") as output:
+        while remaining > 0:
+            chunk = stream.read(min(COPY_CHUNK_BYTES, remaining))
+            if not chunk:
+                raise RequestError("the upload was cut off; nothing was stored")
+            output.write(chunk)
+            remaining -= len(chunk)
+
+
+def _set_recorded_time(path: Path, seconds: float) -> None:
+    """Take over the file's own time, which is when the phone finished recording."""
+    if EARLIEST_RECORDING <= seconds <= datetime.now(timezone.utc).timestamp():
+        os.utime(path, (seconds, seconds))

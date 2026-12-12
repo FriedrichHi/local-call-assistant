@@ -1,4 +1,5 @@
-"""Command line: ``lca status | recover | ingest | ingest-dir | consent | process | retry | delete``.
+"""Command line: ``lca status | recover | ingest | ingest-dir | consent | process | retry | delete``,
+and ``lca serve | page-key`` for the local page.
 
 ``lca transcribe-stdin`` is the server side of homeserver transcription; it
 reads no configuration (see integrations/homeserver_server).
@@ -24,6 +25,8 @@ from local_call_assistant.processing import STAGE_ORDER, Pipeline
 from local_call_assistant.storage.ingest import ingest_directory, ingest_file
 from local_call_assistant.storage.spool import RecordingSpool, SpoolError
 from local_call_assistant.transcription import transcription_handler
+from local_call_assistant.web import auth
+from local_call_assistant.web.app import serve
 
 
 def build_pipeline(config: Config) -> Pipeline:
@@ -89,6 +92,9 @@ def cmd_delete(config: Config, args: argparse.Namespace) -> int:
     print(f"{args.job}: deleted" if finished
           else f"{args.job}: marked for deletion, but {UNFINISHED_MESSAGE}")
     _print_kept_notes(config, args.job)
+    if not finished and config.obsidian.inbox is not None:
+        print("if a note is being written right now, it will stay in your vault: "
+              f"look for \"call {args.job[:8]}\" there")
     return 0 if finished else 1
 
 
@@ -109,7 +115,10 @@ def cmd_recover(config: Config, args: argparse.Namespace) -> int:
         print(f"recovered recording {manifest.job_id} ({manifest.audio_bytes} audio bytes)")
     for job_id in stages:
         print(f"marked interrupted stage(s) failed for {job_id}")
-    return 0
+    unfinished = pipeline.spool.unfinished_clean_ups()
+    for job_id in unfinished:
+        print(f"{job_id}: {UNFINISHED_MESSAGE}")
+    return 1 if unfinished else 0
 
 
 def cmd_ingest(config: Config, args: argparse.Namespace) -> int:
@@ -165,6 +174,19 @@ def cmd_retry(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(config: Config, args: argparse.Namespace) -> int:
+    return serve(config, build_pipeline(config), open_browser=not args.no_browser)
+
+
+def cmd_page_key(config: Config, args: argparse.Namespace) -> int:
+    config.runtime_root.mkdir(parents=True, exist_ok=True)
+    if args.replace:
+        auth.replace_key(config.runtime_root)
+        print("The old key is gone. Restart 'lca serve'; every device then has to sign in again.")
+    print(auth.load_or_create_key(config.runtime_root))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="lca", description="Local Call Assistant")
     root.add_argument("--home", help="runtime root (default: per-user app data folder)")
@@ -194,9 +216,13 @@ def parser() -> argparse.ArgumentParser:
     retry = sub.add_parser("retry", help="reset a failed or skipped stage")
     retry.add_argument("job")
     retry.add_argument("--stage", choices=STAGE_ORDER, default="transcription")
-    serve = sub.add_parser(SERVER_COMMAND,
-                           help="server side of homeserver transcription (run over SSH)")
-    homeserver_server.add_arguments(serve)
+    page = sub.add_parser("serve", help="run the local page until Ctrl+C")
+    page.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    key = sub.add_parser("page-key", help="show the key that signs a device in to the page")
+    key.add_argument("--replace", action="store_true", help="make a new key; signs every device out")
+    remote = sub.add_parser(SERVER_COMMAND,
+                            help="server side of homeserver transcription (run over SSH)")
+    homeserver_server.add_arguments(remote)
     return root
 
 
@@ -219,7 +245,8 @@ UNFINISHED_MESSAGE = ("not everything could be removed yet: it is still being wo
 SERVER_COMMAND = "transcribe-stdin"
 COMMANDS = {"status": cmd_status, "recover": cmd_recover, "ingest": cmd_ingest,
             "ingest-dir": cmd_ingest, "consent": cmd_consent, "process": cmd_process,
-            "retry": cmd_retry, "delete": cmd_delete}
+            "retry": cmd_retry, "delete": cmd_delete, "serve": cmd_serve,
+            "page-key": cmd_page_key}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -229,7 +256,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = load_config(Path(args.home) if args.home else None)
     try:
         return COMMANDS[args.command](config, args)
-    except (KeyError, ValueError, OSError, SpoolError) as error:
+    except (KeyError, ValueError, OSError, SpoolError, auth.KeyFileError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
