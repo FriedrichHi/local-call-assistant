@@ -6,8 +6,10 @@ import errno
 import signal
 import sys
 import webbrowser
+from collections.abc import Callable
 from types import FrameType
 
+from local_call_assistant.capture import CaptureError, system_backend
 from local_call_assistant.config import Config
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
@@ -26,16 +28,20 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool) -> int:
         print("the page is already running for this folder", file=sys.stderr)
         return 2
     worker = Worker(config.runtime_root)
+    service = Service(config, pipeline, worker)
     # A service manager stops programs with SIGTERM. Treated like Ctrl+C, so that
     # the work in progress is ended too and not left running on its own.
     signal.signal(signal.SIGTERM, _interrupt)
     try:
         gate = Gate(load_or_create_key(config.runtime_root))
-        service = Service(config, pipeline, worker)
         with PageServer(config.page.port, service, gate, config.page.public_origin) as server:
+            port = server.server_address[1]
             service.prepare()
+            _add_recorder(service, lambda: _open_page(gate, port))
             worker.start()
-            _announce(config, gate, server.server_address[1], open_browser)
+            _announce(config, port)
+            if open_browser:
+                _open_page(gate, port)
             server.serve_forever()
         return 0
     except OSError as error:
@@ -48,6 +54,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool) -> int:
         print("stopped")
         return 0
     finally:
+        if service.recorder is not None:
+            service.recorder.close()
         worker.close()
         lock.release()
 
@@ -56,12 +64,28 @@ def _interrupt(signal_number: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-def _announce(config: Config, gate: Gate, port: int, open_browser: bool) -> None:
-    address = f"http://{LOOPBACK}:{port}/"
-    print(f"The page is running at {address} (stop it with Ctrl+C).")
+def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
+    try:
+        backend = system_backend()
+        # Imported here: it needs numpy and PyAV, which only recording installs.
+        from local_call_assistant.recording.recorder import Recorder
+    except CaptureError as error:
+        service.no_recorder_reason = str(error)
+        return
+    except ImportError as error:
+        service.no_recorder_reason = (f"The recording part is incomplete ({error.name} is missing). "
+                                      'Run: pip install -e ".[recording]"')
+        return
+    service.recorder = Recorder(service.spool, backend, service.recording_saved, show_page)
+
+
+def _announce(config: Config, port: int) -> None:
+    print(f"The page is running at http://{LOOPBACK}:{port}/ (stop it with Ctrl+C).")
     if config.page.public_origin:
         print(f"For other devices: {config.page.public_origin}/")
     print("'lca page-key' shows the key to sign in with.")
-    if open_browser:
-        # The part after # is not sent to any server, and the code works once.
-        webbrowser.open(f"{address}sign-in#{gate.new_code()}")
+
+
+def _open_page(gate: Gate, port: int) -> None:
+    # The part after # is not sent to any server, and the code works once.
+    webbrowser.open(f"http://{LOOPBACK}:{port}/sign-in#{gate.new_code()}")

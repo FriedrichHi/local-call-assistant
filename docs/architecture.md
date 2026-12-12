@@ -59,6 +59,14 @@ the work through the same spool and pipeline, and `web/worker.py` runs
 therefore cannot end the page, and withdrawing consent ends the work and
 everything it started (on Windows as far as `taskkill` can reach it).
 
+## Recording
+
+`capture/` delivers sound and knows nothing else; there is one backend, for
+Windows. `recording/recorder.py` asks for consent, owns the one running recording
+and writes it through `RecordingSession` into the spool, so everything the spool
+guarantees holds for it. `recording/timeline.py` puts both sound sources on one
+clock. See [recording](recording.md).
+
 ## Configuration (`config.toml`)
 
 ```toml
@@ -133,5 +141,4 @@ refused before anything reads or sends it.
 
 ## Not built yet
 
-Own WASAPI capture (fallback if no existing recorder passes phase 0), a tray
-icon and Linux/macOS capture (OPS-60).
+A tray icon, an installer, names for the speakers and Linux/macOS capture (OPS-60).

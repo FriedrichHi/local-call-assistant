@@ -13,6 +13,19 @@
   <a href="#" class="home">Local Call Assistant</a>
   <button id="sign-out" class="quiet">Sign out</button>
 </header>
+<section id="recording" class="recording" aria-label="Recording in progress" hidden>
+  <p class="now"><span class="dot" aria-hidden="true"></span> <strong id="rec-state">Recording</strong> <span id="rec-clock">00:00</span></p>
+  <div class="levels">
+    <label>You <meter id="level-microphone" max="1" value="0"></meter></label>
+    <label>Computer <meter id="level-computer" max="1" value="0"></meter></label>
+  </div>
+  <p id="rec-warning" role="alert"></p>
+  <div class="actions">
+    <button id="rec-pause" type="button">Pause</button>
+    <button id="rec-stop" type="button" class="stop">Stop and save</button>
+  </div>
+  <p class="small">Keep this page open. Someone new joined? Pause, ask them, then continue.</p>
+</section>
 <p id="offline" class="banner" role="alert" hidden>No connection to the program. What you see may be out of date.</p>
 
 <main id="overview">
@@ -23,6 +36,19 @@
     <blockquote lang="de">Ich würde das Gespräch gern für meine Notizen aufnehmen. Die Aufnahme bleibt bei mir. Sind alle einverstanden?</blockquote>
     <p>Ask again when someone joins later. If anyone says no, do not record.</p>
   </details>
+
+  <form id="record" class="card" hidden>
+    <h2>Record a call on this computer</h2>
+    <div id="record-consent"></div>
+    <details id="devices">
+      <summary>Microphone and speakers</summary>
+      <label class="remark"><span>Your side</span><select id="device-microphone"></select></label>
+      <label class="remark"><span>The others, as played by this computer</span><select id="device-computer"></select></label>
+      <p class="hint">Everything this computer plays is recorded, not only the call. With headphones the two sides are kept apart better.</p>
+    </details>
+    <button class="primary record" id="record-button" disabled>Start recording</button>
+    <p id="record-message" class="message" role="status"></p>
+  </form>
 
   <form id="add" class="card">
     <h2>Add a recording</h2>

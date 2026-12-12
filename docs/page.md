@@ -6,6 +6,7 @@ lca serve
 
 This opens a page on this computer and runs until you press Ctrl+C. There you can
 
+- record a call on this computer (Windows, see [recording](recording.md))
 - add a recording: choose the file, say whether everyone agreed, done
 - see the state of every recording, play it, and read its transcript
 - confirm or withdraw consent, and delete a recording
@@ -52,6 +53,8 @@ The page shows private conversations, so:
   cannot read. Requests that change something must also come from the page itself.
 - Requests for any address other than this computer's or `public_origin` are
   refused, which stops other websites from reaching the page through your browser.
+- Recording can only be started and controlled on this computer, not through
+  `public_origin`. Nobody can switch on your microphone from another device.
 - After five wrong keys, signing in is locked for a minute.
 - The page loads nothing from the internet and keeps no log of requests.
 

@@ -88,7 +88,7 @@ const stateLine = (job) => {
 
 // ----- the consent question, always without a ticked answer --------------------
 
-function consentQuestion(prefix, onAnswer) {
+function consentQuestion(prefix, question, onAnswer) {
   const remark = el("input", {
     type: "text", id: `${prefix}-remark`, maxlength: 200, autocomplete: "off",
     placeholder: "for example: asked at the start, Anna and Ben",
@@ -98,7 +98,7 @@ function consentQuestion(prefix, onAnswer) {
     el("span", { text }));
   const node = el("div", {},
     el("fieldset", {},
-      el("legend", { text: "Did everyone agree to this recording?" }),
+      el("legend", { text: question }),
       choice("everyone-agreed", "Yes, everyone who can be heard agreed"),
       choice("only-me", "Only my own voice can be heard")),
     el("label", { class: "remark" }, el("span", { text: "Remark (optional)" }), remark));
@@ -126,7 +126,7 @@ function chooseFile() {
   const [file] = byId("file").files;
   if (!file) return;
   add.file = file;
-  add.question = consentQuestion("add", labelAddButton);
+  add.question = consentQuestion("add", "Did everyone agree to this recording?", labelAddButton);
   byId("add-consent").replaceChildren(add.question.node);
   byId("file-name").textContent = file.name;
   byId("add-rest").hidden = false;
@@ -190,6 +190,142 @@ async function submitAdd(event) {
   }
 }
 
+// ----- recording on this computer --------------------------------------------------
+
+const recording = { status: { state: "unavailable", message: "" }, question: null, busy: false, problem: "", answeredAt: 0 };
+const ANSWER_MS = 5000;
+const RUNNING = ["recording", "paused", "saving"];
+const SIDE_NAMES = { microphone: "your microphone", computer: "this computer's sound" };
+
+/** A fresh, unanswered question for every recording. */
+function askForRecording() {
+  recording.question = consentQuestion("record", "Has everyone agreed to be recorded?",
+    () => { byId("record-button").disabled = recording.busy; });
+  byId("record-consent").replaceChildren(recording.question.node);
+  byId("record-button").disabled = true;
+}
+
+async function loadDevices() {
+  const found = await api("/api/recorder/devices");
+  for (const [side, devices] of Object.entries(found)) {
+    const select = byId(`device-${side}`);
+    const before = select.value;
+    select.replaceChildren(...devices.map((device) => el("option",
+      { value: device.id, text: device.name, selected: device.default })));
+    if (devices.some((device) => device.id === before)) select.value = before;
+  }
+}
+
+async function startRecording(event) {
+  event.preventDefault();
+  recording.busy = true;
+  byId("record-button").disabled = true;
+  byId("record-message").textContent = "";
+  try {
+    await api("/api/recorder/start", {
+      state: recording.question.answer(), remark: recording.question.remark(),
+      microphone: byId("device-microphone").value, computer: byId("device-computer").value,
+    });
+  } catch (error) {
+    byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
+  } finally {
+    recording.busy = false;
+    askForRecording(); // one answer is good for one attempt
+  }
+}
+
+async function controlRecording(action) {
+  recording.problem = "";
+  byId("rec-pause").disabled = byId("rec-stop").disabled = true;
+  try {
+    await api(`/api/recorder/${action}`, {});
+  } catch (error) {
+    recording.problem = `That did not work: ${error.message}`;
+  }
+}
+
+function showRecording(status) {
+  const before = recording.status;
+  recording.status = status;
+  const running = RUNNING.includes(status.state);
+  if (status.state !== before.state) {
+    recording.problem = "";
+    // A form that was filled in before this recording must not start the next one.
+    if (status.state !== "unavailable") askForRecording();
+    if (status.state === "idle") loadDevices().catch((error) => { byId("record-message").textContent = error.message; });
+  }
+  byId("recording").hidden = !running;
+  byId("record").hidden = running || status.state === "unavailable";
+  document.title = running ? `● ${status.state === "paused" ? "Paused" : "REC"} · Local Call Assistant` : "Local Call Assistant";
+  if (running) {
+    byId("recording").classList.toggle("paused", status.state === "paused");
+    byId("rec-state").textContent = { recording: "Recording", paused: "Paused, nothing is recorded", saving: "Saving" }[status.state];
+    byId("rec-clock").textContent = clock(status.seconds);
+    for (const side of Object.keys(SIDE_NAMES)) {
+      // Loudness is heard in steps of ten, so the bar shows it that way.
+      byId(`level-${side}`).value = Math.max(0, 1 + Math.log10(Math.max(status.level[side], 0.001)) / 3);
+    }
+    byId("rec-pause").textContent = status.state === "paused" ? "Continue" : "Pause";
+    byId("rec-pause").disabled = byId("rec-stop").disabled = status.state === "saving";
+    byId("rec-warning").textContent = recordingWarning(status);
+  } else if (RUNNING.includes(before.state)) {
+    byId("record-message").textContent = status.message || "Saved.";
+    refresh();
+  } else if (status.message && status.state !== before.state) {
+    byId("record-message").textContent = status.message;
+  }
+}
+
+function recordingWarning(status) {
+  const lines = [recording.problem, status.message].filter(Boolean);
+  if (status.overflows) lines.push(`The computer was too busy and lost some sound (${status.overflows} times). Close other programs if you can.`);
+  for (const side of status.lost) lines.push(`The device for ${SIDE_NAMES[side]} has stopped. Only the other side is being recorded.`);
+  if (status.silent.includes("microphone")) lines.push("Your microphone has been silent for a while. If you are speaking, another device is selected, or it is muted.");
+  if (status.silent.includes("computer")) lines.push("This computer has played nothing for a while. That is normal while the others are quiet; if you hear them, another output is selected.");
+  return lines.join(" ");
+}
+
+/**
+ * Tells the program that this page is alive. Sent when a status line arrives, not by a
+ * timer: browsers slow timers down behind another window, but a frozen page is silent.
+ * Also while nothing is recorded: a recording can only be started from a living page.
+ */
+function answer() {
+  if (Date.now() - recording.answeredAt < ANSWER_MS) return;
+  recording.answeredAt = Date.now();
+  api("/api/recorder/answer", {}).catch(() => {});
+}
+
+/**
+ * Follows the recorder through one connection that stays open. Without any page that
+ * is connected and answers, a recording is stopped and saved.
+ */
+async function followRecorder() {
+  for (;;) {
+    let broken = false;
+    try {
+      const response = await fetch("/api/recorder");
+      if (response.status === 401) { location.replace("/sign-in"); return; }
+      if (response.status === 403) return; // another device: this computer's sound is not for it
+      if (!response.ok) throw new Refused("");
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const lines = (rest + value).split("\n");
+        rest = lines.pop();
+        if (lines.length) showRecording(JSON.parse(lines[lines.length - 1]));
+        answer();
+      }
+    } catch { broken = true; } // tried again below
+    if (broken && RUNNING.includes(recording.status.state)) {
+      byId("rec-warning").textContent = "No connection to the program. It may have stopped recording.";
+    }
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+  }
+}
+
 // ----- the list --------------------------------------------------------------------
 
 function showList(data) {
@@ -237,7 +373,8 @@ function showDetail(job) {
 function confirmCard(job, act) {
   if (job.consent === "deleted") return null;
   const button = el("button", { class: "primary", type: "button", disabled: true, text: "Confirm" });
-  const question = consentQuestion("confirm", () => { button.disabled = false; });
+  const question = consentQuestion("confirm", "Did everyone agree to this recording?",
+    () => { button.disabled = false; });
   button.addEventListener("click", act(() => api(`/api/jobs/${job.job_id}/consent`,
     { state: question.answer(), remark: question.remark() })));
   return el("div", { class: "card" }, question.node,
@@ -357,11 +494,17 @@ async function refresh(force = false) {
 
 byId("file").addEventListener("change", chooseFile);
 byId("add").addEventListener("submit", submitAdd);
+byId("record").addEventListener("submit", startRecording);
+byId("devices").addEventListener("toggle", () => { if (byId("devices").open) loadDevices().catch(() => {}); });
+byId("rec-stop").addEventListener("click", () => controlRecording("stop"));
+byId("rec-pause").addEventListener("click",
+  () => controlRecording(recording.status.state === "paused" ? "resume" : "pause"));
 byId("sign-out").addEventListener("click", async () => {
   await api("/api/sign-out", {}).catch(() => {});
   location.replace("/sign-in");
 });
 window.addEventListener("hashchange", () => { refresh(); scrollTo(0, 0); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+followRecorder();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 refresh();

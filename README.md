@@ -21,13 +21,16 @@ The core guarantee is simple: **record locally first; process whenever possible*
 - Consent per recording: without it nothing is recorded or processed, and it can
   be withdrawn.
 
-Live capture comes from an existing recorder for now; choosing it is the
-[phase 0 test](docs/phase0-recorder-test.md).
+- Recording on Windows: microphone and computer sound together, from the same
+  page. New, and not yet tested on real calls; see [recording](docs/recording.md).
+
+You can also keep using another recorder and import its files; how to compare
+them is the [phase 0 test](docs/phase0-recorder-test.md).
 
 ## Quick start
 
 ```bash
-pip install -e ".[transcription]"
+pip install -e ".[transcription,recording]"
 lca ingest-dir "<recorder output folder>" --recursive
 lca status                              # shows the job IDs, held until consent
 lca consent <job> --everyone-agreed     # only if everyone did

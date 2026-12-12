@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -16,6 +17,7 @@ from urllib.parse import quote
 import pytest
 from conftest import FakeTranscriber
 
+from local_call_assistant.capture import Device
 from local_call_assistant.cli import build_pipeline, main
 from local_call_assistant.config import Config, TranscriptionConfig, load_config
 from local_call_assistant.models import Manifest, StageStatus
@@ -23,6 +25,7 @@ from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.transcription import write_transcript
 from local_call_assistant.web import auth
+from local_call_assistant.web import server as server_module
 from local_call_assistant.web import service as service_module
 from local_call_assistant.web.auth import Gate, KeyFileError, SignInLocked
 from local_call_assistant.web.server import PageServer, ROUTES
@@ -136,7 +139,7 @@ def _example(route) -> str:
 
 
 def test_the_route_table_is_what_the_tests_below_walk_through() -> None:
-    assert len(ROUTES) == 16
+    assert len(ROUTES) == 23
     assert {_example(r) for r in ROUTES if r.public} == {
         "/sign-in", "/api/sign-in", "/static/sign-in.js", "/static/page.css", "/static/icon.svg"}
 
@@ -160,6 +163,18 @@ def test_every_route_checks_host_origin_and_session(page: Page, route) -> None:
                 assert (status, headers["location"]) == (303, "/sign-in")
             else:
                 assert status == 401, cookie
+
+
+def test_the_microphone_cannot_be_controlled_from_another_device(page: Page) -> None:
+    host = PUBLIC.removeprefix("https://")
+    _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
+                              cookie="", host=host, origin=PUBLIC)
+    cookie = headers["set-cookie"].split(";")[0]
+    recorder_routes = [r for r in ROUTES if "/api/recorder" in r.pattern.pattern]
+    assert len(recorder_routes) == 7
+    for route in recorder_routes:
+        assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
+                         cookie=cookie)[0] == 403
 
 
 def test_unknown_paths_do_not_reveal_themselves_without_a_session(page: Page) -> None:
@@ -448,6 +463,118 @@ def test_parts_of_the_audio_for_the_player(page: Page) -> None:
         assert headers["content-range"] == f"bytes {start}-{end}/{size}"
     for unusual in (f"bytes={size}-", "bytes=9-1", "bytes=-", "bytes=-0", "bytes=0-1,3-4", "x"):
         assert page.call("GET", path, headers={"Range": unusual})[::2] == (200, AUDIO)
+
+
+# ----- recording ------------------------------------------------------------------------
+
+def _read_line(page: Page, connection: socket.socket) -> dict:
+    data = b""
+    while not data.partition(b"\r\n\r\n")[2].endswith(b"\n"):
+        data += connection.recv(4096)
+    return json.loads(data.partition(b"\r\n\r\n")[2].splitlines()[-1])
+
+
+def _follow(page: Page) -> socket.socket:
+    connection = socket.create_connection(("127.0.0.1", page.port), timeout=10)
+    connection.sendall(f"GET /api/recorder HTTP/1.1\r\nHost: 127.0.0.1:{page.port}\r\n"
+                       f"Cookie: {page.cookie}\r\n\r\n".encode())
+    return connection
+
+
+def test_without_a_recorder_the_page_says_why(page: Page) -> None:
+    page.service.no_recorder_reason = "Windows only"
+    with _follow(page) as stream:
+        assert _read_line(page, stream) == {"state": "unavailable", "message": "Windows only"}
+    for action in ("start", "pause", "resume", "stop"):
+        answer = page.json("POST", f"/api/recorder/{action}", {"state": "only-me"}, expect=409)
+        assert answer["error"] == "Windows only"
+
+
+class StandInRecorder:
+    """Only counts who is watching and what was asked for."""
+
+    def __init__(self) -> None:
+        self.watching, self.calls = 0, []
+
+    @contextmanager
+    def visible(self) -> Iterator[None]:
+        self.watching += 1
+        try:
+            yield
+        finally:
+            self.watching -= 1
+
+    def status(self) -> dict:
+        return {"state": "idle", "message": ""}
+
+    def answered(self) -> None:
+        self.calls.append(("answered",))
+
+    def devices(self) -> dict:
+        return {"microphone": [Device("m", "Mic", True)], "computer": []}
+
+    def start(self, consent, chosen) -> str:
+        self.calls.append((str(consent.state), consent.remark, chosen))
+        return NO_JOB
+
+    def stop_job(self, job_id: str) -> None:
+        self.calls.append(("stop_job", job_id))
+
+    def stop(self) -> None:
+        self.calls.append(("stop",))
+
+
+def test_an_open_page_is_noticed_and_so_is_its_end(page: Page) -> None:
+    page.service.recorder = recorder = StandInRecorder()
+    with _follow(page) as first, _follow(page) as second:
+        assert _read_line(page, first)["state"] == _read_line(page, second)["state"] == "idle"
+        assert recorder.watching == 2
+    deadline = time.monotonic() + 2  # at once, not at the next status line
+    while recorder.watching:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def test_many_tabs_leave_connections_free_for_the_buttons(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "IDLE_STATUS_SECONDS", 0.1)
+    page.service.recorder = recorder = StandInRecorder()
+    tabs = [_follow(page) for _ in range(7)]
+    try:
+        deadline = time.monotonic() + 5
+        while recorder.watching != server_module.MAX_STATUS_STREAMS:
+            assert time.monotonic() < deadline, recorder.watching
+            time.sleep(0.02)
+        tabs[0].settimeout(5)  # the oldest was ended, cleanly, and can connect again
+        while tabs[0].recv(4096):
+            pass
+        assert _read_line(page, tabs[-1])["state"] == "idle"
+    finally:
+        for tab in tabs:
+            tab.close()
+    page.json("POST", "/api/recorder/answer")
+    assert recorder.calls == [("answered",)]
+
+
+def test_recording_is_started_with_a_fresh_answer(page: Page) -> None:
+    page.service.recorder = recorder = StandInRecorder()
+    for state in ("", "withdrawn", "yes"):
+        page.json("POST", "/api/recorder/start", {"state": state}, expect=400)
+    page.json("POST", "/api/recorder/start", {"microphone": 5}, expect=400)
+    assert recorder.calls == []
+    page.json("POST", "/api/recorder/start",
+              {"state": "everyone-agreed", "remark": "Anna", "microphone": "m", "computer": ""})
+    assert recorder.calls == [("everyone-agreed", "Anna", {"microphone": "m"})]
+    assert page.json("GET", "/api/recorder/devices")["microphone"] == [
+        {"id": "m", "name": "Mic", "default": True}]
+
+
+def test_withdraw_and_delete_also_stop_a_recording(page: Page) -> None:
+    page.service.recorder = recorder = StandInRecorder()
+    for action in ("withdraw", "delete"):
+        job_id = page.upload(data=action.encode() * 99, consent="")["job_id"]
+        page.json("POST", f"/api/jobs/{job_id}/{action}")
+        assert recorder.calls.pop() == ("stop_job", job_id)
 
 
 # ----- starting -------------------------------------------------------------------------

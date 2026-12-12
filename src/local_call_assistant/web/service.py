@@ -7,10 +7,10 @@ import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from local_call_assistant.config import Config
-from local_call_assistant.consent import ConsentState, confirmed_now
+from local_call_assistant.consent import Consent, ConsentState, confirmed_now
 from local_call_assistant.integrations.obsidian import existing_note
 from local_call_assistant.models import Manifest, PROCESSABLE_STATUSES, StageStatus
 from local_call_assistant.processing import STAGE_ORDER, Pipeline
@@ -18,6 +18,9 @@ from local_call_assistant.storage.ingest import AUDIO_EXTENSIONS, ingest_file
 from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.transcription import load_segments
 from local_call_assistant.web.worker import Worker
+
+if TYPE_CHECKING:  # it needs numpy and PyAV, which only recording installs
+    from local_call_assistant.recording.recorder import Recorder
 
 INCOMING_DIR = "incoming"
 MAX_UPLOAD_BYTES = 4 * 1024**3
@@ -42,6 +45,8 @@ class Service:
         self.spool: RecordingSpool = pipeline.spool
         self.worker = worker
         self.incoming = config.runtime_root / INCOMING_DIR
+        self.recorder: Recorder | None = None
+        self.no_recorder_reason = ""
 
     def prepare(self) -> None:
         """What ``lca process`` does first, plus clearing uploads that were cut off."""
@@ -113,6 +118,39 @@ class Service:
             "problem": self.worker.problem(manifest.job_id),
         }
 
+    # ----- recording -----------------------------------------------------
+    def recorder_status(self) -> dict[str, Any]:
+        if self.recorder is None:
+            return {"state": "unavailable", "message": self.no_recorder_reason}
+        return self.recorder.status()
+
+    def devices(self) -> dict[str, Any]:
+        return {side: [{"id": d.id, "name": d.name, "default": d.default} for d in found]
+                for side, found in self._recorder().devices().items()}
+
+    def start_recording(self, state: str, remark: str, chosen: dict[str, str]) -> str:
+        return self._recorder().start(self._confirmation(state, remark), chosen)
+
+    def _recorder(self) -> Recorder:
+        if self.recorder is None:
+            raise RequestError(self.no_recorder_reason, 409)
+        return self.recorder
+
+    def pause_recording(self) -> None:
+        self._recorder().pause()
+
+    def resume_recording(self) -> None:
+        self._recorder().resume()
+
+    def stop_recording(self) -> None:
+        self._recorder().stop()
+
+    def recording_saved(self, job_id: str) -> None:
+        try:
+            self._process_if_allowed(job_id)
+        except KeyError:
+            pass  # deleted while it was being recorded
+
     # ----- changing ------------------------------------------------------
     def import_upload(self, stream: BinaryIO, length: int, name: str, state: str, remark: str,
                       modified_ms: float | None) -> dict[str, Any]:
@@ -157,21 +195,26 @@ class Service:
     def withdraw(self, job_id: str, remark: str) -> dict[str, Any]:
         self.spool.load(job_id)
         self.spool.consent.withdraw(job_id, remark)  # the mark first, then stop the work
-        self.worker.stop_job(job_id)
+        self._stop_all_work(job_id)
         finished = self.spool.withdraw_consent(job_id, remark)
         return {"finished": finished, "kept_note": self._kept_note(job_id)}
 
     def delete(self, job_id: str) -> dict[str, Any]:
         kept_note = self._kept_note(job_id)
         self.spool.mark_deleted(job_id)
-        self.worker.stop_job(job_id)
+        self._stop_all_work(job_id)
         return {"finished": self.spool.delete(job_id), "kept_note": kept_note}
+
+    def _stop_all_work(self, job_id: str) -> None:
+        if self.recorder is not None:
+            self.recorder.stop_job(job_id)
+        self.worker.stop_job(job_id)
 
     def retry(self, job_id: str, stage: str) -> None:
         self.pipeline.retry(job_id, stage)
         self._process_if_allowed(job_id)
 
-    def _confirmation(self, state: str, remark: str):
+    def _confirmation(self, state: str, remark: str) -> Consent:
         try:
             return confirmed_now(ConsentState(state), remark)
         except ValueError:

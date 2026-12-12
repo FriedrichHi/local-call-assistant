@@ -16,11 +16,14 @@ import json
 import logging
 import os
 import re
+import select
 import shutil
 import socket
 import sys
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +31,7 @@ from importlib import resources
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from local_call_assistant.capture import CaptureError
 from local_call_assistant.consent import ConsentError
 from local_call_assistant.storage.spool import SpoolError
 from local_call_assistant.web.auth import Gate, SESSION_SECONDS, SignInLocked
@@ -39,6 +43,9 @@ SOCKET_TIMEOUT_SECONDS = 60.0
 DISCARD_SECONDS = 5.0
 LOCAL_COOKIE = "lca_session"
 SECURE_COOKIE = "__Host-lca_session"  # browsers accept this name only over HTTPS
+STATUS_SECONDS = 0.5
+IDLE_STATUS_SECONDS = 2.0
+MAX_STATUS_STREAMS = 4
 RANGE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 HEADERS = {
     "Content-Security-Policy": (
@@ -65,16 +72,19 @@ class Address:
     host: str    # as in the Host header, lower case
     origin: str  # as in the Origin header, lower case
 
+    local: bool  # this computer itself, not a proxy
+
     @property
     def secure(self) -> bool:
         return self.origin.startswith("https://")
 
 
 def addresses(port: int, public_origin: str | None) -> list[Address]:
-    local = [Address(f"{name}:{port}", f"http://{name}:{port}") for name in (LOOPBACK, "localhost")]
+    local = [Address(f"{name}:{port}", f"http://{name}:{port}", local=True)
+             for name in (LOOPBACK, "localhost")]
     if public_origin is None:
         return local
-    return [*local, Address(urlsplit(public_origin).netloc, public_origin)]
+    return [*local, Address(urlsplit(public_origin).netloc, public_origin, local=False)]
 
 
 @dataclass(frozen=True)
@@ -83,6 +93,32 @@ class Route:
     pattern: re.Pattern[str]
     handler: Callable[..., None]
     public: bool = False  # reachable without a session
+    local: bool = False   # only from this computer, never through public_origin
+
+
+class StatusStreams:
+    """Keeps the number of open status connections below a browser's limit.
+
+    A browser opens six connections to one address at most. With six tabs, their
+    status connections would leave none for pressing Stop. A new one therefore ends
+    the oldest, whose page simply connects again.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: list[object] = []
+
+    @contextmanager
+    def one(self) -> Iterator[Callable[[], bool]]:
+        """Yields a function that tells whether this connection may stay open."""
+        me = object()
+        with self._lock:
+            self._open = [*self._open, me][-MAX_STATUS_STREAMS:]
+        try:
+            yield lambda: me in self._open
+        finally:
+            with self._lock:
+                self._open = [other for other in self._open if other is not me]
 
 
 class PageServer(ThreadingHTTPServer):
@@ -97,6 +133,7 @@ class PageServer(ThreadingHTTPServer):
         super().__init__((LOOPBACK, port), Handler)
         self.service = service
         self.gate = gate
+        self.streams = StatusStreams()
         self.addresses = {a.host: a for a in addresses(self.server_address[1], public_origin)}
 
     def server_bind(self) -> None:
@@ -137,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "there is no such recording"}, 404)
         except (TimeoutError, ConnectionError):
             self.close_connection = True  # nobody is listening any more
-        except (SpoolError, ValueError) as error:
+        except (CaptureError, SpoolError, ValueError) as error:
             self._json({"error": str(error)}, 409)
         except OSError as error:
             logger.warning("a request failed: %s: %s", type(error).__name__, error.strerror)
@@ -161,6 +198,9 @@ class Handler(BaseHTTPRequestHandler):
         if not matches:
             raise RequestError("there is no such page", 404)
         route, match = matches[0]
+        if route.local and not self.address.local:
+            # Nobody may switch on this computer's microphone from somewhere else.
+            raise RequestError("recording is controlled on the computer itself", 403)
         route.handler(self, *match.groups())
 
     def _only(self, name: str) -> str | None:
@@ -264,6 +304,62 @@ class Handler(BaseHTTPRequestHandler):
         self.server.service.retry(job_id, _text(self._body(), "stage"))
         self._json({})
 
+    # ----- routes: recording ---------------------------------------------------
+    def get_recorder_stream(self) -> None:
+        """Status lines for as long as the page is open.
+
+        This open connection is also how the recorder knows that somebody can see
+        the recording. Timers in the page would not do: browsers slow them down
+        while the page is behind another window.
+        """
+        service = self.server.service
+        self.send_response(200)
+        self._headers("application/x-ndjson", None)
+        self.end_headers()
+        viewing = service.recorder.visible() if service.recorder else nullcontext()
+        with viewing, self.server.streams.one() as may_stay:
+            while may_stay():
+                status = service.recorder_status()
+                self.wfile.write(json.dumps(status).encode("utf-8") + b"\n")
+                idle = status["state"] in {"idle", "unavailable"}
+                if self._page_closed(IDLE_STATUS_SECONDS if idle else STATUS_SECONDS):
+                    return
+
+    def _page_closed(self, wait: float) -> bool:
+        """Wait, or return True as soon as the other side has gone."""
+        readable, _, _ = select.select([self.connection], [], [], wait)
+        return bool(readable) and not self.connection.recv(1024)
+
+    def post_answer(self) -> None:
+        self._body()
+        if self.server.service.recorder is not None:
+            self.server.service.recorder.answered()
+        self._json({})
+
+    def get_devices(self) -> None:
+        self._json(self.server.service.devices())
+
+    def post_start(self) -> None:
+        body = self._body()
+        chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
+        self._json({"job_id": self.server.service.start_recording(
+            _text(body, "state"), _text(body, "remark"), chosen)})
+
+    def post_pause(self) -> None:
+        self._body()
+        self.server.service.pause_recording()
+        self._json({})
+
+    def post_resume(self) -> None:
+        self._body()
+        self.server.service.resume_recording()
+        self._json({})
+
+    def post_stop(self) -> None:
+        self._body()
+        self.server.service.stop_recording()
+        self._json({})
+
     # ----- reading and answering ---------------------------------------------
     def _text_header(self, name: str) -> str:
         return unquote(self._only(name) or "")
@@ -312,9 +408,10 @@ class Handler(BaseHTTPRequestHandler):
         except (TimeoutError, ConnectionError):
             self.close_connection = True
 
-    def _headers(self, content_type: str, length: int) -> None:
+    def _headers(self, content_type: str, length: int | None) -> None:
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(length))
+        if length is not None:
+            self.send_header("Content-Length", str(length))
         for name, value in HEADERS.items():
             self.send_header(name, value)
 
@@ -365,8 +462,9 @@ PUBLIC_FILES = ("sign-in.js", "page.css", "icon.svg")  # nothing private in them
 JOB = r"/api/jobs/([0-9a-f]{32})"
 
 
-def _route(method: str, pattern: str, handler: Callable[..., None], public: bool = False) -> Route:
-    return Route(method, re.compile(pattern), handler, public)
+def _route(method: str, pattern: str, handler: Callable[..., None], public: bool = False,
+           local: bool = False) -> Route:
+    return Route(method, re.compile(pattern), handler, public, local)
 
 
 ROUTES = (
@@ -385,4 +483,11 @@ ROUTES = (
     _route("POST", f"{JOB}/withdraw", Handler.post_withdraw),
     _route("POST", f"{JOB}/delete", Handler.post_delete),
     _route("POST", f"{JOB}/retry", Handler.post_retry),
+    _route("GET", "/api/recorder", Handler.get_recorder_stream, local=True),
+    _route("POST", "/api/recorder/answer", Handler.post_answer, local=True),
+    _route("GET", "/api/recorder/devices", Handler.get_devices, local=True),
+    _route("POST", "/api/recorder/start", Handler.post_start, local=True),
+    _route("POST", "/api/recorder/pause", Handler.post_pause, local=True),
+    _route("POST", "/api/recorder/resume", Handler.post_resume, local=True),
+    _route("POST", "/api/recorder/stop", Handler.post_stop, local=True),
 )

@@ -54,6 +54,25 @@ input[type=text], input[type=password] { width: 100%; min-height: 2.75rem; paddi
 .file:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
 progress { width: 100%; margin-top: .75rem; accent-color: var(--accent); }
 
+.recording { position: sticky; top: 0; z-index: 1; margin: 0; padding: .8rem max(1rem, calc((100% - 42rem) / 2)); background: #a3261d; color: #fff; }
+.recording p { margin: 0; }
+.recording .now { font-size: 1.15rem; }
+.recording .small { font-size: .85rem; margin-top: .5rem; }
+.recording .levels { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; margin: .3rem 0; }
+.recording meter { width: 8rem; vertical-align: middle; }
+.recording button { background: none; border-color: #fff; color: #fff; }
+.recording button.stop { background: #fff; color: #a3261d; font-weight: 600; }
+.recording :focus-visible { outline-color: #fff; }
+.recording.paused { background: #5c4300; }
+.recording.paused button.stop { color: #5c4300; }
+.dot { display: inline-block; width: .8rem; height: .8rem; border-radius: 50%; background: #fff; }
+.recording:not(.paused) .dot { animation: pulse 1.6s infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .recording .dot { animation: none !important; } }
+select { width: 100%; min-height: 2.75rem; padding: .4rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); }
+#devices { margin-bottom: 1rem; }
+#devices summary { cursor: pointer; color: var(--muted); min-height: 1.5rem; }
+
 fieldset { border: 0; padding: 0; margin: 1rem 0; }
 legend { font-weight: 600; padding: 0; margin-bottom: .3rem; }
 .choice { display: flex; gap: .7rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
