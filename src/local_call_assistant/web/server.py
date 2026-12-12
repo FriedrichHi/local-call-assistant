@@ -1,7 +1,7 @@
 """The page's HTTP server: loopback only, standard library only.
 
 Every request passes the same checks in the same order, whatever the route:
-Host, then (for changes) Origin, then the session, then size. Responses are
+not from the public internet, Host, then (for changes) Origin, then the session, then size. Responses are
 never cached, never framed and may load nothing from elsewhere. One request per
 connection: a refused request's unread body can then never be taken for a second
 request.
@@ -42,6 +42,9 @@ MAX_JSON_BYTES = 64 * 1024
 SOCKET_TIMEOUT_SECONDS = 60.0
 DISCARD_SECONDS = 5.0
 LOCAL_COOKIE = "lca_session"
+# Tailscale sets this on requests from the public internet (Funnel), and removes it
+# from all others, so neither side can fake it.
+FUNNEL_HEADER = "Tailscale-Funnel-Request"
 SECURE_COOKIE = "__Host-lca_session"  # browsers accept this name only over HTTPS
 STATUS_SECONDS = 0.5
 IDLE_STATUS_SECONDS = 2.0
@@ -181,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"the computer reported a problem: {error.strerror}"}, 500)
 
     def _checked(self, method: str) -> None:
+        if FUNNEL_HEADER in self.headers:
+            raise RequestError("this page is not for the public internet", 403)
         address = self.server.addresses.get((self._only("Host") or "").lower())
         if address is None:
             raise RequestError("unknown address", 421)
@@ -272,11 +277,12 @@ class Handler(BaseHTTPRequestHandler):
     def _range(self, size: int) -> tuple[int, int]:
         """The requested part of a file; the whole file if the header is unusual."""
         match = RANGE.fullmatch(self._only("Range") or "")
-        if size == 0 or match is None or match.groups() in {("", ""), ("", "0")}:
+        if size == 0 or match is None:
             return 0, size - 1
         first, last = match.groups()
         if not first:  # the last N bytes
-            return max(0, size - int(last)), size - 1
+            count = int(last or 0)
+            return (max(0, size - count), size - 1) if count else (0, size - 1)
         start, end = int(first), min(int(last) if last else size - 1, size - 1)
         return (start, end) if start <= end else (0, size - 1)
 

@@ -42,7 +42,8 @@ port = 8377
 ```
 
 The proxy has to pass the browser's `Host` header on unchanged (`tailscale serve`
-does). If it does not, the page opens but every button is refused.
+does). If it does not, the page opens but every button is refused. How to set this
+up for a phone, and one trap to avoid, is in [phone](phone.md).
 
 ## How it is protected
 
@@ -55,6 +56,8 @@ The page shows private conversations, so:
   refused, which stops other websites from reaching the page through your browser.
 - Recording can only be started and controlled on this computer, not through
   `public_origin`. Nobody can switch on your microphone from another device.
+- Requests that reach this computer from the public internet through Tailscale
+  Funnel are refused.
 - After five wrong keys, signing in is locked for a minute.
 - The page loads nothing from the internet and keeps no log of requests.
 

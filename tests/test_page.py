@@ -175,6 +175,13 @@ def test_the_microphone_cannot_be_controlled_from_another_device(page: Page) -> 
     for route in recorder_routes:
         assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
                          cookie=cookie)[0] == 403
+@pytest.mark.parametrize("value", ["?1", "", "?0"])
+def test_nothing_is_served_to_the_public_internet(page: Page, value: str) -> None:
+    for route in ROUTES:
+        for host in (f"127.0.0.1:{page.port}", PUBLIC.removeprefix("https://")):
+            status, _, body = page.call(route.method, _example(route), host=host, origin="same",
+                                        headers={"tailscale-funnel-request": value})
+            assert status == 403 and b"public internet" in body
 
 
 def test_unknown_paths_do_not_reveal_themselves_without_a_session(page: Page) -> None:
@@ -461,7 +468,7 @@ def test_parts_of_the_audio_for_the_player(page: Page) -> None:
         status, headers, part = page.call("GET", path, headers={"Range": asked})
         assert (status, part) == (206, AUDIO[start:end + 1])
         assert headers["content-range"] == f"bytes {start}-{end}/{size}"
-    for unusual in (f"bytes={size}-", "bytes=9-1", "bytes=-", "bytes=-0", "bytes=0-1,3-4", "x"):
+    for unusual in (f"bytes={size}-", "bytes=9-1", "bytes=-", "bytes=-0", "bytes=-000", "bytes=0-1,3-4", "x"):
         assert page.call("GET", path, headers={"Range": unusual})[::2] == (200, AUDIO)
 
 
