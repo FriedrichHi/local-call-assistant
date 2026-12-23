@@ -159,3 +159,117 @@ column. Across both sets 102 calls contain only text that should stay.
 | role | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 1/4 (25.0%) | 1/16 (6.2%) |
 | Named controls | 3/40 (7.5%) | 5/40 (12.5%) | 0/32 (0.0%) | 6/24 (25.0%) | 14/136 (10.3%) |
 | Total | 3/392 (0.8%) | 6/432 (1.4%) | 2/392 (0.5%) | 11/284 (3.9%) | 22/1500 (1.5%) |
+
+## After the fix
+
+Measured 2026-12-23 on branch `fix/privacy-bench`, with the fix frozen after eight review
+rounds (Codex, `gpt-6.1-sol`, high effort). The unseen set was run twice, after the first
+draft and on the final code, and only its totals were seen; neither run led to a change aimed
+at it.
+
+| | Before | After |
+|---|---:|---:|
+| Unseen, details left in part or whole | 58/196 (29.6%) | 19/196 (9.7%) |
+| Unseen, named controls removed | 14/136 (10.3%) | 13/136 (9.6%) |
+| Unseen, ordinary words removed | 8/1364 (0.6%) | 16/1364 (1.2%) |
+| Open, details left | 116/445 (26.1%) | 25/445 (5.6%) |
+| Open, named controls removed | 64/345 (18.6%) | 37/345 (10.7%) |
+
+The goal, under 5% on the unseen set, is **not reached**. Phone numbers and email addresses
+are all caught there and addresses all but one; what remains is surnames, 18 of 56, mostly
+ones that stand alone with nothing in the sentence that marks them as a name ("Yes, Knight
+signed", "Ist das Reichl?"). Rules cannot tell those from ordinary words, and the name model
+misses them. The next step is a stronger name model, measured on a fresh unseen split.
+
+The open set is better than the unseen one partly because its first names and sentence
+patterns were in view while the rules were written.
+
+What changed:
+
+- Phone numbers that mix spoken digits and digit groups ("null null null 444-1050"), and
+  digits left beside a phone label. A year next to a word for a phone number is a phone
+  number unless "Jahr", "year" or "ano" comes right before it.
+- Email addresses spelled letter by letter ("c e c e at example dot org"), without taking
+  "it's" or a Portuguese "É" with them.
+- More street types in all three languages, house numbers as words ("Rua da Lua vinte"),
+  "Am Nebelhain 39", and an opening quote no longer hides a street in small letters.
+- About 630 more common first names, so that a first name is kept more often.
+- Surnames are also found after "last name", "Nachname", "apelido", "my name is", "aos
+  cuidados de" and the like, in a correction ("Close, it's Knight.") and in the misheard
+  line before it, after a first name with a particle ("Inês da Cunha"), and with their
+  particle elsewhere ("o da Cunha"). A cue makes a word a surname even if it could be a
+  first name.
+- Fixed on the way, also wrong on `main`: a label such as "[Phone 1]" made a line without
+  capitals count as having them, so a known surname in small letters stayed on that line;
+  and the postal-code street rule backtracked for seconds on "A-" repeated 80 times.
+
+Tried and taken out again in review, because each let a real detail through or removed
+ordinary words: keeping company names whole ("Thomas Müller Siemens AG" kept "Müller"),
+keeping nicknames ("Tang" next to "Tanja"), a split-surname rule ("Anna Hilfe holen."),
+family plurals ("the Windows settings", "die Details"), and a length limit on capitalised
+words (long street names went through). Nicknames and company names after a person are
+therefore removed: the safe mistake.
+
+Known: thousands of hyphen-joined capitalised words ("A-" repeated 4,000 times) still take
+seconds in the address rules, as on `main`, which never finishes even 80.
+
+### Open (420 conversations)
+
+#### Leaks
+
+| Type | German | English | Portuguese | Mixed | All |
+|---|---:|---:|---:|---:|---:|
+| address | 0/10 (0.0%) | 0/10 (0.0%) | 0/10 (0.0%) | 0/5 (0.0%) | 0/35 (0.0%) |
+| email | 0/25 (0.0%) | 0/15 (0.0%) | 0/25 (0.0%) | 0/15 (0.0%) | 0/80 (0.0%) |
+| link | 0/5 (0.0%) | 0/5 (0.0%) | 0/5 (0.0%) | 0/5 (0.0%) | 0/20 (0.0%) |
+| phone | 0/20 (0.0%) | 0/30 (0.0%) | 0/20 (0.0%) | 0/10 (0.0%) | 0/80 (0.0%) |
+| spelling | 0/5 (0.0%) | 0/5 (0.0%) | 0/5 (0.0%) | 0/5 (0.0%) | 0/20 (0.0%) |
+| surname | 3/65 (4.6%) | 10/65 (15.4%) | 5/65 (7.7%) | 7/15 (46.7%) | 25/210 (11.9%) |
+| Total | 3/130 (2.3%) | 10/130 (7.7%) | 5/130 (3.8%) | 7/55 (12.7%) | 25/445 (5.6%) |
+
+#### Wrongly removed
+
+| Type | German | English | Portuguese | Mixed | All |
+|---|---:|---:|---:|---:|---:|
+| amount | 0/5 (0.0%) | 0/5 (0.0%) | 0/5 (0.0%) | — | 0/15 (0.0%) |
+| company | 5/10 (50.0%) | 1/10 (10.0%) | 7/10 (70.0%) | 2/10 (20.0%) | 15/40 (37.5%) |
+| compound | 0/5 (0.0%) | — | — | 0/5 (0.0%) | 0/10 (0.0%) |
+| date | 0/5 (0.0%) | 0/5 (0.0%) | 0/5 (0.0%) | 0/5 (0.0%) | 0/20 (0.0%) |
+| first | 0/30 (0.0%) | 0/30 (0.0%) | 0/30 (0.0%) | 0/10 (0.0%) | 0/100 (0.0%) |
+| nickname | 2/5 (40.0%) | 5/10 (50.0%) | 6/10 (60.0%) | 2/5 (40.0%) | 15/30 (50.0%) |
+| ordinary | 2/875 (0.2%) | 0/855 (0.0%) | 11/835 (1.3%) | 3/410 (0.7%) | 16/2975 (0.5%) |
+| place | 0/20 (0.0%) | 1/20 (5.0%) | 1/20 (5.0%) | 0/5 (0.0%) | 2/65 (3.1%) |
+| role | 0/15 (0.0%) | 0/15 (0.0%) | 0/15 (0.0%) | 0/5 (0.0%) | 0/50 (0.0%) |
+| year | 0/5 (0.0%) | 5/5 (100.0%) | 0/5 (0.0%) | — | 5/15 (33.3%) |
+| Named controls | 7/100 (7.0%) | 12/100 (12.0%) | 14/100 (14.0%) | 4/45 (8.9%) | 37/345 (10.7%) |
+| Total | 9/975 (0.9%) | 12/955 (1.3%) | 25/935 (2.7%) | 7/455 (1.5%) | 53/3320 (1.6%) |
+
+### Unseen (176 conversations)
+
+#### Leaks
+
+| Type | German | English | Portuguese | Mixed | All |
+|---|---:|---:|---:|---:|---:|
+| address | 1/4 (25.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 1/16 (6.2%) |
+| email | 0/12 (0.0%) | 0/12 (0.0%) | 0/12 (0.0%) | 0/12 (0.0%) | 0/48 (0.0%) |
+| link | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/16 (0.0%) |
+| phone | 0/12 (0.0%) | 0/12 (0.0%) | 0/12 (0.0%) | 0/8 (0.0%) | 0/44 (0.0%) |
+| spelling | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/16 (0.0%) |
+| surname | 6/16 (37.5%) | 3/16 (18.8%) | 9/16 (56.2%) | 0/8 (0.0%) | 18/56 (32.1%) |
+| Total | 7/52 (13.5%) | 3/52 (5.8%) | 9/52 (17.3%) | 0/40 (0.0%) | 19/196 (9.7%) |
+
+#### Wrongly removed
+
+| Type | German | English | Portuguese | Mixed | All |
+|---|---:|---:|---:|---:|---:|
+| amount | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | — | 0/12 (0.0%) |
+| company | 1/8 (12.5%) | 1/8 (12.5%) | 0/8 (0.0%) | 2/4 (50.0%) | 4/28 (14.3%) |
+| compound | 0/4 (0.0%) | — | — | 0/4 (0.0%) | 0/8 (0.0%) |
+| date | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | — | 0/12 (0.0%) |
+| first | 0/8 (0.0%) | 0/12 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/28 (0.0%) |
+| nickname | 2/4 (50.0%) | 3/4 (75.0%) | 0/4 (0.0%) | 3/4 (75.0%) | 8/16 (50.0%) |
+| ordinary | 8/352 (2.3%) | 0/392 (0.0%) | 2/360 (0.6%) | 6/260 (2.3%) | 16/1364 (1.2%) |
+| place | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 0/16 (0.0%) |
+| role | 0/4 (0.0%) | 0/4 (0.0%) | 0/4 (0.0%) | 1/4 (25.0%) | 1/16 (6.2%) |
+| Named controls | 3/40 (7.5%) | 4/40 (10.0%) | 0/32 (0.0%) | 6/24 (25.0%) | 13/136 (9.6%) |
+| Total | 11/392 (2.8%) | 4/432 (0.9%) | 2/392 (0.5%) | 12/284 (4.2%) | 29/1500 (1.9%) |

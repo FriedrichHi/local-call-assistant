@@ -227,3 +227,194 @@ def test_the_real_model_on_made_up_calls() -> None:
     # A very long line is read in parts, and a name at the end is still found.
     long = "Das ist ein ganz normaler Satz ohne Namen. " * 120 + "Das sagt Jana Wischnewski."
     assert "Wischnewski" not in deidentify(long, finder)[0]
+
+
+# ----- OPS-103: rules measured with the privacy bench (tests/privacy_bench) ------------
+# Made-up sentences of their own, not cases from the bench.
+
+@pytest.mark.parametrize("text, expected", [
+    ("Notier dir null acht neun 731-2264, bitte.", "Notier dir [Phone 1], bitte."),
+    ("ring oh seven seven 912 four four eight one.", "ring [Phone 1]."),
+    ("O meu é 0 9 1 dois três quatro cinco seis.", "O meu é [Phone 1]."),
+    ("Handy: 0151 sechs sieben acht neun", "Handy: [Phone 1]"),
+])
+def test_numbers_that_mix_spoken_digits_and_digit_groups(text: str, expected: str) -> None:
+    assert clean(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "Das Jahr 2029 wird knapp, sagt die Nummer zwei.", "We open in 2034.", "um 15 Uhr in Raum 4",
+    "three of us, 25 people and 1999 euros",
+])
+def test_years_times_and_amounts_stay(text: str) -> None:
+    assert clean(text) == text
+
+
+def test_a_year_right_after_a_word_for_a_number_is_one() -> None:
+    assert clean("Meine Durchwahl ist 2031.") == "Meine Durchwahl ist [Phone 1]."
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("It's r o s a at mailbox dot net, okay?", "It's [Email 1], okay?"),
+    ("É t o z é arroba correio ponto pt.", "É [Email 1]."),
+    # Without capitals a dot and a space may continue the address: the safe mistake takes "hast".
+    ("e l k e ät post punkt de. hast du das?", "[Email 1] du das?"),
+])
+def test_an_email_address_spelled_letter_by_letter(text: str, expected: str) -> None:
+    assert clean(text) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Wir wohnen Am Lindenhain 12, gleich hinten.", "Wir wohnen [Address 1], gleich hinten."),
+    ("ich wohne in der zollernstraße zwölf.", "ich wohne in der [Address 1]."),
+    ("Send it to 40 Heron Quay, please.", "Send it to [Address 1], please."),
+    ("Fica na Calçada do Moinho 8, em Tavira.", "Fica na [Address 1], em Tavira."),
+    ("Moro na Rua do Sol vinte e dois.", "Moro na [Address 1]."),
+])
+def test_less_usual_street_names(text: str, expected: str) -> None:
+    assert clean(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "Am Montag 15 Uhr passt.", "Im Jahr 2030 ziehen wir um.", "Siehe Anhang 2 und die Kopfzeile.",
+    "Die Firewall blockiert den Dateipfad.", "Wir landen auf Platz zwei.", "Am Ende 3 Punkte.",
+])
+def test_ordinary_german_that_looks_like_an_address_stays(text: str) -> None:
+    assert clean(text) == text
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    # A person found is replaced, also in a company's name: the safe mistake (review, round 4).
+    ("Wir liefern an Bruno Haas GmbH. Haas hat unterschrieben.", ["Bruno Haas"],
+     "Wir liefern an Bruno GmbH. Bruno hat unterschrieben."),
+    ("It was Tess Monroe Ltd, and Monroe paid.", ["Tess Monroe"], "It was Tess Ltd, and Tess paid."),
+    ("Thomas Müller Siemens AG", ["Thomas Müller"], "Thomas Siemens AG"),
+    ("Please call Sir Smith Acme Ltd.", ["Smith"], "Please call Sir [Person 1] Acme Ltd."),
+    # A word the model finds stays only if it is a known first name: a nickname is replaced
+    # (the safe mistake), and so is a surname somebody is called by or one like a first name.
+    ("Fipsi, hörst du mich?\nJa, hier ist Philipp Ebner.", ["Fipsi", "Philipp Ebner"],
+     "[Person 1], hörst du mich?\nJa, hier ist Philipp."),
+    ("Tanja ist da. Tang hat angerufen.", ["Tang"], "Tanja ist da. [Person 1] hat angerufen."),
+    ("Danke Müller.", ["Müller"], "Danke [Person 1]."),
+    ("Müller, sind Sie da?", ["Müller"], "[Person 1], sind Sie da?"),
+    ("Ist Koch da? Konrad ist hier.", ["Koch"], "Ist [Person 1] da? Konrad ist hier."),
+    ("herr müller ist bei der ag.", ["müller"], "herr [Person 1] ist bei der ag."),
+    ("Please ask Schmidt and Acme Ltd.", ["Schmidt"], "Please ask [Person 1] and Acme Ltd."),
+    ("Frag Herrn Müller und Siemens AG.", ["Müller"], "Frag Herrn [Person 1] und Siemens AG."),
+    ("Hier ist Herr Müller Siemens AG.", ["Müller"], "Hier ist Herr [Person 1] Siemens AG."),
+    ("Bitte Herrn Müller Abteilung Siemens AG informieren.", ["Müller"],
+     "Bitte Herrn [Person 1] Abteilung Siemens AG informieren."),
+    ("Bestellt bei Weber & Söhne GmbH.", ["Weber"], "Bestellt bei [Person 1] & Söhne GmbH."),
+    # Two words without a first name: all of it may be a surname.
+    ("Es war Gruber Sepp.", ["Gruber Sepp"], "Es war [Person 1]."),
+])
+def test_people_in_companies_and_nicknames_are_replaced(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    # A surname with its particle after a first name, also as speech recognition splits it.
+    ("Foi a Marta da Silveira, acho.", "Foi a Marta, acho."),
+    ("foi a marta da silva, acho.", "foi a marta, acho."),
+    # A cue says what comes next.
+    ("Surname first, Okafor, Grace.", "Surname first, [Person 1], Grace."),
+    ("Mein Name ist Wenzel.", "Mein Name ist [Person 1]."),
+    ("Entregue aos cuidados de Albuquerque.", "Entregue aos cuidados de [Person 1]."),
+    ("A família Tavares vem.", "A família [Person 1] vem."),
+])
+def test_surnames_the_model_may_miss(text: str, expected: str) -> None:
+    assert clean(text) == expected
+
+
+def test_a_misheard_name_and_its_correction() -> None:
+    assert clean("I heard Bright.\nClose, it's Brightwell.") == "I heard [Person 1].\nClose, it's [Person 2]."
+    assert clean("Ouvi Moura.\nQuase, é Moreira.") == "Ouvi [Person 1].\nQuase, é [Person 2]."
+
+
+@pytest.mark.parametrize("text", [
+    "Ich habe Anna Bescheid gesagt.", "Nora kommt morgen.", "Ask Claire today.", "Fast, alles fertig.",
+    "Die Teams und die Tickets sind da.", "the year we open", "We met the Germans.",
+    "Anna Unterlagen schicken.", "Fale com a Ana do trabalho.", "Die Details fehlen.",
+    "Let us review the Options.", "Anna Hilfe holen.", "Open the Windows settings.", "Ask the Sales team.",
+    "Die Unterlagen von Anna liegen da.", "Close the door, please.",
+])
+def test_ordinary_text_around_first_names_stays(text: str) -> None:
+    assert clean(text, "Anna", "Nora", "Claire") == text
+
+
+def test_a_particle_goes_with_its_surname() -> None:
+    assert clean("Fale com o senhor da Rocha. O da Rocha sabe.", "Rocha") == (
+        "Fale com o senhor [Person 1]. O [Person 1] sabe.")
+
+
+@pytest.mark.parametrize("text", ["e " * 5000, "1 " * 3000 + "x", "a " * 3000 + "at", "null " * 2000 + "1" * 50,
+                                  "1" * 5000 + "x", "1" * 5000 + " Telefon 0171 5551234", "1 " * 4000 + "euros",
+                                  "Acme Ltd. " * 4000, "A-" * 80 + "x", "My surname is Müller. " * 4000])
+def test_long_runs_of_letters_and_digits_stay_fast(text: str) -> None:
+    start = time.perf_counter()
+    clean(text)
+    assert time.perf_counter() - start < 3  # 7 s before the letter run was bounded
+
+
+@pytest.mark.parametrize("text, expected", [
+    # Found by review (Codex, 2026-12-23): each was removed before the first round of fixes.
+    ("Telefon bitte 2028.", "Telefon bitte [Phone 1]."),
+    ("call me on 2028.", "call me on [Phone 1]."),
+    ("Ligue 2028.", "Ligue [Phone 1]."),
+    ("Meine Durchwahl ist\n2028.", "Meine Durchwahl ist\n[Phone 1]."),
+    ("Telefon Nr. 2028.", "Telefon Nr. [Phone 1]."),
+    ("My phone number ends in 2028.", "My phone number ends in [Phone 1]."),
+    # Near a word for a phone number only "year", "Jahr" or "ano" keeps a year: the safe mistake.
+    ("Call me about 2034.", "Call me about [Phone 1]."),
+    # Round 3.
+    ("zero 123 456–7890, bitte.", "[Phone 1], bitte."),
+    ("O meu número termina em 2028.", "O meu número termina em [Phone 1]."),
+    ("Die Durchwahlen gehen bis 2028.", "Die Durchwahlen gehen bis [Phone 1]."),
+    ("Our address is Hauptstraße 14\nHouses nearby are empty.", "Our address is [Address 1]\nHouses nearby are empty."),
+    ("Hauptstraße 14 houses our office.", "[Address 1] houses our office."),
+    # Round 5: an opening quote is no apostrophe.
+    ("die adresse ist 'hauptstraße 14'.", "die adresse ist '[Address 1]'."),
+    ("moro na 'rua do sol 12'.", "moro na '[Address 1]'."),
+    # Round 7: long words are taken whole.
+    ("A" + "a" * 80 + "straße 12.", "[Address 1]."),
+    ("Herr A" + "a" * 65 + ".", "Herr [Person 1]."),
+    ("Geheimrat-Professor-Doktor-Johann-Christoph-Friedrich-von-Schiller-Straße 12.", "[Address 1]."),
+    # Round 8: a street after a small prefix in one word.
+    ("Adresse: alt-Hauptstraße 14.", "Adresse: alt-[Address 1]."),
+    ("Adresse: d'Hauptstraße 14.", "Adresse: d'[Address 1]."),
+    ("a at example. solutions", "[Email 1]"),
+    ("Am Robert Boschring 7.", "[Address 1]."),
+    ("Moro na Rua do Sol vinte e amanhã volto.", "Moro na [Address 1] e amanhã volto."),
+    # "blocks" can be a verb: only German units count as a distance, the safe mistake (round 4).
+    ("Wir laufen die Hauptstraße twenty blocks weiter.", "Wir laufen die [Address 1] blocks weiter."),
+    ("The building at Hauptstraße 14 blocks the sunlight.", "The building at [Address 1] blocks the sunlight."),
+])
+def test_what_the_first_round_of_fixes_let_through(text: str, expected: str) -> None:
+    assert clean(text) == expected
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    ("My surname is Beck.", ["Beck"], "My surname is [Person 1]."),
+    ("My surname is Grace.", ["Grace"], "My surname is [Person 1]."),
+])
+def test_a_surname_after_a_cue_even_if_it_is_a_first_name(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+def test_many_names_in_one_line_stay_fast() -> None:
+    text = "Anna Müller sagt ja. " * 2000
+    start = time.perf_counter()
+    assert "Müller" not in clean(text, "Anna Müller")
+    assert time.perf_counter() - start < 6  # 3.4 s for _spans alone when it searched the whole line
+
+
+def test_a_label_does_not_make_small_letters_count_as_capitals() -> None:
+    # "[Phone 1]" has capitals; before, it let "koch" through on its line.
+    assert clean("anna koch ist da\nruf 0171 5551234 an, sagt koch", "anna koch") == (
+        "anna ist da\nruf [Phone 1] an, sagt anna")
+    assert clean("i heard bright.\nclose, it's brightwell. or 0171 5551234.") == (
+        "i heard [Person 1].\nclose, it's [Person 2]. or [Phone 1].")
+
+
+def test_a_year_named_as_one_stays() -> None:
+    assert clean("O número do ano é 2028?") == "O número do ano é 2028?"
