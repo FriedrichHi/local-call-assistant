@@ -9,7 +9,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from local_call_assistant.consent import Consent, ConsentError, ConsentState, clean_remark
+from local_call_assistant.consent import (Consent, ConsentError, ConsentState, LiveHelp,
+                                          clean_remark)
 from local_call_assistant.models import JOB_ID, utc_now
 from local_call_assistant.storage.atomic import atomic_write_text, read_shared_text
 from local_call_assistant.storage.filelock import JobLock, acquire_within
@@ -88,6 +89,18 @@ class ConsentStore:
             if current is None or not current.confirmed:
                 raise ConsentError("consent is not confirmed")
             self._write(job_id, replace(current, summary=allowed))
+
+    def set_live_help(self, job_id: str, choice: LiveHelp, note: str = "") -> Consent:
+        """Change only the live-help answer of this recording, with the time and a note."""
+        with self._locked(job_id):
+            current = self.get(job_id)
+            if current is None or not current.confirmed:
+                raise ConsentError("consent is not confirmed")
+            changed = replace(current, live_help=LiveHelp(choice),
+                              live_help_note=clean_remark(note) if choice != LiveHelp.OFF else "",
+                              live_help_at=utc_now())
+            self._write(job_id, changed)
+            return changed
 
     def mark_deleted(self, job_id: str, audio_sha256: tuple[str, ...]) -> None:
         with self._locked(job_id):

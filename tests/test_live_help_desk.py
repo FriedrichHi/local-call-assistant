@@ -899,24 +899,17 @@ def test_search_words_are_bounded(setup) -> None:
 
 
 def test_the_package_ends_with_the_recording_even_with_broken_settings(setup) -> None:
+    import threading
     desk, later = _desk(setup)
     _packed(desk, later)
     setup.settings.write_text("[[clients]]\nid = []\n")
-    processed = []
-    service = SimpleNamespace(live_help=desk, _process_if_allowed=processed.append)
-    Service.recording_saved(service, "job")
-    assert processed == ["job"]
+    service = SimpleNamespace(live_help=desk, cards={"job": [{}]}, _cards_lock=threading.Lock(),
+                              _web_confirm=("t", "job", "r", "w"))
+    Service.recording_ended(service, "job")  # after every recording, saved or not
     assert desk._package is None and "with the recording" in desk._ended
-
-
-def test_a_failure_in_live_help_never_stops_a_recordings_processing(setup) -> None:
-    def broken(reason: str) -> None:
-        raise RuntimeError("broken")
-
+    assert service.cards == {} and service._web_confirm is None
     processed = []
-    service = SimpleNamespace(live_help=SimpleNamespace(dispose=broken),
-                              _process_if_allowed=processed.append)
-    Service.recording_saved(service, "job")
+    Service.recording_saved(SimpleNamespace(_process_if_allowed=processed.append), "job")
     assert processed == ["job"]
 
 

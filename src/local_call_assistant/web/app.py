@@ -77,7 +77,8 @@ def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
                                       'Run: pip install -e ".[recording]"')
         return
     service.recorder = Recorder(service.spool, backend, service.recording_saved, show_page,
-                                live=_live_factory(service.config))
+                                live=_live_factory(service.config),
+                                on_ended=service.recording_ended)
 
 
 def _live_factory(config: Config) -> Callable[[], object] | None:

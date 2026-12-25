@@ -25,10 +25,13 @@ from local_call_assistant.live_help.package import (Package, PackingEnded, Ticke
                                                     TrackerUnavailable)
 from local_call_assistant.live_help.rule import (MINE, CallScope, Kind, Mode, Rule, RuleError,
                                                  call_scope, load_rule)
-from local_call_assistant.live_help.search import Index, SearchUnavailable
+from local_call_assistant.live_help import cards
+from local_call_assistant.live_help.rule import may_send
+from local_call_assistant.live_help.search import Hit, Index, SearchUnavailable, shorten
 
 MAX_WORDS_CHARS = 2_000
 MAX_SOURCES = 50
+MAX_TICKED = 5
 CHANGED = "the package has changed meanwhile; the page now shows the current one"
 ENDED_BY_USER = "The package was ended. Nothing of it is kept."
 ENDED_BY_TIME = "The package ended by itself after 12 hours. Nothing of it is kept."
@@ -222,7 +225,7 @@ class Desk:
             if self._package is None or self._index is None or self._rule_used is None:
                 raise DeskError("start the package first")
             rule = self._rule_used  # the same rule as the call's package, never a newer one
-            job = self._everything
+            job, start = self._everything, None
             if job is None:  # once per package; a second press only shows how far it is
                 client = self._package.scope.client
                 try:
@@ -231,7 +234,9 @@ class Desk:
                 except RuleError as error:
                     raise DeskError(str(error), 400) from None
                 job = self._everything = _Everything(generation)
-                self._run(lambda: self._read_everything(rule, scope, job))
+                start = (rule, scope, job)
+        if start is not None:  # started outside the lock, which the reading needs too
+            self._run(lambda: self._read_everything(*start))
         return self.state()
 
     def _read_everything(self, rule: Rule, scope: CallScope, job: _Everything) -> None:
@@ -274,6 +279,46 @@ class Desk:
                 raise DeskError(CHANGED)
             self._drop(ENDED_BY_USER)
         return self.state()
+
+    def passages_for_ask(self, generation: int | None, words: str,
+                         ticked: list[tuple[str, int]]) -> tuple[list[Any], int]:
+        """What an Ask card may send: the package's best five for these words, or the passages
+        ticked in "Search everything". Passages of a client whose settings say no are held back;
+        the second value counts them."""
+        with self._lock:
+            if generation is None or self._package is None or self._index is None:
+                return [], 0  # no package: the card is written from the call alone
+            self._current(generation)
+            rule = self._rule_used
+            if ticked:
+                job = self._everything
+                if job is None or job.package is None:
+                    raise DeskError("read everything first")
+                found = [f for f in (_ticked(job.package, d, n) for d, n in ticked[:MAX_TICKED])
+                         if f is not None]
+            else:
+                found = packing.search(self._package, self._index, words, cards.MAX_PASSAGES)
+        allowed = [f for f in found if rule is not None and _sendable(rule, f.document)]
+        return allowed[:cards.MAX_PASSAGES], len(found) - len(allowed)
+
+    def private_words(self) -> cards.PrivateWords:
+        """Every word of the package's and the index's titles, places and sources, and every
+        client's name: none of them may go into a web search unasked."""
+        private = cards.PrivateWords()
+        with self._lock:
+            rule = self._rule_used
+            made = [p for p in (self._package, self._everything.package
+                                if self._everything else None) if p is not None]
+            for package in made:
+                for d in package.documents:
+                    private.add(d.title, d.where, d.source_id)
+        if rule is None:
+            rule = self._rule()  # unreadable settings stop the web search: no client list, no search
+        for client in rule.clients:
+            private.add(client.id, *client.names)
+        for source in rule.sources:
+            private.add(source.id, source.project)
+        return private
 
     def dispose(self, reason: str) -> None:
         """End whatever package there is. Reads nothing, so it cannot fail on the settings."""
@@ -318,6 +363,21 @@ class Desk:
         self._package = self._index = self._packing = self._everything = None
         self._rule_used = None
         self._ended = reason if had else self._ended
+
+
+def _sendable(rule: Rule, document: Any) -> bool:
+    """Every source the page lies in must allow sending: the strictest one decides."""
+    within = document.sources or (document.source_id,)
+    sources = [rule.source(source_id) for source_id in within]
+    return all(source is not None and may_send(rule, source) for source in sources)
+
+
+def _ticked(package: Package, document_id: str, number: int) -> Any:
+    document = package.document(document_id)
+    if document is None or type(number) is not int or not 1 <= number <= len(document.passages):
+        return None
+    hit = Hit(document.id, number, shorten(document.passages[number - 1]))
+    return packing.Found(document, hit, package.name(document.source_id))
 
 
 def _thread(work: Callable[[], None]) -> None:

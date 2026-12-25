@@ -109,6 +109,15 @@ audio { width: 100%; margin: .5rem 0; }
 .package td .where { overflow-wrap: anywhere; }
 .package .scroll { max-height: 24rem; overflow: auto; margin: .6rem 0; }
 .package input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--accent); }
+body:not(.live-help) .for-live-help { display: none !important; }
+.live-help-choice { margin-top: .8rem; }
+.live-help-choice button[aria-pressed=true] { background: #fff; color: #a3261d; font-weight: 600; }
+.recording input[type=text] { background: #fff; color: #1d2423; }
+.cards { margin-top: .8rem; }
+.card-item { background: #fff; color: #1d2423; border-radius: .5rem; padding: .6rem .8rem; margin: .5rem 0; }
+.card-item p { margin: .2rem 0; }
+.card-item .meta { color: #5c6664; font-size: .85rem; }
+.card-item a { color: #1f4e4a; }
 .package-note { display: none; }
 body.package-on .package-note { display: block; }
 /* Recording names can name other clients: hidden while a package is open, and until the

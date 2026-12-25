@@ -86,10 +86,12 @@ class Recorder:
     def __init__(self, spool: RecordingSpool, backend: Backend,
                  on_saved: Callable[[str], None], show_page: Callable[[], None],
                  clock: Callable[[], float] = time.perf_counter,
-                 live: Callable[[], Any] | None = None) -> None:
+                 live: Callable[[], Any] | None = None,
+                 on_ended: Callable[[str], None] | None = None) -> None:
         self._spool = spool
         self._backend = backend
         self._on_saved = on_saved
+        self._on_ended = on_ended  # after every recording, saved or not
         self._show_page = show_page
         self._clock = clock
         self._lock = threading.RLock()
@@ -252,6 +254,16 @@ class Recorder:
                 "live": _live_status(running.live),
             }
 
+    def recent_lines(self, job_id: str, seconds: float) -> tuple[list[Any], float]:
+        """The live draft's lines of the last seconds of audio of this recording, if it is
+        running, and how far its audio has come (seconds since the start)."""
+        with self._lock:
+            running = self._running
+            live = running.live if running is not None and running.job_id == job_id else None
+        if live is None:
+            return [], 0.0
+        return live.recent(seconds)
+
     # ----- the writer thread -------------------------------------------------
     def _write(self, running: _Running) -> None:
         try:
@@ -403,6 +415,12 @@ class Recorder:
                 self._message = ("The recording could not be finished. What was recorded is kept, and "
                                  "is finished when the program starts again. " + self._message)
             self._running = self._thread = None
+        if self._on_ended is not None:
+            try:
+                self._on_ended(running.job_id)
+            except Exception as error:  # noqa: BLE001 - must never stop the saving
+                logger.warning("the end of a recording could not be handled: %s",
+                               type(error).__name__)
         if saved:
             self._on_saved(running.job_id)
 

@@ -25,6 +25,33 @@
     <button id="rec-stop" type="button" class="stop">Stop and save</button>
   </div>
   <p class="small">Keep this page open. Someone new joined? Pause, ask them, then continue.</p>
+  <div id="live-help-choice" class="for-live-help live-help-choice">
+    <p class="small"><strong>Live help:</strong> <span id="live-help-now">off</span></p>
+    <div class="actions">
+      <button type="button" data-choice="off">Off</button>
+      <button type="button" data-choice="asked">Everyone agreed just now</button>
+      <button type="button" data-choice="already">I already have everyone's consent</button>
+    </div>
+    <label class="remark small"><span>Note (optional), for example: by email on 20 Dec</span>
+      <input id="live-help-note" type="text" maxlength="200" autocomplete="off"></label>
+  </div>
+  <div id="cards" class="for-live-help cards">
+    <div class="actions">
+      <button type="button" id="live-help-ask">Ask</button>
+      <button type="button" id="web-start">Web</button>
+      <button type="button" id="cards-hide" class="quiet">Hide cards</button>
+    </div>
+    <form id="web-form" hidden>
+      <label class="remark small"><span>Search words (only these go out; change them freely)</span>
+        <input id="web-words" type="text" maxlength="200" autocomplete="off"></label>
+      <div class="actions">
+        <button id="web-search">Search the web</button>
+        <button type="button" id="web-cancel" class="quiet">Cancel</button>
+      </div>
+    </form>
+    <p id="cards-message" class="small" role="status"></p>
+    <div id="cards-list"></div>
+  </div>
   <div id="live" class="live" hidden>
     <p class="now"><strong>Live text</strong> <span id="live-behind" class="small"></span>
       <button id="live-hide" type="button" class="quiet">Hide</button></p>
@@ -45,12 +72,17 @@
       <blockquote lang="en">An AI service writes me a summary. It gets the text, without surnames and contact details.</blockquote>
       <blockquote lang="de">Eine Zusammenfassung schreibt mir ein KI-Dienst. Er bekommt den Text ohne Nachnamen und Kontaktdaten.</blockquote>
     </div>
+    <div class="for-live-help">
+      <p>Live help is its own question. Read this out, or skip it when you already have everyone's consent another way (by email, or said before):</p>
+      <blockquote lang="en">While we talk, an AI assistant from Anthropic, a US company, can show me notes: from my own notes, and when I ask for it, from a web search. It only does that when I press a button. It gets the text of what we say without surnames and contact details, never the sound. Is that all right with everyone?</blockquote>
+      <blockquote lang="de">Während wir sprechen, kann mir ein KI-Assistent von Anthropic, einer US-Firma, Hinweise anzeigen: aus meinen eigenen Notizen und, wenn ich danach frage, aus einer Websuche. Das tut er nur, wenn ich eine Taste drücke. Er bekommt den Text des Gesprächs ohne Nachnamen und Kontaktdaten, nie den Ton. Sind alle einverstanden?</blockquote>
+    </div>
     <p>Ask again when someone joins later. If anyone says no, do not record.</p>
   </details>
 
   <section id="package" class="card package" aria-labelledby="package-title" hidden>
     <h2 id="package-title">Package for the call</h2>
-    <p class="hint">Pages and tickets you can search during the call, on this computer only. The never-list and other clients stay out; nothing is sent anywhere.</p>
+    <p class="hint">Pages and tickets you can search during the call. Searching stays on this computer; the never-list and other clients stay out. When live help is on for the call, pressing Ask sends the best passages, with surnames and contact details taken out.</p>
     <div id="package-body"></div>
     <form id="package-search" hidden>
       <div id="package-everything"></div>
