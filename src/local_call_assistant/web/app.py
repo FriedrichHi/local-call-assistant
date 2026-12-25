@@ -76,7 +76,37 @@ def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
         service.no_recorder_reason = (f"The recording part is incomplete ({error.name} is missing). "
                                       'Run: pip install -e ".[recording]"')
         return
-    service.recorder = Recorder(service.spool, backend, service.recording_saved, show_page)
+    service.recorder = Recorder(service.spool, backend, service.recording_saved, show_page,
+                                live=_live_factory(service.config))
+
+
+def _live_factory(config: Config) -> Callable[[], object] | None:
+    """Makes a draft transcript for each recording, if [live] is switched on.
+
+    One model serves every recording. It is loaded at the first pass, on the draft's own
+    thread, so starting a recording never waits for it.
+    """
+    if not config.live.enabled:
+        return None
+    try:
+        from local_call_assistant.live_help.transcript import LiveTranscript, whisper_transcriber
+
+        t = config.transcription
+        transcribe = whisper_transcriber(config.live.model, t.device, t.compute_type,
+                                         t.cpu_compute_type, t.language)
+    except Exception as error:  # noqa: BLE001 - not installed, or a native part is broken
+        # The recorder must come up without it; the reason is shown when a recording starts.
+        reason = f"the transcription part could not be loaded ({type(error).__name__})"
+
+        def missing() -> object:
+            raise RuntimeError(reason)  # the recorder shows that the live text could not start
+
+        return missing
+
+    def make() -> LiveTranscript:
+        return LiveTranscript(transcribe, config.live.window_seconds, config.live.step_seconds)
+
+    return make
 
 
 def _announce(config: Config, port: int) -> None:

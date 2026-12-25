@@ -79,12 +79,14 @@ class _Running:
     converters: dict[tuple[str, int, int], ToMono] = field(default_factory=dict)
     lost: set[str] = field(default_factory=set)
     stop_reason: str | None = None  # set: the writer saves and ends
+    live: Any = None  # a LiveTranscript, when the draft transcript is switched on
 
 
 class Recorder:
     def __init__(self, spool: RecordingSpool, backend: Backend,
                  on_saved: Callable[[str], None], show_page: Callable[[], None],
-                 clock: Callable[[], float] = time.perf_counter) -> None:
+                 clock: Callable[[], float] = time.perf_counter,
+                 live: Callable[[], Any] | None = None) -> None:
         self._spool = spool
         self._backend = backend
         self._on_saved = on_saved
@@ -98,6 +100,7 @@ class Recorder:
         self._alone_since: float | None = None
         self._reopened = False
         self._closed = False
+        self._live = live  # makes a LiveTranscript for each recording, or None
 
     # ----- commands ------------------------------------------------------
     def devices(self) -> dict[str, list[Device]]:
@@ -117,10 +120,25 @@ class Recorder:
             running = self._open(consent, chosen)
             self._running, self._message, self._reopened = running, "", False
             self._alone_since = None
+            running.live = self._start_live()
             self._thread = threading.Thread(target=self._write, args=(running,),
                                             name="lca-recorder")
             self._thread.start()
             return running.job_id
+
+    def _start_live(self) -> Any:
+        """The draft transcript, if switched on. If it cannot start, the recording still does."""
+        if self._live is None:
+            return None
+        try:
+            live = self._live()  # cheap: the model loads on the draft's own thread
+            live.start()
+            return live
+        except Exception as error:  # noqa: BLE001 - the recording must not depend on it
+            # The class only, as everywhere the draft is logged: a message could carry words.
+            logger.warning("live transcript not started: %s", type(error).__name__)
+            self._message = "The live text could not start. The recording runs without it."
+            return None
 
     def _open(self, consent: Consent, chosen: dict[str, str]) -> _Running:
         audio: queue.SimpleQueue[_Piece] = queue.SimpleQueue()
@@ -231,6 +249,7 @@ class Recorder:
                            and state == "recording"
                            and now - running.heard_at[side] > SILENT_SECONDS],
                 "lost": sorted(running.lost), "overflows": running.overflows,
+                "live": _live_status(running.live),
             }
 
     # ----- the writer thread -------------------------------------------------
@@ -270,8 +289,19 @@ class Recorder:
         timeline = running.timeline
         data = timeline.finish(moment) if everything else timeline.take(moment)
         if data:
-            running.session.write(data)
-            running.written += len(data)
+            self._keep(running, data)
+
+    def _keep(self, running: _Running, data: bytes) -> None:
+        """Every piece of audio goes to disk here, and from here to the draft text."""
+        running.session.write(data)
+        running.written += len(data)
+        if running.live is None:
+            return
+        try:  # a copy into memory, never written anywhere
+            running.live.feed(data)
+        except Exception as error:  # noqa: BLE001 - the recording must not depend on it
+            logger.warning("live transcript dropped: %s", type(error).__name__)
+            _drop_live(running)
 
     def _place(self, running: _Running, pieces: list[_Piece]) -> None:
         loudest = dict.fromkeys(Timeline.SIDES, 0.0)
@@ -310,8 +340,7 @@ class Recorder:
         self._message = "The computer was asleep for a while. That time is missing in the recording."
         self._place(running, pieces[:at])
         data = running.timeline.finish(self._recorded_time(running, fell_asleep))
-        running.session.write(data)
-        running.written += len(data)
+        self._keep(running, data)
         running.converters.clear()
         running.not_recorded += woke_up - fell_asleep
         running.timeline = Timeline(self._recorded_time(running, woke_up))
@@ -353,12 +382,16 @@ class Recorder:
             running.capture.close()
         except Exception as error:
             logger.warning("the sound device did not close: %s", type(error).__name__)
+        # The recording ends here: nothing after this moment may add to it, not even silence.
+        cutoff = self._clock()
         try:
             with self._lock:
                 if running.paused_at is None and not self._spool.consent.is_marked(running.job_id):
-                    self._write_settled(running, self._clock(), everything=True)
+                    self._write_settled(running, cutoff, everything=True)
         except Exception as error:
             logger.warning("the last seconds could not be written: %s", type(error).__name__)
+        with self._lock:
+            _drop_live(running)  # its draft goes with it; never waits for a pass
         try:
             running.session.stop()
             saved = True
@@ -383,6 +416,28 @@ class Recorder:
     def _recorded_time(running: _Running, moment: float) -> float:
         """The clock without pauses and sleep."""
         return moment - running.not_recorded
+
+
+def _drop_live(running: _Running) -> None:
+    """Detaches the draft first, so nothing reaches it again, then stops it. Its failure to
+    stop is logged and never reaches the recording."""
+    live, running.live = running.live, None
+    if live is None:
+        return
+    try:
+        live.close()
+    except Exception as error:  # noqa: BLE001 - the recording must not depend on it
+        logger.warning("live transcript did not close: %s", type(error).__name__)
+
+
+def _live_status(live: Any) -> dict[str, object] | None:
+    if live is None:
+        return None
+    try:
+        return live.snapshot()
+    except Exception as error:  # noqa: BLE001 - the recording's status must not depend on it
+        logger.warning("live transcript status failed: %s", type(error).__name__)
+        return None
 
 
 def _drain(running: _Running) -> list[_Piece]:

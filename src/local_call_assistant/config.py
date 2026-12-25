@@ -77,6 +77,16 @@ class PageConfig:
 
 
 @dataclass(frozen=True)
+class LiveConfig:
+    """A draft transcript on the page while recording (off by default). Nothing leaves the
+    computer and nothing is stored: the recording is still transcribed properly afterwards."""
+    enabled: bool = False
+    model: str = "small"
+    window_seconds: float = 20.0
+    step_seconds: float = 3.0
+
+
+@dataclass(frozen=True)
 class ObsidianConfig:
     inbox: Path | None = None
 
@@ -92,6 +102,7 @@ class Config:
     homeserver: HomeserverConfig = field(default_factory=HomeserverConfig)
     obsidian: ObsidianConfig = field(default_factory=ObsidianConfig)
     page: PageConfig = field(default_factory=PageConfig)
+    live: LiveConfig = field(default_factory=LiveConfig)
 
     @property
     def summaries_by(self) -> str | None:
@@ -162,6 +173,24 @@ def _homeserver_from(section: dict[str, Any], transcription: TranscriptionConfig
         raise ValueError("[homeserver] needs [transcription] enabled = true")
     _check_remote_transcription(transcription)
     return config
+
+
+def _live_from(section: dict[str, Any]) -> LiveConfig:
+    unknown = set(section) - {"enabled", "model", "window_seconds", "step_seconds"}
+    if unknown:
+        raise ValueError(f"unknown [live] settings: {', '.join(sorted(unknown))}")
+    _require_bool(section, "live")
+    model = section.get("model", LiveConfig.model)
+    if not isinstance(model, str) or not WHISPER_MODEL_PATTERN.fullmatch(model):
+        raise ValueError("[live] model must be a plain model name such as \"small\"")
+    window = _positive_number(section.get("window_seconds", LiveConfig.window_seconds),
+                              "[live] window_seconds")
+    step = _positive_number(section.get("step_seconds", LiveConfig.step_seconds),
+                            "[live] step_seconds")
+    if not 5 <= window <= 60 or not 1 <= step <= window:
+        raise ValueError("[live] window_seconds must be 5 to 60, step_seconds 1 to the window")
+    return LiveConfig(enabled=section.get("enabled", False), model=model,
+                      window_seconds=window, step_seconds=step)
 
 
 def _page_from(section: dict[str, Any]) -> PageConfig:
@@ -244,4 +273,5 @@ def _from_dict(root: Path, data: dict[str, Any]) -> Config:
         homeserver=homeserver,
         obsidian=ObsidianConfig(inbox=Path(inbox).expanduser() if inbox else None),
         page=_page_from(data.get("page", {})),
+        live=_live_from(data.get("live", {})),
     )

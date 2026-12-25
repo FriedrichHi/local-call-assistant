@@ -1,5 +1,6 @@
 """Command line: ``lca status | recover | ingest | ingest-dir | consent | process | retry | delete``,
-``lca preview | summary`` for summaries, and ``lca serve | page-key`` for the local page.
+``lca preview | summary`` for summaries, ``lca serve | page-key`` for the local page, and
+``lca replay-live`` to measure the live text on a recording.
 
 ``lca transcribe-stdin`` is the server side of homeserver transcription; it
 reads no configuration (see integrations/homeserver_server).
@@ -236,6 +237,30 @@ def cmd_page_key(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_replay_live(config: Config, args: argparse.Namespace) -> int:
+    """Plays a recording through the live transcript, as during a call, and reports the delay."""
+    try:  # numpy and faster-whisper come with the transcription part
+        from local_call_assistant.live_help.replay import read_recording, replay
+        from local_call_assistant.live_help.transcript import LiveTranscript, whisper_transcriber
+        from local_call_assistant.recording.timeline import HOLD_SECONDS
+        from local_call_assistant.web.server import STATUS_SECONDS
+
+        t, live = config.transcription, config.live
+        transcribe = whisper_transcriber(live.model, t.device, t.compute_type,
+                                         t.cpu_compute_type, t.language)
+    except ImportError:
+        print('error: the transcription part is not installed; run: pip install -e ".[transcription]"',
+              file=sys.stderr)
+        return 2
+    pieces = read_recording(Path(args.file))
+    print(f"Loading the model {live.model} ...", flush=True)
+    transcribe.prepare()  # as at a call after the first: the model is loaded already
+    result = replay(pieces, LiveTranscript(transcribe, live.window_seconds, live.step_seconds),
+                    step_seconds=live.step_seconds)
+    print(result.report(hold_seconds=HOLD_SECONDS, ask_seconds=STATUS_SECONDS))
+    return 1 if result.problem else 0
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="lca", description="Local Call Assistant")
     root.add_argument("--home", help="runtime root (default: per-user app data folder)")
@@ -276,6 +301,9 @@ def parser() -> argparse.ArgumentParser:
     page.add_argument("--no-browser", action="store_true", help="do not open a browser")
     key = sub.add_parser("page-key", help="show the key that signs a device in to the page")
     key.add_argument("--replace", action="store_true", help="make a new key; signs every device out")
+    replay_live = sub.add_parser("replay-live", help="play a recording through the live text "
+                                 "and measure its delay (nothing is stored)")
+    replay_live.add_argument("file", help="a WAV file as the recorder saves it")
     remote = sub.add_parser(SERVER_COMMAND,
                             help="server side of homeserver transcription (run over SSH)")
     homeserver_server.add_arguments(remote)
@@ -304,7 +332,8 @@ SERVER_COMMAND = "transcribe-stdin"
 COMMANDS = {"status": cmd_status, "recover": cmd_recover, "ingest": cmd_ingest,
             "ingest-dir": cmd_ingest, "consent": cmd_consent, "process": cmd_process,
             "retry": cmd_retry, "delete": cmd_delete, "serve": cmd_serve,
-            "page-key": cmd_page_key, "summary": cmd_summary, "preview": cmd_preview}
+            "page-key": cmd_page_key, "summary": cmd_summary, "preview": cmd_preview,
+            "replay-live": cmd_replay_live}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
