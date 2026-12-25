@@ -217,7 +217,7 @@ async function submitAdd(event) {
 
 // ----- recording on this computer --------------------------------------------------
 
-const recording = { status: { state: "unavailable", message: "" }, question: null, busy: false, problem: "", answeredAt: 0 };
+const recording = { status: { state: "unavailable", message: "" }, question: null, busy: false, problem: "", answeredAt: 0, liveHidden: false };
 const ANSWER_MS = 5000;
 const RUNNING = ["recording", "paused", "saving"];
 const SIDE_NAMES = { microphone: "your microphone", computer: "this computer's sound" };
@@ -281,6 +281,7 @@ function showRecording(status) {
     if (status.state === "idle") loadDevices().catch((error) => { byId("record-message").textContent = error.message; });
   }
   byId("recording").hidden = !running;
+  if (!running) showLive(null); // no draft text stays in the page after a recording
   byId("record").hidden = running || status.state === "unavailable";
   document.title = running ? `● ${status.state === "paused" ? "Paused" : "REC"} · Local Call Assistant` : "Local Call Assistant";
   if (running) {
@@ -294,12 +295,43 @@ function showRecording(status) {
     byId("rec-pause").textContent = status.state === "paused" ? "Continue" : "Pause";
     byId("rec-pause").disabled = byId("rec-stop").disabled = status.state === "saving";
     byId("rec-warning").textContent = recordingWarning(status);
+    showLive(status.live);
   } else if (RUNNING.includes(before.state)) {
     byId("record-message").textContent = status.message || "Saved.";
     refresh();
   } else if (status.message && status.state !== before.state) {
     byId("record-message").textContent = status.message;
   }
+}
+
+/** The draft transcript, when it is switched on. Text goes in as text, never as markup. */
+function showLive(live) {
+  byId("live").hidden = !live;
+  const lines = byId("live-lines");
+  if (!live) {
+    lines.replaceChildren();
+    byId("live-behind").textContent = "";
+    return;
+  }
+  if (recording.liveHidden) {
+    lines.replaceChildren();
+    byId("live-behind").textContent = "Hidden";
+    byId("live-hide").textContent = "Show";
+    return;
+  }
+  byId("live-hide").textContent = "Hide";
+  const skipped = live.skipped ? `, ${live.skipped} s too fast to follow` : "";
+  byId("live-behind").textContent = live.problem || (live.pass_seconds === null
+    ? "starting" : `${live.behind} s behind${skipped}`);
+  lines.replaceChildren(...live.lines.map((line) => {
+    const row = document.createElement("p");
+    row.className = `live-line ${line.side}`;
+    const who = document.createElement("strong");
+    who.textContent = line.side === "microphone" ? "You: " : "Them: ";
+    row.append(who, document.createTextNode(line.text));
+    return row;
+  }));
+  lines.scrollTop = lines.scrollHeight;
 }
 
 function recordingWarning(status) {
@@ -546,6 +578,11 @@ byId("devices").addEventListener("toggle", () => { if (byId("devices").open) loa
 byId("rec-stop").addEventListener("click", () => controlRecording("stop"));
 byId("rec-pause").addEventListener("click",
   () => controlRecording(recording.status.state === "paused" ? "resume" : "pause"));
+byId("live-hide").addEventListener("click", () => {
+  // Empties the panel at once, for example before sharing the screen.
+  recording.liveHidden = !recording.liveHidden;
+  showLive(recording.status.live);
+});
 byId("sign-out").addEventListener("click", async () => {
   await api("/api/sign-out", {}).catch(() => {});
   location.replace("/sign-in");

@@ -25,6 +25,12 @@
     <button id="rec-stop" type="button" class="stop">Stop and save</button>
   </div>
   <p class="small">Keep this page open. Someone new joined? Pause, ask them, then continue.</p>
+  <div id="live" class="live" hidden>
+    <p class="now"><strong>Live text</strong> <span id="live-behind" class="small"></span>
+      <button id="live-hide" type="button" class="quiet">Hide</button></p>
+    <p class="small">A rough draft, only on this computer and not saved. The recording is transcribed properly afterwards.</p>
+    <div id="live-lines" aria-live="off"></div>
+  </div>
 </section>
 <p id="offline" class="banner" role="alert" hidden>No connection to the program. What you see may be out of date.</p>
 

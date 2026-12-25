@@ -95,3 +95,8 @@ audio { width: 100%; margin: .5rem 0; }
 .transcript button { flex: none; overflow-wrap: normal; min-height: 0; padding: 0; border: 0; background: none; color: var(--muted); font-variant-numeric: tabular-nums; align-self: start; }
 .analysis { white-space: pre-wrap; }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+
+.live { margin-top: 1rem; border-top: 1px solid #ccc; padding-top: .5rem; }
+#live-lines { max-height: 16rem; overflow-y: auto; color: #666; }
+.live-line { margin: .2rem 0; }
+.live-line.computer strong { color: #345; }
