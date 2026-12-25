@@ -21,8 +21,8 @@ from local_call_assistant.live_help.reader import (HeldBack, Reading, TrackerIte
                                                    read_item, walk_source)
 from local_call_assistant.live_help.content import held_in_name
 from local_call_assistant.live_help.rule import (CallScope, Held, Kind, Mode, Rule, Source,
-                                                 Verdict, fold, held_by_name, relative_parts,
-                                                 source_verdict)
+                                                 Verdict, containing_sources, fold,
+                                                 held_by_name, relative_parts, source_verdict)
 from local_call_assistant.live_help.search import Hit, Index, Passage
 
 MAX_DOCUMENTS = 5_000
@@ -55,6 +55,9 @@ class Document:
     changed: str  # the day it last changed, "2026-12-18", or ""
     passages: tuple[str, ...]
     held_passages: int  # passages held back inside it
+    # Every configured source the page lies in (a folder can sit inside another): what may be
+    # sent is decided by all of them, never by the one it happened to be packed under.
+    sources: tuple[str, ...] = ()
 
     @property
     def size(self) -> int:
@@ -171,9 +174,12 @@ def build(rule: Rule, scope: CallScope, tickets: Tickets | None = None,
                     continue
                 passages += len(reading.passages)
                 held_passages.extend(reading.held_back)
+                within = (tuple(s.id for s, _ in containing_sources(rule, reading.where))
+                          if source.kind is Kind.FOLDER else (source.id,))
                 documents.append(Document(f"d{len(documents) + 1}", source.id, where,
                                           title or _title(reading, where), changed,
-                                          reading.passages, len(reading.held_back)))
+                                          reading.passages, len(reading.held_back),
+                                          within or (source.id,)))
                 progress(len(documents))
         except TrackerUnavailable as error:
             problems.append(f"{source_id}: {error}")

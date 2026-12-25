@@ -107,6 +107,25 @@ function summaryChoice() {
   };
 }
 
+/** Live help, its own answer for this call: off to begin with, changeable during the call. */
+function liveHelpChoice(prefix) {
+  const note = el("input", { type: "text", maxlength: 200, autocomplete: "off",
+    placeholder: "for example: by email on 20 Dec" });
+  const choice = (value, text, checked = false) => el("label", { class: "choice" },
+    el("input", { type: "radio", name: `${prefix}-live-help`, value, checked }), el("span", { text }));
+  const node = el("fieldset", { class: "for-live-help" },
+    el("legend", { text: "Live help in this call" }),
+    choice("off", "Off", true),
+    choice("asked", "Everyone agreed to it just now"),
+    choice("already", "I already have everyone's consent (by email, or said before)"),
+    el("label", { class: "remark" }, el("span", { text: "Note on live help (optional)" }), note));
+  return {
+    node,
+    answer: () => node.querySelector("input:checked")?.value || "off",
+    note: () => note.value,
+  };
+}
+
 // ----- the consent question, always without a ticked answer --------------------
 
 function consentQuestion(prefix, question, onAnswer) {
@@ -118,18 +137,23 @@ function consentQuestion(prefix, question, onAnswer) {
     el("input", { type: "radio", name: `${prefix}-consent`, value, on: { change: onAnswer } }),
     el("span", { text }));
   const summary = summaryChoice();
+  // Live help belongs to a call being recorded here, never to an uploaded file.
+  const liveHelp = prefix === "record" ? liveHelpChoice(prefix) : { node: null, answer: () => "off", note: () => "" };
   const node = el("div", {},
     el("fieldset", {},
       el("legend", { text: question }),
       choice("everyone-agreed", "Yes, everyone who can be heard agreed"),
       choice("only-me", "Only my own voice can be heard")),
     summary.node,
+    liveHelp.node,
     el("label", { class: "remark" }, el("span", { text: "Remark (optional)" }), remark));
   return {
     node,
-    answer: () => node.querySelector("input[type=radio]:checked")?.value || "",
+    answer: () => node.querySelector(`input[name=${prefix}-consent]:checked`)?.value || "",
     remark: () => remark.value,
     summary: summary.answer,
+    liveHelp: liveHelp.answer,
+    liveHelpNote: liveHelp.note,
   };
 }
 
@@ -250,6 +274,7 @@ async function startRecording(event) {
     await api("/api/recorder/start", {
       state: recording.question.answer(), remark: recording.question.remark(),
       summary: recording.question.summary(),
+      live_help: recording.question.liveHelp(), live_help_note: recording.question.liveHelpNote(),
       microphone: byId("device-microphone").value, computer: byId("device-computer").value,
     });
   } catch (error) {
@@ -282,6 +307,8 @@ function showRecording(status) {
   }
   byId("recording").hidden = !running;
   if (!running) showLive(null); // no draft text stays in the page after a recording
+  const job = running ? status.job_id : null;
+  if (job !== cardsView.job) resetCards(job); // a new or ended call: nothing of the last stays
   byId("record").hidden = running || status.state === "unavailable";
   document.title = running ? `● ${status.state === "paused" ? "Paused" : "REC"} · Local Call Assistant` : "Local Call Assistant";
   if (running) {
@@ -295,6 +322,8 @@ function showRecording(status) {
     byId("rec-pause").textContent = status.state === "paused" ? "Continue" : "Pause";
     byId("rec-pause").disabled = byId("rec-stop").disabled = status.state === "saving";
     byId("rec-warning").textContent = recordingWarning(status);
+    showLiveHelpChoice(status.live_help);
+    showCards(status.cards || [], status.live_help?.choice || "off");
     showLive(status.live);
   } else if (RUNNING.includes(before.state)) {
     byId("record-message").textContent = status.message || "Saved.";
@@ -303,6 +332,138 @@ function showRecording(status) {
     byId("record-message").textContent = status.message;
   }
 }
+
+const LIVE_HELP_NAMES = { off: "off", asked: "on, everyone agreed during the call", already: "on, I already had everyone's consent" };
+
+/** The live-help answer of the running recording: one tap changes it, at any moment. */
+function showLiveHelpChoice(answer) {
+  const choice = answer?.choice || "off";
+  byId("live-help-now").textContent = LIVE_HELP_NAMES[choice] + (answer?.note ? ` (${answer.note})` : "");
+  for (const button of byId("live-help-choice").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.choice === choice));
+  }
+}
+
+async function chooseLiveHelp(choice) {
+  try {
+    const answer = await api("/api/recorder/live-help", { job_id: recording.status.job_id, choice, note: byId("live-help-note").value });
+    showLiveHelpChoice(answer);
+    byId("live-help-note").value = "";
+  } catch (error) {
+    recording.problem = `Live help: ${error.message}`;
+  }
+}
+
+// ----- cards: Ask and Web, only when pressed, only with a yes for this call ----------
+
+const cardsView = { hidden: false, shown: "", asking: false, job: null, confirm: null };
+
+/** Nothing of one call's cards, words or answers stays for the next. */
+function resetCards(job) {
+  cardsView.job = job;
+  cardsView.shown = "";
+  cardsView.confirm = null;
+  byId("web-form").hidden = true;
+  byId("web-words").value = "";
+  byId("live-help-note").value = "";
+  byId("cards-message").textContent = "";
+  byId("cards-list").replaceChildren();
+}
+
+function showCards(list, choice) {
+  const off = choice === "off";
+  byId("live-help-ask").disabled = byId("web-start").disabled = off || cardsView.asking;
+  if (off) { byId("web-form").hidden = true; cardsView.confirm = null; }
+  // With live help off, the cards of this call are not shown either.
+  const now = JSON.stringify([off ? [] : list, cardsView.hidden]);
+  if (now === cardsView.shown) return;
+  cardsView.shown = now;
+  byId("cards-hide").textContent = cardsView.hidden ? "Show cards" : "Hide cards";
+  byId("cards-list").replaceChildren(...(cardsView.hidden || off ? [] : list.map(cardNode)));
+}
+
+function cardNode(card) {
+  if (card.kind === "web") {
+    return el("div", { class: "card-item" },
+      el("p", { class: "meta", text: `Web: ${card.words} · ${card.seconds} s` }),
+      ...(card.results.length ? card.results.map((r) => el("p", {},
+        el("strong", { text: r.title || r.url }), el("br"),
+        el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url }),
+        el("span", { class: "meta", text: r.date ? ` · ${r.date}` : "" }), el("br"),
+        el("span", { text: r.line }))) : [el("p", { text: "No results." })]));
+  }
+  return el("div", { class: "card-item" },
+    card.asked ? el("p", {}, el("strong", { text: card.asked })) : null,
+    ...card.points.map((point) => el("p", {}, el("span", { text: `• ${point.text} ` }),
+      el("span", { class: "meta", text: point.no_source ? "(no source)"
+        : `(${point.sources.map((s) => `${s.title}, ${s.source} · ${s.where}, ${s.changed || "no date"}`).join("; ")})` }))),
+    el("p", { class: "meta", text: `${card.seconds} s${card.held ? ` · ${card.held} passages not sent: their client does not allow it` : ""}` }));
+}
+
+/** One request for this recording; an answer that arrives for an earlier one is dropped. */
+async function cardAction(path, body) {
+  const job = cardsView.job;
+  cardsView.asking = true;
+  byId("live-help-ask").disabled = byId("web-start").disabled = true;
+  byId("cards-message").textContent = "Writing the card ...";
+  try {
+    const answer = await api(path, { ...body, job_id: job });
+    if (job !== cardsView.job) return null;
+    byId("cards-message").textContent = "";
+    return answer; // Hide stays as the user left it
+  } catch (error) {
+    if (job === cardsView.job) byId("cards-message").textContent = error.message;
+    return null;
+  } finally {
+    cardsView.asking = false;
+  }
+}
+
+function tickedPassages() {
+  return [...byId("package-found").querySelectorAll("input.tick:checked")]
+    .map((box) => [box.dataset.document, Number(box.dataset.passage)]);
+}
+
+byId("live-help-ask").addEventListener("click", () => cardAction("/api/live-help/ask",
+  { generation: pack.generation, ticked: pack.where === "everything" ? tickedPassages() : [] }));
+byId("web-start").addEventListener("click", async () => {
+  const job = cardsView.job;
+  try {
+    const proposal = await api("/api/live-help/web-words", { job_id: job });
+    if (job !== cardsView.job || (recording.status.live_help?.choice || "off") === "off") return;
+    byId("web-words").value = proposal.words;
+    byId("web-form").hidden = false;
+    cardsView.confirm = null;
+    byId("cards-message").textContent = proposal.removed ? `${proposal.removed} private words were taken out.` : "";
+  } catch (error) {
+    if (job === cardsView.job) byId("cards-message").textContent = error.message;
+  }
+});
+// A confirmation holds for exactly the words it was given for: any edit drops it.
+byId("web-words").addEventListener("input", () => { cardsView.confirm = null; });
+byId("web-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const words = byId("web-words").value;
+  const confirm = cardsView.confirm?.words === words ? cardsView.confirm.token : "";
+  cardsView.confirm = null;
+  const answer = await cardAction("/api/live-help/web", { words, confirm });
+  if (!answer) return;
+  if (answer.private) {
+    if (byId("web-words").value !== words) return; // edited meanwhile: no confirmation
+    cardsView.confirm = { token: answer.confirm, words };
+    byId("cards-message").textContent = `These words count as private: ${answer.private.join(", ")}. Press "Search the web" again to send them anyway.`;
+    return;
+  }
+  byId("web-form").hidden = true;
+  byId("web-words").value = "";
+});
+byId("web-cancel").addEventListener("click", () => { byId("web-form").hidden = true; byId("web-words").value = ""; cardsView.confirm = null; });
+byId("cards-hide").addEventListener("click", () => {
+  // Empties the cards at once, for example before sharing the screen.
+  cardsView.hidden = !cardsView.hidden;
+  cardsView.shown = "";
+  showCards(recording.status.cards || [], recording.status.live_help?.choice || "off");
+});
 
 /** The draft transcript, when it is switched on. Text goes in as text, never as markup. */
 function showLive(live) {
@@ -598,11 +759,12 @@ async function loadPackage() {
   } catch {
     if (asked !== pack.asked) return;
     byId("package").hidden = true; // switched off, or this is not the computer itself
-    document.body.classList.remove("package-unknown", "package-on");
+    document.body.classList.remove("package-unknown", "package-on", "live-help");
     return;
   }
   if (asked !== pack.asked) return; // a newer answer was asked for: this one is out of date
   document.body.classList.remove("package-unknown");
+  document.body.classList.add("live-help"); // live help is switched on and this is the computer
   byId("package").hidden = false;
   clearTimeout(pack.timer);
   if (state.everything?.stage === "reading") pack.timer = setTimeout(loadPackage, PACKING_MS);
@@ -718,7 +880,7 @@ function showEverything(everything) {
   if (!everything) {
     area.replaceChildren(el("button", { type: "button", text: "Also read everything of mine and this client's", on: { click: () =>
       packageAction("/api/live-help/everything", { generation: pack.generation }).catch(() => {}) } }),
-    el("p", { class: "hint", text: "The same rule as for the package, without picking: the never-list and other clients stay out. Shown only here." }));
+    el("p", { class: "hint", text: "The same rule as for the package, without picking: the never-list and other clients stay out. Results are shown only here; ticked ones go with Ask." }));
   } else if (everything.stage === "reading") {
     area.replaceChildren(el("p", { text: `Reading everything: ${everything.count} pages and tickets so far.` }));
   } else if (everything.stage === "failed") {
@@ -763,6 +925,9 @@ async function searchPackage(event) {
   byId("package-message").textContent = answer.found.length ? ""
     : (answer.everything ? "Nothing in everything of yours and this client's on this." : "Nothing in the package on this.");
   byId("package-found").replaceChildren(...answer.found.map((f) => el("li", {},
+    // Passages from everything can be ticked for Ask; the package's are used by themselves.
+    answer.everything ? el("input", { type: "checkbox", class: "tick", "data-document": f.document,
+      "data-passage": String(f.passage), "aria-label": `Send to Ask: ${f.title}` }) : null,
     el("strong", { text: f.title }),
     el("span", { class: "meta", text: ` · ${answer.everything ? "everything · " : ""}${f.source} · ${f.where} · ${f.changed || "no date"} · passage ${f.passage}` }),
     el("p", { text: f.text }))));
@@ -781,6 +946,9 @@ byId("live-hide").addEventListener("click", () => {
   showLive(recording.status.live);
 });
 byId("package-search").addEventListener("submit", searchPackage);
+for (const button of byId("live-help-choice").querySelectorAll("button")) {
+  button.addEventListener("click", () => chooseLiveHelp(button.dataset.choice));
+}
 byId("package-clear").addEventListener("click", () => {
   // Empties the words and results at once, for example before sharing the screen.
   clearSearch();

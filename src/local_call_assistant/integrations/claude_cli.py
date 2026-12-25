@@ -92,7 +92,28 @@ def child_environment() -> dict[str, str]:
 
 
 def analyse(config: ClaudeConfig, job_id: str, text: str) -> str:
-    command = build_command(config)
+    return run(build_command(config), user_message(job_id, text), config.timeout_seconds)
+
+
+def isolated_command(config: ClaudeConfig, system_prompt: str, model: str | None,
+                     tool: str | None = None) -> list[str]:
+    """The same isolated call, with another instruction and model, and at most one tool.
+
+    tool: the one built-in tool the call may use (live help's web search), allowed without
+    asking; None for no tool at all.
+    """
+    flags = list(ISOLATION_FLAGS)
+    if tool is not None:
+        at = flags.index("--tools")
+        flags[at + 1] = tool
+        flags += ["--allowedTools", tool]
+    command = [resolve_executable(config.command[0]), *config.command[1:], *flags,
+               "--system-prompt", system_prompt]
+    return command + (["--model", model] if model else [])
+
+
+def run(command: list[str], message: str, timeout_seconds: float) -> str:
+    """Run one isolated call with the message on standard input; the result text."""
     # The message is handed over as a prefilled, self-deleting temporary file
     # rather than through input=: on Windows, subprocess writes input= before
     # its timed wait, so a child that never reads stdin would block us forever.
@@ -101,14 +122,14 @@ def analyse(config: ClaudeConfig, job_id: str, text: str) -> str:
     with tempfile.TemporaryDirectory(prefix="lca-claude-",
                                      ignore_cleanup_errors=True) as empty_directory, \
             tempfile.TemporaryFile(prefix="lca-claude-stdin-") as stdin_file:
-        stdin_file.write(user_message(job_id, text).encode("utf-8"))
+        stdin_file.write(message.encode("utf-8"))
         stdin_file.flush()
         stdin_file.seek(0)
         try:
             completed = subprocess.run(
                 command, stdin=stdin_file, capture_output=True,
                 text=True, encoding="utf-8", errors="replace", cwd=empty_directory,
-                env=child_environment(), timeout=config.timeout_seconds, check=False)
+                env=child_environment(), timeout=timeout_seconds, check=False)
         except subprocess.TimeoutExpired:
             raise ClaudeError("claude did not finish within the timeout") from None
         except OSError:

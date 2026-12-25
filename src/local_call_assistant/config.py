@@ -102,6 +102,11 @@ class LiveHelpConfig:
     plane_comments: bool = True
     # Each Plane project key with its id, so the workspace's list of projects is never read.
     plane_projects: dict[str, str] = field(default_factory=dict)
+    # Cards and web search through the Claude program of [claude] command, signed in with the
+    # user's plan (decided 25 December 2026). Only while the call's live-help answer is a yes.
+    card_model: str = "sonnet"
+    card_timeout_seconds: float = 30.0
+    web_timeout_seconds: float = 60.0
 
 
 @dataclass(frozen=True)
@@ -221,7 +226,8 @@ PROJECT_ID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 
 def _live_help_from(root: Path, section: dict[str, Any]) -> LiveHelpConfig:
     unknown = set(section) - {"enabled", "rule_file", "plane_origin", "plane_workspace",
-                              "plane_key_env", "plane_comments", "plane_projects"}
+                              "plane_key_env", "plane_comments", "plane_projects",
+                              "card_model", "card_timeout_seconds", "web_timeout_seconds"}
     if unknown:
         raise ValueError(f"unknown [live_help] settings: {', '.join(sorted(unknown))}")
     _require_bool(section, "live_help")
@@ -253,7 +259,25 @@ def _live_help_from(root: Path, section: dict[str, Any]) -> LiveHelpConfig:
         enabled=section.get("enabled", False),
         rule_file=Path(rule_file).expanduser() if rule_file else root / LIVE_HELP_RULE_FILE,
         plane_origin=origin, plane_workspace=workspace, plane_key_env=key_env,
-        plane_comments=comments, plane_projects=dict(projects))
+        plane_comments=comments, plane_projects=dict(projects),
+        card_model=_card_model(section.get("card_model", LiveHelpConfig.card_model)),
+        card_timeout_seconds=_short_timeout(section.get("card_timeout_seconds", 30.0),
+                                            "card_timeout_seconds"),
+        web_timeout_seconds=_short_timeout(section.get("web_timeout_seconds", 60.0),
+                                           "web_timeout_seconds"))
+
+
+def _card_model(value: Any) -> str:
+    if not isinstance(value, str) or not MODEL_PATTERN.fullmatch(value):
+        raise ValueError("[live_help] card_model must be a model name such as \"sonnet\"")
+    return value
+
+
+def _short_timeout(value: Any, name: str) -> float:
+    seconds = _positive_number(value, f"[live_help] {name}")
+    if seconds > 300:
+        raise ValueError(f"[live_help] {name} must be at most 300 seconds")
+    return seconds
 
 
 def _page_from(section: dict[str, Any]) -> PageConfig:

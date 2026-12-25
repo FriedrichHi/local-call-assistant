@@ -33,6 +33,17 @@ class ConsentState(StrEnum):
 CONFIRMED_STATES = frozenset({ConsentState.EVERYONE_AGREED, ConsentState.ONLY_ME})
 
 
+class LiveHelp(StrEnum):
+    """May live help send text of this call to Claude? Off for every new call."""
+
+    OFF = "off"
+    ASKED = "asked"      # everyone agreed when asked during this call
+    ALREADY = "already"  # the user already has everyone's consent, by email or said before
+
+
+LIVE_HELP_ON = frozenset({LiveHelp.ASKED, LiveHelp.ALREADY})
+
+
 class ConsentError(ValueError):
     """Something was asked for that the recorded consent does not allow."""
 
@@ -46,21 +57,42 @@ class Consent:
     # May the cleaned text of this recording go to the analysis service? Off unless
     # the user was asked, so a service that is switched on later gets nothing old.
     summary: bool = False
+    # Live help is its own answer, for this call only. Off unless the user picked a yes.
+    live_help: LiveHelp = LiveHelp.OFF
+    live_help_note: str = ""
+    live_help_at: str = ""
 
     @property
     def confirmed(self) -> bool:
         return self.state in CONFIRMED_STATES
 
+    @property
+    def live_help_allowed(self) -> bool:
+        return self.confirmed and self.live_help in LIVE_HELP_ON
+
     def to_dict(self) -> dict[str, Any]:
         return {"state": str(self.state), "at": self.at, "remark": self.remark,
-                "audio_sha256": list(self.audio_sha256), "summary": self.summary}
+                "audio_sha256": list(self.audio_sha256), "summary": self.summary,
+                "live_help": str(self.live_help), "live_help_note": self.live_help_note,
+                "live_help_at": self.live_help_at}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Consent:
         return cls(state=ConsentState(data["state"]), at=str(data["at"]),
                    remark=str(data.get("remark", "")),
                    audio_sha256=tuple(str(s) for s in data.get("audio_sha256", [])),
-                   summary=data.get("summary") is True)
+                   summary=data.get("summary") is True,
+                   live_help=_live_help(data.get("live_help")),
+                   live_help_note=str(data.get("live_help_note", "")),
+                   live_help_at=str(data.get("live_help_at", "")))
+
+
+def _live_help(value: Any) -> LiveHelp:
+    """Anything but a known yes reads as off."""
+    try:
+        return LiveHelp(value)
+    except ValueError:
+        return LiveHelp.OFF
 
 
 def confirmed_now(state: ConsentState, remark: str = "", *, summary: bool = False) -> Consent:

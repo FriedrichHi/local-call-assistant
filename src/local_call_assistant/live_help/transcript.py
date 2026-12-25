@@ -111,6 +111,13 @@ class LiveTranscript:
         with self._lock:
             return list(self._lines)
 
+    def recent(self, seconds: float) -> tuple[list[Line], float]:
+        """The lines of the last seconds of audio heard (not of the last line), and how far the
+        audio has come, in seconds since the start."""
+        with self._lock:
+            heard = self._received / RATE
+            return [line for line in self._lines if line.end >= heard - seconds], heard
+
     def snapshot(self) -> dict[str, object]:
         """What the page shows: the draft lines, and how far behind the audio they are."""
         with self._lock:

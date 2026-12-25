@@ -354,7 +354,13 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
         self._json({"job_id": self.server.service.start_recording(
-            _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen)})
+            _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen,
+            _text(body, "live_help") or "off", _text(body, "live_help_note"))})
+
+    def post_live_help_choice(self) -> None:
+        body = self._body()
+        self._json(self.server.service.set_live_help(_text(body, "job_id"),
+                                                     _text(body, "choice"), _text(body, "note")))
 
     def post_pause(self) -> None:
         self._body()
@@ -405,6 +411,25 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         self._json(live_help(self.server.service, "search", _number(body, "generation"),
                              _text(body, "words"), _flag(body, "everything")))
+
+    def post_live_help_ask(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        generation = body.get("generation")
+        if generation is not None and type(generation) is not int:
+            raise RequestError("the request is malformed")
+        self._json(self.server.service.live_help_ask(_text(body, "job_id"), generation,
+                                                     _ticked(body)))
+
+    def post_live_help_web_words(self) -> None:
+        self._live_help_on()
+        self._json(self.server.service.live_help_web_words(_text(self._body(), "job_id")))
+
+    def post_live_help_web(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        self._json(self.server.service.live_help_web(_text(body, "job_id"), _text(body, "words"),
+                                                     _text(body, "confirm")))
 
     def post_live_help_everything(self) -> None:
         self._live_help_on()
@@ -518,6 +543,16 @@ def _number(body: dict[str, Any], name: str) -> int:
     return value
 
 
+def _ticked(body: dict[str, Any]) -> list[tuple[str, int]]:
+    """Passages ticked in "Search everything": [[document, passage number], ...]."""
+    value = body.get("ticked", [])
+    if not isinstance(value, list) or not all(
+            isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and type(v[1]) is int
+            for v in value):
+        raise RequestError("the request is malformed")
+    return [(d, n) for d, n in value]
+
+
 def _texts(body: dict[str, Any], name: str) -> list[str]:
     value = body.get(name, [])
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -573,6 +608,7 @@ ROUTES = (
     _route("POST", "/api/recorder/pause", Handler.post_pause, local=True),
     _route("POST", "/api/recorder/resume", Handler.post_resume, local=True),
     _route("POST", "/api/recorder/stop", Handler.post_stop, local=True),
+    _route("POST", "/api/recorder/live-help", Handler.post_live_help_choice, local=True),
     # The package holds the user's own pages and a client's: only on the computer itself.
     _route("GET", "/api/live-help", Handler.get_live_help, local=True),
     _route("POST", "/api/live-help/sources", Handler.post_live_help_sources, local=True),
@@ -582,4 +618,7 @@ ROUTES = (
     _route("POST", "/api/live-help/search", Handler.post_live_help_search, local=True),
     _route("POST", "/api/live-help/end", Handler.post_live_help_end, local=True),
     _route("POST", "/api/live-help/everything", Handler.post_live_help_everything, local=True),
+    _route("POST", "/api/live-help/ask", Handler.post_live_help_ask, local=True),
+    _route("POST", "/api/live-help/web-words", Handler.post_live_help_web_words, local=True),
+    _route("POST", "/api/live-help/web", Handler.post_live_help_web, local=True),
 )
