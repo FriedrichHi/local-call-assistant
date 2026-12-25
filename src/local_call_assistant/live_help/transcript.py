@@ -224,6 +224,12 @@ class WhisperTranscriber:
     def prepare(self) -> None:
         self._ready()
 
+    @property
+    def device_used(self) -> str:
+        """"cuda" or "cpu" once the model is loaded, "" before. "auto" may fall back later."""
+        with self._lock:
+            return self._on
+
     def __call__(self, samples: np.ndarray) -> list[tuple[float, float, str]]:
         model, on = self._ready()
         try:
