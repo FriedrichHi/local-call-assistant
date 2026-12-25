@@ -571,6 +571,203 @@ async function refresh(force = false) {
   }
 }
 
+// ----- live help: the package for a call --------------------------------------
+
+const PACKING_MS = 1000;
+const pack = { shown: "", timer: 0, generation: null, searches: 0, asked: 0, excluded: new Set(), where: "package" };
+const OPEN_STAGES = ["packing", "review", "searching"];
+
+/** Forget the results on screen, and any search still on its way. */
+function clearResults() {
+  pack.searches += 1;
+  byId("package-found").replaceChildren();
+  byId("package-message").textContent = "";
+}
+
+/** Forget the words too. */
+function clearSearch() {
+  clearResults();
+  byId("package-words").value = "";
+}
+
+async function loadPackage() {
+  const asked = ++pack.asked;
+  let state;
+  try {
+    state = await api("/api/live-help");
+  } catch {
+    if (asked !== pack.asked) return;
+    byId("package").hidden = true; // switched off, or this is not the computer itself
+    document.body.classList.remove("package-unknown", "package-on");
+    return;
+  }
+  if (asked !== pack.asked) return; // a newer answer was asked for: this one is out of date
+  document.body.classList.remove("package-unknown");
+  byId("package").hidden = false;
+  clearTimeout(pack.timer);
+  if (state.everything?.stage === "reading") pack.timer = setTimeout(loadPackage, PACKING_MS);
+  // Recordings are hidden while a package is open: their names can name other clients.
+  document.body.classList.toggle("package-on", OPEN_STAGES.includes(state.stage));
+  const generation = state.generation ?? null;
+  if (generation !== pack.generation) {
+    pack.generation = generation; // another package, or none: nothing of the old one stays
+    pack.excluded = new Set((state.documents || []).filter((d) => !d.chosen).map((d) => d.id));
+    pack.where = "package";
+    pack.shown = "";
+    clearSearch();
+  }
+  if (state.stage === "packing") pack.timer = setTimeout(loadPackage, PACKING_MS);
+  const now = JSON.stringify(state);
+  if (now === pack.shown) return; // a redraw would undo ticks and choices being made
+  pack.shown = now;
+  showPackage(state);
+}
+
+function packageAction(path, body) {
+  return api(path, body).then((state) => { pack.shown = ""; byId("package-message").textContent = ""; return state; })
+    .catch((error) => { byId("package-message").textContent = error.message; throw error; })
+    .finally(() => loadPackage());
+}
+
+function showPackage(state) {
+  const body = byId("package-body");
+  byId("package-search").hidden = state.stage !== "searching";
+  if (state.stage !== "searching") clearSearch();
+  else showEverything(state.everything);
+  if (state.stage === "settings") {
+    body.replaceChildren(el("p", { class: "error", text: state.problem }));
+  } else if (state.stage === "pick") {
+    body.replaceChildren(...pickPackage(state));
+  } else if (state.stage === "packing") {
+    body.replaceChildren(el("p", { text: `Packing for ${state.client}: ${state.count} pages and tickets so far.` }), endButton());
+  } else {
+    body.replaceChildren(...reviewPackage(state));
+  }
+}
+
+function pickPackage(state) {
+  const client = el("select", { id: "package-client" },
+    el("option", { value: "", text: "Choose" }),
+    ...state.clients.map((id) => el("option", { value: id, text: id === "mine" ? "My own call (no client)" : id })));
+  const list = el("div", { id: "package-sources" });
+  client.addEventListener("change", async () => {
+    list.replaceChildren();
+    if (!client.value) return;
+    const answer = await api("/api/live-help/sources", { client: client.value })
+      .catch((error) => { byId("package-message").textContent = error.message; });
+    if (!answer || client.value !== answer.client) return;
+    list.replaceChildren(...answer.sources.map((source) => el("label", { class: "choice" },
+      el("input", { type: "checkbox", value: source.id }),
+      el("span", { text: `${source.name} (${source.kind === "tracker" ? "tickets" : "folder"}${source.mine ? ", yours" : ""})` }))),
+    answer.sources.length ? null : el("p", { class: "hint", text: "No source belongs to this client yet." }),
+    answer.unlabelled ? el("p", { class: "hint", text: `${answer.unlabelled} sources have no client label and stay out until they get one.` }) : null,
+    el("button", { type: "button", class: "primary", text: "Pack", on: { click: () => {
+      const picked = [...list.querySelectorAll("input:checked")].map((box) => box.value);
+      packageAction("/api/live-help/pack", { client: client.value, sources: picked, generation: state.generation }).catch(() => {});
+    } } }));
+  });
+  return [state.ended ? el("p", { class: "hint", text: state.ended }) : null,
+    el("label", { class: "remark" }, el("span", { text: "Who is the call with?" }), client), list];
+}
+
+const REASONS = (counts) => Object.entries(counts).map(([reason, count]) => `${count} ${reason}`).join(", ");
+
+function reviewPackage(state) {
+  const searching = state.stage === "searching";
+  // While reviewing, the ticks live in this page only and go with Start, so no answer that
+  // arrives late can undo one.
+  const isChosen = (d) => (searching ? d.chosen : !pack.excluded.has(d.id));
+  const counted = el("p", {});
+  const count = () => {
+    const chosen = state.documents.filter(isChosen).length;
+    counted.textContent = `${state.client === "mine" ? "Your own call" : `Call with ${state.client}`}: ${chosen} of ${state.documents.length} pages and tickets ${searching ? "are searchable" : "ticked"}.`;
+  };
+  count();
+  const lines = [counted];
+  if (state.held_whole) lines.push(el("p", { class: "hint", text: `Held back whole: ${REASONS(state.held_reasons)}.` }));
+  if (state.held_passages) lines.push(el("p", { class: "hint", text: `Passages held back inside pages: ${REASONS(state.passage_reasons)}.` }));
+  for (const problem of state.problems) lines.push(el("p", { class: "error", text: problem }));
+  const rows = state.documents.map((d) => el("tr", {},
+    el("td", {}, el("input", { type: "checkbox", value: d.id, checked: isChosen(d), disabled: searching,
+      "aria-label": `Use ${d.title}`, on: { change: (event) => {
+        if (event.target.checked) pack.excluded.delete(d.id); else pack.excluded.add(d.id);
+        count();
+      } } })),
+    el("td", {}, el("strong", { text: d.title }),
+      el("span", { class: "meta where", text: `${d.source} · ${d.where}` }),
+      el("span", { class: "meta", text: `${d.changed || "no date"} · ${d.passages} passages${d.held_passages ? `, ${d.held_passages} held back` : ""}` }))));
+  const table = el("div", { class: "scroll" }, el("table", { id: "package-documents" },
+    el("thead", {}, el("tr", {}, el("th", { text: "Use" }), el("th", { text: "Page or ticket" }))),
+    el("tbody", {}, ...rows)));
+  // During the call the search comes first; the list folds away.
+  lines.push(searching ? el("details", {}, el("summary", { text: "Show the pages and tickets" }), table) : table);
+  const actions = el("div", { class: "actions" });
+  if (!searching) actions.append(el("button", { type: "button", class: "primary", text: "Start", on: { click: () =>
+    // The final choice goes with Start, so a late untick cannot be overtaken.
+    packageAction("/api/live-help/start", { generation: state.generation, excluded: [...pack.excluded] }).catch(() => {}) } }));
+  actions.append(endButton());
+  lines.push(actions);
+  return lines;
+}
+
+/** "Search everything": all of your own and this client's pages, on screen only. */
+function showEverything(everything) {
+  const area = byId("package-everything");
+  if (everything?.stage !== "ready") pack.where = "package";
+  const wanted = pack.where === "everything";
+  if (!everything) {
+    area.replaceChildren(el("button", { type: "button", text: "Also read everything of mine and this client's", on: { click: () =>
+      packageAction("/api/live-help/everything", { generation: pack.generation }).catch(() => {}) } }),
+    el("p", { class: "hint", text: "The same rule as for the package, without picking: the never-list and other clients stay out. Shown only here." }));
+  } else if (everything.stage === "reading") {
+    area.replaceChildren(el("p", { text: `Reading everything: ${everything.count} pages and tickets so far.` }));
+  } else if (everything.stage === "failed") {
+    area.replaceChildren(el("p", { class: "error", text: everything.problem }));
+  } else {
+    const held = everything.held_whole ? ` Held back whole: ${REASONS(everything.held_reasons)}.` : "";
+    area.replaceChildren(
+      el("p", { class: "hint", text: `Everything: ${everything.documents} pages and tickets, ${everything.passages} passages.${held}` }),
+      ...everything.problems.map((problem) => el("p", { class: "error", text: problem })),
+      el("fieldset", {}, el("legend", { text: "Search in" }),
+        el("label", { class: "choice" }, el("input", { type: "radio", name: "package-where", value: "package", checked: !wanted, on: { change: chooseWhere } }), el("span", { text: "the package" })),
+        el("label", { class: "choice" }, el("input", { type: "radio", name: "package-where", value: "everything", checked: wanted, on: { change: chooseWhere } }), el("span", { text: "everything of mine and this client's" }))));
+  }
+}
+
+/** A new place to search: what the other one found goes, and so does any search on its way. */
+function chooseWhere(event) {
+  pack.where = event.target.value;
+  clearResults();
+}
+
+
+
+function endButton() {
+  return el("button", { type: "button", class: "danger", text: "End and forget the package", on: { click: () => {
+    clearSearch();
+    packageAction("/api/live-help/end", { generation: pack.generation }).catch(() => {});
+  } } });
+}
+
+async function searchPackage(event) {
+  event.preventDefault();
+  const words = byId("package-words").value;
+  const asked = ++pack.searches;
+  const generation = pack.generation;
+  const everything = pack.where === "everything";
+  const answer = await api("/api/live-help/search", { generation, words, everything })
+    .catch((error) => { if (asked === pack.searches) byId("package-message").textContent = error.message; });
+  // A late answer, for an older package, or after Hide or End, is thrown away.
+  if (!answer || asked !== pack.searches || answer.generation !== pack.generation
+      || answer.everything !== (pack.where === "everything")) return;
+  byId("package-message").textContent = answer.found.length ? ""
+    : (answer.everything ? "Nothing in everything of yours and this client's on this." : "Nothing in the package on this.");
+  byId("package-found").replaceChildren(...answer.found.map((f) => el("li", {},
+    el("strong", { text: f.title }),
+    el("span", { class: "meta", text: ` · ${answer.everything ? "everything · " : ""}${f.source} · ${f.where} · ${f.changed || "no date"} · passage ${f.passage}` }),
+    el("p", { text: f.text }))));
+}
+
 byId("file").addEventListener("change", chooseFile);
 byId("add").addEventListener("submit", submitAdd);
 byId("record").addEventListener("submit", startRecording);
@@ -583,12 +780,32 @@ byId("live-hide").addEventListener("click", () => {
   recording.liveHidden = !recording.liveHidden;
   showLive(recording.status.live);
 });
+byId("package-search").addEventListener("submit", searchPackage);
+byId("package-clear").addEventListener("click", () => {
+  // Empties the words and results at once, for example before sharing the screen.
+  clearSearch();
+});
 byId("sign-out").addEventListener("click", async () => {
   await api("/api/sign-out", {}).catch(() => {});
   location.replace("/sign-in");
 });
 window.addEventListener("hashchange", () => { refresh(); scrollTo(0, 0); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    // A hidden tab stops asking, so what it shows may be out of date when it comes back,
+    // perhaps while the screen is shared: results go now, and the state is asked again
+    // before anything of the package shows.
+    clearSearch();
+    byId("package-body").replaceChildren();
+    byId("package-everything").replaceChildren();
+    pack.shown = "";
+    document.body.classList.add("package-unknown");
+    return;
+  }
+  refresh();
+  loadPackage();
+});
 followRecorder();
-setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+setInterval(() => { if (!document.hidden) { refresh(); loadPackage(); } }, POLL_MS);
 refresh();
+loadPackage();

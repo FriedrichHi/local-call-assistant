@@ -147,7 +147,7 @@ def _example(route) -> str:
 
 
 def test_the_route_table_is_what_the_tests_below_walk_through() -> None:
-    assert len(ROUTES) == 24
+    assert len(ROUTES) == 32
     assert {_example(r) for r in ROUTES if r.public} == {
         "/sign-in", "/api/sign-in", "/static/sign-in.js", "/static/page.css", "/static/icon.svg"}
 
@@ -183,6 +183,20 @@ def test_the_microphone_cannot_be_controlled_from_another_device(page: Page) -> 
     for route in recorder_routes:
         assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
                          cookie=cookie)[0] == 403
+def test_live_help_answers_only_on_the_computer_itself(page: Page) -> None:
+    host = PUBLIC.removeprefix("https://")
+    _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
+                              cookie="", host=host, origin=PUBLIC)
+    cookie = headers["set-cookie"].split(";")[0]
+    routes = [r for r in ROUTES if "/api/live-help" in r.pattern.pattern]
+    assert len(routes) == 8 and all(r.local for r in routes)
+    for route in routes:
+        assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
+                         cookie=cookie)[0] == 403
+        status, _, body = page.call(route.method, _example(route))
+        assert status == 404 and b"live help is switched off" in body
+
+
 @pytest.mark.parametrize("value", ["?1", "", "?0"])
 def test_nothing_is_served_to_the_public_internet(page: Page, value: str) -> None:
     for route in ROUTES:

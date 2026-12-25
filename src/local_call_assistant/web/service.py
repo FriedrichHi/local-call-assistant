@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import uuid
@@ -20,9 +21,12 @@ from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.transcription import load_segments
 from local_call_assistant.web.worker import Worker
 
+from local_call_assistant.live_help.desk import Desk, DeskError, plane_tickets
+
 if TYPE_CHECKING:  # it needs numpy and PyAV, which only recording installs
     from local_call_assistant.recording.recorder import Recorder
 
+logger = logging.getLogger(__name__)
 INCOMING_DIR = "incoming"
 MAX_UPLOAD_BYTES = 4 * 1024**3
 DISK_RESERVE_BYTES = 512 * 1024**2
@@ -48,6 +52,7 @@ class Service:
         self.incoming = config.runtime_root / INCOMING_DIR
         self.recorder: Recorder | None = None
         self.no_recorder_reason = ""
+        self.live_help: Desk | None = _desk(config)
 
     def prepare(self) -> None:
         """What ``lca process`` does first, plus clearing uploads that were cut off."""
@@ -162,6 +167,11 @@ class Service:
         self._recorder().stop()
 
     def recording_saved(self, job_id: str) -> None:
+        if self.live_help is not None:  # the package is for one call; it ends with it
+            try:
+                self.live_help.dispose("The package ended with the recording. Nothing of it is kept.")
+            except Exception:  # noqa: BLE001 - live help must never stop a recording's processing
+                logger.exception("the live-help package could not be ended")
         try:
             self._process_if_allowed(job_id)
         except KeyError:
@@ -284,3 +294,30 @@ def _set_recorded_time(path: Path, seconds: float) -> None:
     """Take over the file's own time, which is when the phone finished recording."""
     if EARLIEST_RECORDING <= seconds <= datetime.now(timezone.utc).timestamp():
         os.utime(path, (seconds, seconds))
+
+
+# ----- live help: the package for a call ---------------------------------------------
+
+LIVE_HELP_OFF = "live help is switched off; see [live_help] in config.toml"
+
+
+def _desk(config: Config) -> Desk | None:
+    settings = config.live_help
+    if not settings.enabled or settings.rule_file is None:
+        return None
+    tickets = None
+    if settings.plane_origin and settings.plane_workspace:
+        tickets = plane_tickets(settings.plane_origin, settings.plane_workspace,
+                                settings.plane_key_env, settings.plane_comments,
+                                settings.plane_projects)
+    return Desk(settings.rule_file, tickets)
+
+
+def live_help(service: Service, action: str, *args: Any) -> dict[str, Any]:
+    """One desk action, with its refusal turned into an answer for the page."""
+    if service.live_help is None:
+        raise RequestError(LIVE_HELP_OFF, 404)
+    try:
+        return getattr(service.live_help, action)(*args)
+    except DeskError as error:
+        raise RequestError(str(error), error.status) from None

@@ -100,3 +100,21 @@ audio { width: 100%; margin: .5rem 0; }
 #live-lines { max-height: 16rem; overflow-y: auto; color: #666; }
 .live-line { margin: .2rem 0; }
 .live-line.computer strong { color: #345; }
+
+.package table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.package th, .package td { text-align: left; padding: .3rem .4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.package th, .package td strong { overflow-wrap: normal; }
+.package td:first-child { width: 3rem; }
+.package td .meta { display: block; }
+.package td .where { overflow-wrap: anywhere; }
+.package .scroll { max-height: 24rem; overflow: auto; margin: .6rem 0; }
+.package input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--accent); }
+.package-note { display: none; }
+body.package-on .package-note { display: block; }
+/* Recording names can name other clients: hidden while a package is open, and until the
+   page knows whether one is. */
+body.package-on #recordings, body.package-on #detail, body.package-on #add,
+body.package-unknown #recordings, body.package-unknown #detail, body.package-unknown #add { display: none !important; }
+.found { padding-left: 1.2rem; }
+.found li { margin: .7rem 0; }
+.found p { margin: .2rem 0; white-space: pre-wrap; }

@@ -87,6 +87,24 @@ class LiveConfig:
 
 
 @dataclass(frozen=True)
+class LiveHelpConfig:
+    """The package for a call: searchable pages and tickets, read through the never-list.
+
+    Off by default. The rule's settings file is on this computer only (format in
+    docs/live-help-rule.md). The Plane key is read from an environment variable, never from
+    a file in the runtime folder.
+    """
+    enabled: bool = False
+    rule_file: Path | None = None  # default: live-help.toml in the runtime folder
+    plane_origin: str | None = None  # for example "https://api.plane.so"
+    plane_workspace: str | None = None  # the workspace slug
+    plane_key_env: str = "PLANE_API_KEY"
+    plane_comments: bool = True
+    # Each Plane project key with its id, so the workspace's list of projects is never read.
+    plane_projects: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ObsidianConfig:
     inbox: Path | None = None
 
@@ -103,6 +121,7 @@ class Config:
     obsidian: ObsidianConfig = field(default_factory=ObsidianConfig)
     page: PageConfig = field(default_factory=PageConfig)
     live: LiveConfig = field(default_factory=LiveConfig)
+    live_help: LiveHelpConfig = field(default_factory=LiveHelpConfig)
 
     @property
     def summaries_by(self) -> str | None:
@@ -193,6 +212,50 @@ def _live_from(section: dict[str, Any]) -> LiveConfig:
                       window_seconds=window, step_seconds=step)
 
 
+LIVE_HELP_RULE_FILE = "live-help.toml"
+ENV_NAME_PATTERN = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+WORKSPACE_SLUG_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+PROJECT_KEY_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9]{0,9}")
+PROJECT_ID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _live_help_from(root: Path, section: dict[str, Any]) -> LiveHelpConfig:
+    unknown = set(section) - {"enabled", "rule_file", "plane_origin", "plane_workspace",
+                              "plane_key_env", "plane_comments", "plane_projects"}
+    if unknown:
+        raise ValueError(f"unknown [live_help] settings: {', '.join(sorted(unknown))}")
+    _require_bool(section, "live_help")
+    rule_file = section.get("rule_file")
+    if rule_file is not None and (not isinstance(rule_file, str) or not rule_file.strip()):
+        raise ValueError("[live_help] rule_file must be a path")
+    origin, workspace = section.get("plane_origin"), section.get("plane_workspace")
+    if (origin is None) != (workspace is None):
+        raise ValueError("[live_help] needs both plane_origin and plane_workspace, or neither")
+    if origin is not None and (not isinstance(origin, str) or not _is_https_origin(origin)):
+        raise ValueError("[live_help] plane_origin must look like \"https://api.plane.so\"")
+    if workspace is not None and (not isinstance(workspace, str)
+                                  or not WORKSPACE_SLUG_PATTERN.fullmatch(workspace)):
+        raise ValueError("[live_help] plane_workspace must be the workspace slug, such as \"my-workspace\"")
+    key_env = section.get("plane_key_env", LiveHelpConfig.plane_key_env)
+    if not isinstance(key_env, str) or not ENV_NAME_PATTERN.fullmatch(key_env):
+        raise ValueError("[live_help] plane_key_env must be the name of an environment variable")
+    comments = section.get("plane_comments", True)
+    if not isinstance(comments, bool):
+        raise ValueError("[live_help] plane_comments must be true or false")
+    projects = section.get("plane_projects", {})
+    if not isinstance(projects, dict) or not all(
+            isinstance(k, str) and PROJECT_KEY_PATTERN.fullmatch(k)
+            and isinstance(v, str) and PROJECT_ID_PATTERN.fullmatch(v)
+            for k, v in projects.items()):
+        raise ValueError("[live_help] plane_projects maps project keys such as NOR to their "
+                         "Plane ids (lower-case UUIDs)")
+    return LiveHelpConfig(
+        enabled=section.get("enabled", False),
+        rule_file=Path(rule_file).expanduser() if rule_file else root / LIVE_HELP_RULE_FILE,
+        plane_origin=origin, plane_workspace=workspace, plane_key_env=key_env,
+        plane_comments=comments, plane_projects=dict(projects))
+
+
 def _page_from(section: dict[str, Any]) -> PageConfig:
     unknown = set(section) - {"port", "public_origin"}
     if unknown:
@@ -274,4 +337,5 @@ def _from_dict(root: Path, data: dict[str, Any]) -> Config:
         obsidian=ObsidianConfig(inbox=Path(inbox).expanduser() if inbox else None),
         page=_page_from(data.get("page", {})),
         live=_live_from(data.get("live", {})),
+        live_help=_live_help_from(root, data.get("live_help", {})),
     )

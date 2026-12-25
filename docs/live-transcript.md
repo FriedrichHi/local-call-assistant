@@ -78,6 +78,23 @@ numbers were wrong.
 That is too slow on the processor: the plan's aim is under 4 seconds behind, which needs the
 laptop's graphics card (not measured yet). A pass transcribes both sides.
 
+### On the laptop's graphics card: one command
+
+The aim, under 4 s behind in the median, needs the graphics card. From the checkout on the
+laptop, with the transcription part and the graphics card's libraries installed
+(`pip install -e ".[transcription,gpu]"`, see `transcription.md`):
+
+```
+powershell -ExecutionPolicy Bypass -File .\scripts\Measure-LiveText.ps1 -From <ssh-host>:<checkout>/runtime/live-help-kit
+```
+
+It copies the two invented calls (German and English, about 4 MB each) with scp from the
+machine that made them (`-From`; not needed when they are already in the folder `-Calls`), plays each through `lca replay-live --device cuda`, so the result can only come from
+the graphics card, and writes the results to a file whose path it prints. The model must be on
+the laptop already; the download is off unless `-AllowDownload` is given. `replay-live` now
+also takes `--model` and names the device that ran. The script has not been run yet: there is
+no PowerShell on the home server.
+
 ## Tests
 
 `tests/test_live_transcript.py`, with a stand-in for the model:

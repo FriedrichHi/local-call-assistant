@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/static/page.css">
 <script src="/static/page.js" defer></script>
 </head>
-<body>
+<body class="package-unknown">
 <header>
   <a href="#" class="home">Local Call Assistant</a>
   <button id="sign-out" class="quiet">Sign out</button>
@@ -48,6 +48,23 @@
     <p>Ask again when someone joins later. If anyone says no, do not record.</p>
   </details>
 
+  <section id="package" class="card package" aria-labelledby="package-title" hidden>
+    <h2 id="package-title">Package for the call</h2>
+    <p class="hint">Pages and tickets you can search during the call, on this computer only. The never-list and other clients stay out; nothing is sent anywhere.</p>
+    <div id="package-body"></div>
+    <form id="package-search" hidden>
+      <div id="package-everything"></div>
+      <label class="remark"><span>Search words</span>
+        <input id="package-words" type="text" autocomplete="off" maxlength="2000"></label>
+      <div class="actions">
+        <button class="primary" id="package-find">Search</button>
+        <button type="button" id="package-clear" class="quiet">Hide results</button>
+      </div>
+      <ol id="package-found" class="found"></ol>
+    </form>
+    <p id="package-message" class="message" role="status"></p>
+  </section>
+
   <form id="record" class="card" hidden>
     <h2>Record a call on this computer</h2>
     <div id="record-consent"></div>
@@ -75,7 +92,8 @@
     <p id="add-message" class="message" role="status"></p>
   </form>
 
-  <section aria-labelledby="list-title">
+  <p class="hint package-note">Recordings are hidden while a package is open, because their names can name other clients.</p>
+  <section id="recordings" aria-labelledby="list-title">
     <h2 id="list-title">Recordings</h2>
     <p id="notice" class="banner" hidden></p>
     <ul id="jobs"></ul>

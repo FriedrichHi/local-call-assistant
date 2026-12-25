@@ -19,8 +19,8 @@ import hashlib
 import os
 import re
 import stat
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 
 from local_call_assistant.live_help.content import (has_no_calls_tag, has_strong_credential,
                                                     held_in_name, held_in_text, private_reason,
@@ -63,6 +63,7 @@ class Reading:
     where: str  # the path or ticket key when something was let through, else a label
     passages: tuple[str, ...] = ()
     held_back: tuple[HeldBack, ...] = ()
+    changed: float | None = None  # a file's last change, as the opened file says; tickets: None
 
     @property
     def held_whole(self) -> bool:
@@ -77,6 +78,10 @@ class TrackerItem:
     title: str
     text: str
     labels: tuple[str, ...] = field(default=())
+    changed: str = ""  # the day it last changed, such as "2026-12-18", as the tracker says
+    # The ticket as the tracker stored it (HTML), when the text above was made from it. It is
+    # checked too, because a conversion can join or drop what the checks look for.
+    raw: str = ""
 
 
 def label(source_id: str, name: str) -> str:
@@ -178,8 +183,11 @@ def _list(folder: _Folder) -> list[tuple[str, bool]]:
         return sorted((e.name, e.is_dir(follow_symlinks=False)) for e in listing)
 
 
-def _read_child(parent: _Folder, name: str) -> bytes | None:
-    """A plain file with exactly one name, or Unsafe. None when it is too large."""
+def _read_child(parent: _Folder, name: str) -> tuple[bytes | None, float]:
+    """A plain file with exactly one name, or Unsafe; and when it last changed.
+
+    The bytes are None when the file is too large.
+    """
     if parent.fd is not None:
         before = os.stat(name, dir_fd=parent.fd, follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
@@ -202,7 +210,7 @@ def _read_child(parent: _Folder, name: str) -> bytes | None:
                                    != (before.st_dev, before.st_ino)):
             raise Unsafe(name)
         data = stream.read(MAX_FILE_BYTES + 1)
-    return None if len(data) > MAX_FILE_BYTES else data
+    return (None if len(data) > MAX_FILE_BYTES else data), opened.st_mtime
 
 
 # ----- files ------------------------------------------------------------------------
@@ -269,7 +277,7 @@ def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str
     if os.path.splitext(fold(name))[1] not in TEXT_SUFFIXES:
         return _held(where, Held.NOT_TEXT)
     try:
-        data = _read_child(folder, name)
+        data, changed = _read_child(folder, name)
         if data is None:
             return _held(where, Held.TOO_LARGE)
         text = data.decode("utf-8-sig")
@@ -277,7 +285,8 @@ def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str
         return _held(where, _disk_reason(error))
     except UnicodeDecodeError:
         return _held(where, Held.UNREADABLE)
-    return _check_passages(rule, scope, path, where, text)
+    reading = _check_passages(rule, scope, path, where, text)
+    return replace(reading, changed=changed) if reading.passages else reading
 
 
 def _check_passages(rule: Rule, scope: CallScope, shown: str, where: str,
@@ -324,10 +333,12 @@ def _passages(text: str) -> list[str]:
 
 # ----- whole folders ----------------------------------------------------------------
 
-def walk_source(rule: Rule, scope: CallScope, mode: Mode, source_id: str) -> Iterator[Reading]:
+def walk_source(rule: Rule, scope: CallScope, mode: Mode, source_id: str,
+                cancelled: Callable[[], bool] = lambda: False) -> Iterator[Reading]:
     """Every file of a folder source that the rule lets through, and why others were not.
 
-    A folder that is held back is not even listed, so nothing inside it is read.
+    A folder that is held back is not even listed, so nothing inside it is read. When
+    cancelled() turns true, the walk stops before the next listing or file.
     """
     source = rule.source(source_id) if isinstance(source_id, str) else None
     if source is None or source.kind is not Kind.FOLDER:
@@ -349,7 +360,7 @@ def walk_source(rule: Rule, scope: CallScope, mode: Mode, source_id: str) -> Ite
         yield _held(where, Held.ERROR)
         return
     try:
-        yield from _walk(rule, scope, mode, root, [0])
+        yield from _walk(rule, scope, mode, root, [0], cancelled)
     except Exception:  # noqa: BLE001 - a check that breaks must say no, never yes
         yield _held(where, Held.ERROR)
     finally:
@@ -357,13 +368,17 @@ def walk_source(rule: Rule, scope: CallScope, mode: Mode, source_id: str) -> Ite
 
 
 def _walk(rule: Rule, scope: CallScope, mode: Mode, folder: _Folder,
-          counted: list[int]) -> Iterator[Reading]:
+          counted: list[int], cancelled: Callable[[], bool]) -> Iterator[Reading]:
+    if cancelled():
+        return
     try:
         entries = _list(folder)
     except OSError:
         yield _held(_path_label(rule, folder.path), Held.UNREADABLE)
         return
     for name, is_folder in entries:
+        if cancelled():
+            return
         counted[0] += 1
         path = os.path.join(folder.path, name)
         if counted[0] > MAX_ENTRIES_PER_SOURCE:
@@ -373,13 +388,13 @@ def _walk(rule: Rule, scope: CallScope, mode: Mode, folder: _Folder,
         if not verdict.allowed:
             yield _held(_path_label(rule, path), verdict.held or Held.ERROR)
         elif is_folder:
-            yield from _walk_child(rule, scope, mode, folder, name, counted)
+            yield from _walk_child(rule, scope, mode, folder, name, counted, cancelled)
         else:
             yield _read_in(rule, scope, folder, name, path)
 
 
 def _walk_child(rule: Rule, scope: CallScope, mode: Mode, parent: _Folder, name: str,
-                counted: list[int]) -> Iterator[Reading]:
+                counted: list[int], cancelled: Callable[[], bool]) -> Iterator[Reading]:
     path = os.path.join(parent.path, name)
     try:
         child = _open_child(parent, name)
@@ -387,7 +402,7 @@ def _walk_child(rule: Rule, scope: CallScope, mode: Mode, parent: _Folder, name:
         yield _held(_path_label(rule, path), _disk_reason(error))
         return
     try:
-        yield from _walk(rule, scope, mode, child, counted)
+        yield from _walk(rule, scope, mode, child, counted, cancelled)
     finally:
         child.close()
 
@@ -403,6 +418,11 @@ def read_item(rule: Rule, scope: CallScope, mode: Mode, item: TrackerItem) -> Re
             return _held(where, held)
         # The title is the first passage, so a password next to it holds it too.
         title = " ".join(item.title.split())  # one passage, however it was written
+        if item.raw:  # anything held in the stored form holds the whole ticket
+            raw = _check_passages(rule, scope, item.key, where,
+                                  f"{title}\n\n{item.raw}" if title else item.raw)
+            if raw.held_back:
+                return _held(where, raw.held_back[0].held)
         text = f"{title}\n\n{item.text}" if title else item.text
         return _check_passages(rule, scope, item.key, where, text)
     except Exception:  # noqa: BLE001 - a check that breaks must say no, never yes
@@ -436,7 +456,7 @@ def _item_held(rule: Rule, scope: CallScope, mode: Mode, item: TrackerItem) -> H
 
 
 def _well_formed(item: TrackerItem) -> bool:
-    texts = (item.source_id, item.project, item.key, item.title, item.text)
+    texts = (item.source_id, item.project, item.key, item.title, item.text, item.raw)
     if not (all(isinstance(t, str) for t in texts) and isinstance(item.labels, tuple)
             and all(isinstance(t, str) for t in item.labels)):
         return False

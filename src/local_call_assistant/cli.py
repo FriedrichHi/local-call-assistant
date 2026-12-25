@@ -1,6 +1,7 @@
 """Command line: ``lca status | recover | ingest | ingest-dir | consent | process | retry | delete``,
 ``lca preview | summary`` for summaries, ``lca serve | page-key`` for the local page, and
-``lca replay-live`` to measure the live text on a recording.
+``lca replay-live`` to measure the live text on a recording, ``lca package`` to make and search
+a call's package as the page would.
 
 ``lca transcribe-stdin`` is the server side of homeserver transcription; it
 reads no configuration (see integrations/homeserver_server).
@@ -246,19 +247,87 @@ def cmd_replay_live(config: Config, args: argparse.Namespace) -> int:
         from local_call_assistant.web.server import STATUS_SECONDS
 
         t, live = config.transcription, config.live
-        transcribe = whisper_transcriber(live.model, t.device, t.compute_type,
+        model = args.model or live.model
+        transcribe = whisper_transcriber(model, args.device or t.device, t.compute_type,
                                          t.cpu_compute_type, t.language)
     except ImportError:
         print('error: the transcription part is not installed; run: pip install -e ".[transcription]"',
               file=sys.stderr)
         return 2
     pieces = read_recording(Path(args.file))
-    print(f"Loading the model {live.model} ...", flush=True)
+    print(f"Loading the model {model} ...", flush=True)
     transcribe.prepare()  # as at a call after the first: the model is loaded already
     result = replay(pieces, LiveTranscript(transcribe, live.window_seconds, live.step_seconds),
                     step_seconds=live.step_seconds)
     print(result.report(hold_seconds=HOLD_SECONDS, ask_seconds=STATUS_SECONDS))
+    used = transcribe.device_used
+    print(f"Model {model}, on {DEVICE_NAMES.get(used, used or 'no device')}.")
     return 1 if result.problem else 0
+
+
+DEVICE_NAMES = {"cuda": "the graphics card (cuda)", "cpu": "the processor (cpu)"}
+
+
+def cmd_package(config: Config, args: argparse.Namespace) -> int:
+    """The package for a call, as the page makes it, with its review list and searches."""
+    import time
+
+    from local_call_assistant.live_help.desk import plane_tickets
+    from local_call_assistant.live_help.package import build, search
+    from local_call_assistant.live_help.rule import RuleError, call_scope, load_rule
+
+    settings = config.live_help
+    rule_file = settings.rule_file or config.runtime_root / "live-help.toml"
+    try:
+        rule = load_rule(rule_file)
+        scope = call_scope(rule, args.client, set(args.sources))
+    except RuleError as error:
+        print(f"error: the live-help settings cannot be used: {error}", file=sys.stderr)
+        return 2
+    tickets = (plane_tickets(settings.plane_origin, settings.plane_workspace,
+                             settings.plane_key_env, settings.plane_comments,
+                             settings.plane_projects)
+               if settings.plane_origin and settings.plane_workspace else None)
+    began = time.perf_counter()
+    made = build(rule, scope, tickets)
+    packed = time.perf_counter()
+    index = made.start()
+    indexed = time.perf_counter()
+    review = made.review()
+    searches = []
+    for words in args.searches:
+        start = time.perf_counter()
+        found = search(made, index, words)
+        searches.append({"words": words, "milliseconds": round((time.perf_counter() - start) * 1000, 2),
+                         "found": [f.shown() for f in found]})
+    index.close()
+    timing = {"pack_seconds": round(packed - began, 3), "index_seconds": round(indexed - packed, 3)}
+    if args.json:
+        print(json.dumps({**review, **timing, "searches": searches}, ensure_ascii=False, indent=2))
+    else:
+        _print_package(review, timing, searches)
+    return 1 if review["problems"] else 0
+
+
+def _print_package(review: dict, timing: dict, searches: list[dict]) -> None:
+    documents = review["documents"]
+    passages = sum(d["passages"] for d in documents)
+    print(f"{len(documents)} pages and tickets, {passages} passages; packed in "
+          f"{timing['pack_seconds']} s, indexed in {timing['index_seconds']} s.")
+    for name, key in (("Held back whole", "held_reasons"), ("Passages held", "passage_reasons")):
+        if review[key]:
+            print(f"{name}: " + ", ".join(f"{n} {reason}" for reason, n in review[key].items()))
+    for problem in review["problems"]:
+        print(f"Problem: {problem}")
+    for d in documents:
+        print(f"  {d['changed'] or 'no date':10}  {d['source']}: {d['where']}  ({d['passages']} passages)")
+    for result in searches:
+        print(f"\nSearch: {result['words']}  ({result['milliseconds']} ms)")
+        for f in result["found"]:
+            print(f"  {f['source']}: {f['where']}, passage {f['passage']}, {f['changed'] or 'no date'}")
+            print(f"    {f['text'][:160]}")
+        if not result["found"]:
+            print("  nothing in the package on this")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -304,6 +373,18 @@ def parser() -> argparse.ArgumentParser:
     replay_live = sub.add_parser("replay-live", help="play a recording through the live text "
                                  "and measure its delay (nothing is stored)")
     replay_live.add_argument("file", help="a WAV file as the recorder saves it")
+    replay_live.add_argument("--device", choices=("auto", "cuda", "cpu"),
+                             help="cuda: the graphics card only, no falling back "
+                                  "(default: [transcription] device)")
+    replay_live.add_argument("--model", help="a Whisper model name (default: [live] model)")
+    package = sub.add_parser("package", help="make a call's package as the page would, show "
+                             "what it holds and search it (nothing is stored or sent)")
+    package.add_argument("--client", required=True, help="a client id, or 'mine'")
+    package.add_argument("--source", action="append", required=True, dest="sources",
+                         help="a source id from the live-help settings; repeat for more")
+    package.add_argument("--search", action="append", default=[], dest="searches",
+                         help="words to search for; repeat for more")
+    package.add_argument("--json", action="store_true")
     remote = sub.add_parser(SERVER_COMMAND,
                             help="server side of homeserver transcription (run over SSH)")
     homeserver_server.add_arguments(remote)
@@ -333,7 +414,7 @@ COMMANDS = {"status": cmd_status, "recover": cmd_recover, "ingest": cmd_ingest,
             "ingest-dir": cmd_ingest, "consent": cmd_consent, "process": cmd_process,
             "retry": cmd_retry, "delete": cmd_delete, "serve": cmd_serve,
             "page-key": cmd_page_key, "summary": cmd_summary, "preview": cmd_preview,
-            "replay-live": cmd_replay_live}
+            "replay-live": cmd_replay_live, "package": cmd_package}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
