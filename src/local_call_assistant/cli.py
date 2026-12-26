@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -93,8 +94,14 @@ def _confirmation(config: Config, args: argparse.Namespace) -> Consent:
 
 
 def _lca(home: str | None) -> str:
-    """How to call this program again for the same folder."""
-    return f'lca --home "{home}"' if home else "lca"
+    """How to call this program again for the same folder, ready to be pasted into a shell."""
+    if not home:
+        return "lca"
+    if sys.platform != "win32":
+        return f"lca --home {shlex.quote(home)}"
+    # A Windows path has no double quote in it. PowerShell would replace $ and ` inside them.
+    quoted = "'" + home.replace("'", "''") + "'" if set(home) & set("$`") else f'"{home}"'
+    return f"lca --home {quoted}"
 
 
 def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str,

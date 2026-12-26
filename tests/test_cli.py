@@ -1,12 +1,14 @@
 import json
 import os
 import shlex
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from local_call_assistant.cli import main
+from local_call_assistant.cli import _lca, main
 
 
 def test_ingest_status_and_process_through_the_cli(
@@ -82,6 +84,20 @@ def test_a_confirmed_summary_says_how_to_read_the_text_first(
     assert json.loads(consent_file.read_text(encoding="utf-8"))["summary"] is True
     assert main(hint[1:]) == 0  # as printed, for the same folder
     assert json.loads(consent_file.read_text(encoding="utf-8"))["summary"] is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_a_hint_names_the_same_folder_after_the_shell_read_it() -> None:
+    home = """/tmp/Calls $100 `id` "x" it's"""
+    printed = subprocess.run(["sh", "-c", _lca(home).replace("lca", "printf %s\\\\n", 1)],
+                             capture_output=True, text=True, check=True).stdout
+    assert printed.splitlines() == ["--home", home]
+
+
+def test_a_hint_on_windows_is_safe_in_powershell(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert _lca(r"C:\My calls") == r'lca --home "C:\My calls"'
+    assert _lca(r"C:\Tom's $100") == r"lca --home 'C:\Tom''s $100'"
 
 
 def test_ingest_explains_a_file_that_is_too_new(
