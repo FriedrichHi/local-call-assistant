@@ -2,7 +2,7 @@
 stands alone. A first name that is missing here is replaced as well, which is the safe
 mistake. Names that are more often surnames are left out."""
 
-FIRST_NAMES = frozenset("""
+COMMON_FIRST_NAMES = frozenset("""
 aaron abigail achim ada adam adele adrian agnes ahmed ahmet aisha alan albert alejandro alessandra alessandro alex
 alexa alexander alexandra alexandre alexia alexis alfred ali alice alicia alina alison almut alma amalia amanda amelie
 amelia amina amir amy ana anabela anastasia andre andrea andreas andreia andrew andrzej andy angela angelika angelina
@@ -52,50 +52,45 @@ siegfried sigrid silas silke silvana silvia simon simona simone sina sofia sofie
 steffen steffi stella stephan stephanie stephen steve steven stuart sue susan susana susann susanna susanne sven svenja
 svetlana sylvia sylvie tamara tania tanja tara tatjana tatiana ted telma teresa tessa thea theo theodor theresa therese
 thiago thomas thorsten tiago tilo till tim timo timothy tina tobias tom tomás tomas toni tony torben torsten tracy
-tristan trudi udo ulf uli ulla ulrich ulrike ursula uschi ute uwe valentin valentina valeria valerie vanessa vasco
+siobhan tristan trudi udo ulf uli ulla ulrich ulrike ursula uschi ute uwe valentin valentina valeria valerie vanessa vasco
 vera verena veronica veronika vicky victor victoria viktor viktoria vincent viola virginia vitor vítor viviane vivien
 volker volkmar walter waltraud wanda werner wendy wiebke wilfried wilhelm willi william willy winfried wolfgang
 wolfram xavier yannick yara yasemin yasmin yusuf yvette yvonne zeynep zoe zoé
-""".split()) | frozenset("""
-abby abdul abel adeline adriana adrienne afonso agatha aidan aileen aimee alba alberto aleksandra alessia
-alfie alfredo alicja alissa alistair allison alonso alícia amalie amara amira amos amélia ana-maria anabel
-anais andrei andres andrés angus anika annabelle annalena annemarie annie anouk antonella antónia arda ari
-arian ariana arianna arjun arlo armin arnd arnold arya aryan asher aubrey audrey aurélio ava avery ayla aylin
-beatrix becky bella benedict benedita benno berit bernadette bernardete bernardo berthold beth bethany betty
-billie billy birgitta blanca bobby bodo bonnie branca brandon brenda bridget brigitta bruna bárbara caetano
-caitlin caleb callum camila camille camilo carlo carlota carlotta carol carolyn cassandra cassie catalina
-cathy cecile cecily cecília cedric celia celine charley charlie charlize cheryl chloé christof ciara cillian
-cindy claire clare clarice clarisse claudine clemence cleo cláudia connor conor constance corina corinne
-cornelius cristian cristiana cyril cândida célia daisy damien dana daniele daphne darius darren dave debbie
-declan deirdre delphine derek desmond diane dolores dominika donna dora dorian dorothy dougal dylan dália
-débora dörte eddie edeltraud edite edmund eduarda edwin ekkehard elaine eleanor elfi eli eliana elijah elin
-elisabete eliza ella-marie ellie elliot elliott elmar eloise elsie elvira emanuel emanuele emely emilie emilio
-emmi emília enno enrico enzo erna esme estela estelle ester eugenia eugénia eunice eva-lotta eva-maria evan
-evangeline eve evie ewan ezra fabiana fabrício farah fausto felicia feliciano felicity fenja fergus fernão
-filip filomena finja finley finn finnegan fintan flávia flávio frances francine frankie frauke freddie freya
-frida friedhelm gaby gareth gemma genevieve geoffrey georgina gerard gerardo gerlinde gernot gertrudes gesa
-gianna gideon giles gillian ginny giselle glenda gottfried guida gunda gwen gwendolyn hailey hajo hamish hana
-hank harold hayley hedda heidrun helge henrietta henrike henriqueta hilary hilde hinnerk hugh hélder iain
-ilaria ilka imogen inácio iona irmela isaac isabela isaiah isaura isla isobel isolde jacinta jade jaime jake
-janice jannis jared jarne jasmine jasper jay jayden jeff jeffrey jemima jenna jeremiah jesse joaquina joaquín
-jocelyn jodie joey johnny jolene jonah jordi joscha josefa josephine josie joyce jude judite jule jules julien
-juliet juna jéssica júlio kaitlyn kalle kara karen karim karolina kasia katarina katarzyna katie katy kayla
-keira kenny kieran kirsty klaas klaudia knut kristen kuno kyle käte lachlan laila lana lars-erik lasse laszlo
-lauren laurie layla leandro leila lene leni leona leonel lesley leslie letícia levke lexi lieselotte lily
-lindsay lindsey linnea lionel lisa-marie lola lorenzo loretta lorna lotta lottie louie luana lucian luciana
-luciano lucinda luise luna lyla lúcio mabel maddie maeve magnus maisie malik marcela marcello maren marga
-margaux margo margret mariah marian mariano marie-claire marilyn mariusz marjorie marla marlis marlon martim
-matias mats maureen mauro mavis maxine maya megan meghan melinda melvin mercedes meredith mia-sophie micaela
-mila millie milo mina minna miranda misha moira moisés molly muriel myra márcio natasha nathaniel natália
-nellie niamh nico nicolai nicolau nigel niklas nikola nikolas nina-marie noa noelle noemi norah norberto norma
-noémia nádia octávio odette okke oliwia ollie olívia oona orla orlando ottilie owen paddy paige patsy paulette
-pepe perla philine philippe phoebe piers pilar pippa polly poppy priscilla quitéria rabea rafaela rahel raik
-raimundo ramón raymond reece reggie reinhild renke renée rhea rhian rhys ricky rike rita-maria robbie roberta
-rodney romy ronan ronja rory rosalie rosalind rosanna rosie rosália roxanne roy rune rupert rúben sabina sadie
-salome salomé sanna sanne santino sasha saúl scarlett selena seth shannon sharon shaun sheila shelby shirley
-sian sienna sigrun silja silvio sinead smilla sonia stacey stefania susie suzanne svea swantje sybille
-sylvester sílvia sónia sönke tabea talea talia tamme tamsin tasha teo teodoro terence tess theodore thilo
-thomasina thore tiffany tilda tilly timon tjark toby tomasz tommy tonia tracey trevor trudy tânia valentim
-vanda verity verónica vince vincenzo virgil vitória vivian viviana vreni wesley whitney wilbur wilfred willa
-wilma winifred winnie xander yolanda zachary zack zara zelda zoey zofia zélia ângela
+""".split())
+
+# Kept too when they come first or stand alone. After an unknown word they may as well be the
+# surname, "Zuri Elmar", so there both go.
+FIRST_NAMES = COMMON_FIRST_NAMES | frozenset("""
+abby abdul adeline adriana adrienne agatha aidan aileen aimee alba alberto aleksandra alessia alfie alfredo alicja
+alissa alistair allison alícia amalie amara amira amos amélia ana-maria anabel anais andrei andres andrés angus anika
+annabelle annalena annemarie annie anouk antonella antónia arda ari arian ariana arianna arjun arlo armin arnd arya
+aryan asher aubrey audrey aurélio ava avery ayla aylin beatrix becky bella benedita benno berit bernadette bernardete
+berthold beth bethany betty billie billy birgitta bobby bodo bonnie brenda bridget brigitta bruna bárbara caitlin
+caleb callum camila camille carlota carlotta carol carolyn cassandra cassie catalina cathy cecile cecily cecília
+cedric celia celine charlie charlize cheryl chloé christof ciara cillian cindy claire clare clarice clarisse claudine
+clemence cleo cláudia corina corinne cristian cristiana cyril cândida célia daisy damien daniele daphne darius darren
+dave debbie declan deirdre delphine derek diane dolores dominika donna dora dorian dorothy dougal dylan dália débora
+dörte eddie edeltraud edite edmund eduarda edwin ekkehard elaine eleanor elfi eli eliana elijah elin elisabete eliza
+ella-marie ellie elmar eloise elsie elvira emanuele emely emilie emilio emmi emília enno enrico enzo erna esme estela
+estelle ester eugenia eugénia eunice eva-lotta eva-maria evan evangeline eve evie ewan ezra fabiana fabrício felicia
+felicity fenja fergus fernão filip filomena finja fintan flávia flávio francine frankie frauke freddie freya frida
+friedhelm gaby gareth gemma genevieve geoffrey georgina gerardo gerlinde gernot gertrudes gesa gianna gillian ginny
+giselle glenda guida gunda gwen gwendolyn hailey hajo hamish hana hank hayley hedda heidrun helge henrietta henrike
+henriqueta hilde hinnerk hélder iain ilaria ilka imogen iona irmela isabela isaiah isaura isla isobel isolde jacinta
+jade jake janice jannis jared jarne jasmine jayden jeff jeffrey jemima jenna jeremiah jesse joaquina joaquín jocelyn
+jodie joey johnny jolene jonah jordi joscha josefa josephine josie judite jule juliet juna jéssica júlio kaitlyn kalle
+kara karen karolina kasia katarina katarzyna katie katy kayla keira kenny kieran kirsty klaudia kristen käte lachlan
+laila lars-erik lasse laszlo lauren layla leila lene leni leona leonel letícia levke lexi lieselotte lily linnea
+lionel lisa-marie lola loretta lorna lotta lottie luana luciana lucinda luise luna lyla lúcio mabel maddie maeve
+maisie marcela maren marga margaux margret mariah marie-claire marilyn mariusz marjorie marla marlis matias maureen
+mavis maxine maya megan meghan melinda meredith mia-sophie micaela mila millie milo mina minna misha moira moisés
+molly muriel myra márcio natasha nathaniel natália nellie niamh nigel niklas nikola nikolas nina-marie noelle noemi
+norah norma noémia nádia octávio odette okke oliwia ollie olívia oona orla ottilie paddy patsy paulette pepe philine
+philippe phoebe pippa poppy priscilla quitéria rabea rafaela rahel raik reggie reinhild renke renée rhea rhian ricky
+rike rita-maria robbie roberta romy ronja rory rosalie rosalind rosanna rosie rosália roxanne rúben sabina sadie
+salome sanna sanne sasha scarlett selena sharon shaun sheila shirley sian sienna sigrun silja silvio sinead smilla
+sonia stacey stefania susie suzanne svea swantje sybille sílvia sónia sönke tabea talea talia tamme tamsin tasha teo
+tess thilo thomasina thore tiffany tilda tilly timon tjark toby tomasz tommy tonia tracey trevor trudy tânia vanda
+verity verónica virgil vitória vivian viviana vreni wilbur wilfred willa wilma winifred xander yolanda zachary zack
+zara zelda zoey zofia zélia ângela
 """.split())

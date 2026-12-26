@@ -19,7 +19,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from local_call_assistant.privacy.first_names import FIRST_NAMES
+from local_call_assistant.privacy.first_names import COMMON_FIRST_NAMES, FIRST_NAMES
 
 # Finds people in some lines: for each line the (start, end) of every name in it.
 NameFinder = Callable[[list[str]], list[list[tuple[int, int]]]]
@@ -27,6 +27,10 @@ NameFinder = Callable[[list[str]], list[list[tuple[int, int]]]]
 # The model reads a changed text a little differently, so it can find something more each
 # time. Long transcripts settled after two to five rounds (2026-12-12).
 MAX_ROUNDS = 8
+# (what is left to search, the whole text) -> places in it
+_Finder = Callable[[str, str], list[tuple[int, int]]]
+_Detail = tuple[int, int, str]  # start, end, kind
+
 LABEL = re.compile(r"\[(?:Person|Email|Phone|Address|Link|Spelling) \d+\]")
 
 
@@ -36,7 +40,6 @@ class DeidentifyError(RuntimeError):
 
 # ----- contact details ----------------------------------------------------------
 
-_ENDINGS = r"(?:com|org|net|info|de|at|ch|eu|pt|br|uk|io|edu|gov|biz|app|dev|me)"
 # A written dot and a space before a capital letter end the sentence: "gmx.net. Alles klar".
 _DOT = r"(?:\s+(?:punkt|dot|ponto)\s+|\s?\.(?=\S)|\s?\.\s(?-i:(?=[a-z])))"
 _JOIN = r"(?:\s+(?:punkt|dot|ponto|minus|bindestrich|unterstrich|underscore|hyphen|dash|hífen)\s+|[.+_-])"
@@ -44,16 +47,20 @@ _AT = r"(?:\s+(?:at|ät|ätt|aet|et|arroba|klammeraffe)\s+|\s?@\s?)"
 _WORD = r"[^\W_]{1,64}"  # bounded here and below: a long run without spaces would be slow
 # "c e c e at example dot org": the name letter by letter. Each letter stands alone, so
 # not the s of "it's"; and a capital É, E, A, O or I before small ones is the word itself.
-_LETTER = r"(?<![^\s])[^\W_](?=\s)"
+_LETTER = r"(?<![^\s])[^\W\d_](?=\s|@)"
 SPELLED_LETTERS = 40  # bounded: unbounded, a long run of single letters took seconds
 _LETTERS = rf"(?:(?!(?-i:[ÉEAOIÀ])\s+(?-i:[a-zà-ÿ])\s){_LETTER}\s+){{1,{SPELLED_LETTERS}}}"
-_LOCAL = rf"(?:{_LETTERS}{_LETTER}|{_WORD}(?:{_JOIN}{_WORD}){{0,8}})"
+_LOCAL = rf"{_WORD}(?:{_JOIN}{_WORD}){{0,8}}"
 _WRITTEN_EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+")
-_SPOKEN_EMAIL = re.compile(rf"\b{_LOCAL}{_AT}{_WORD}(?:{_JOIN}{_WORD}){{0,8}}(?:{_DOT}{_WORD}(?:-{_WORD})*)+",
-                    re.IGNORECASE)
+_SPOKEN_HOST = rf"{_AT}{_WORD}(?:{_JOIN}{_WORD}){{0,8}}(?:{_DOT}{_WORD}(?:-{_WORD})*)+"
+_SPOKEN_EMAIL = re.compile(rf"\b{_LOCAL}{_SPOKEN_HOST}", re.IGNORECASE)
+_LETTERS_EMAIL = re.compile(rf"\b{_LETTERS}{_LETTER}{_SPOKEN_HOST}", re.IGNORECASE)
 # "meredith at riverside trust dot org": several words before an ending that everyone knows
-_SPOKEN_DOMAIN = re.compile(rf"\b{_LOCAL}{_AT}(?:{_WORD}\s+){{1,4}}"
-                            rf"(?:punkt|dot|ponto)\s+{_ENDINGS}\b", re.IGNORECASE)
+_SPOKEN_DOMAIN, _LETTERS_DOMAIN, _RARER_DOMAIN = (
+    re.compile(rf"\b{local}{_AT}(?:{_WORD}\s+){{1,4}}(?:punkt|dot|ponto)\s+(?:{endings})\b", re.IGNORECASE)
+    for local, endings in ((_LOCAL, "com|org|net|info|de|at|ch|eu|pt|uk|io|edu|gov"),
+                           (_LETTERS + _LETTER, "com|org|net|info|de|at|ch|eu|pt|br|uk|io|edu|gov|biz|app|dev|me"),
+                           (_LOCAL, "br|biz|app|dev|me")))
 _WEB_ADDRESS = re.compile(r"\b(?:https?://|www\.)\S+[^\s.,;:!?]", re.IGNORECASE)
 _LINK = re.compile(r"\b[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9-]{1,63}){0,6}"
                    r"\.(?:com|org|net|de|at|ch|eu|pt|uk|io|info|biz|app|dev|me)\b(?:/\S*)?", re.IGNORECASE)
@@ -66,12 +73,10 @@ _SPOKEN_NUMBER = re.compile(rf"\b(?:plus\s+)?(?:(?:{_DIGIT_WORDS})\b[\s,.-]*){{3
 # "null null null 444-1050", "000 444 zwei null fünf drei": both kinds in one number
 _DIGIT_PART = rf"(?:(?:{_DIGIT_WORDS})\b|\d+)"
 _MIXED_NUMBER = re.compile(rf"\b(?:plus\s+)?{_DIGIT_PART}(?:[\s,.()/–—-]{{1,3}}{_DIGIT_PART}){{2,}}", re.IGNORECASE)
-# What is left of a number beside its label, "[Phone 1]–7890": part of it.
+# Digits left beside a phone number belong to it: "0171 5551234–42".
 _PHONE_GAP = r"[\s()/.–—-]"
-_PHONE_LABEL = re.compile(r"\[Phone \d+\]")
-_DIGITS_BEFORE = re.compile(rf"(?<!\d)\d+(?:{_PHONE_GAP}{{1,3}}\d+)*{_PHONE_GAP}{{0,3}}$")
-_DIGITS_AFTER = re.compile(rf"{_PHONE_GAP}{{0,3}}\d+(?:{_PHONE_GAP}{{1,3}}\d+)*")
-BESIDE_PHONE = 40  # characters around a label in which leftover digits are looked for
+_DIGITS = re.compile(rf"\d+(?:{_PHONE_GAP}{{1,3}}\d+)*")
+_ONLY_GAP = re.compile(rf"{_PHONE_GAP}{{0,3}}")
 _DIGIT_WORD = re.compile(rf"\b(?:{_DIGIT_WORDS})\b", re.IGNORECASE)
 _NUMBER = re.compile(r"(?<![\w.,])\+?\(?\d(?:[\s()/.–-]{0,3}\d)+(?![\w])")
 _DATE = re.compile(r"\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})|\d{4}-\d{2}-\d{2}")
@@ -79,8 +84,13 @@ _AMOUNT = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
 _CURRENCY = re.compile(r"\s*(?:euros?|eur|€|dollars?|usd|\$|pfund|pounds?|gbp|£|franken|chf)\b", re.IGNORECASE)
 _PHONE_CUE = re.compile(r"(?:telefon|handy|mobil|contact|conta[c]?to|durchwahl|nummer|phone|mobile|cell|extension|number|call me|"
                         r"reach me|telem[oó]vel|n[uú]mero|ligue)\D{0,30}$", re.IGNORECASE)
+# These say plainly that a phone number follows, even in "my extension last year was 2028".
+_OWN_NUMBER = re.compile(r"telefon|handy|mobil|durchwahl|phone|mobile|\bcell|extension|telem[oó]vel|call me|reach me|ligue",
+                         re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _YEAR_WORD = re.compile(r"\b(?:jahr|jahre|year|ano)(?:\W+(?:is|was|ist|war|é|era|do|dos))?\W{0,3}$", re.IGNORECASE)
+TAKEN = "\0"  # stands for each character that a rule has taken, so that places stay the same
+TAKEN_BACK = 240
 LOOK_BACK = 60  # characters before something; the whole text each time would be slow
 PHONE_DIGITS = 7
 SPOKEN_DIGITS = 6
@@ -101,6 +111,8 @@ _NUMBER_WORDS = (r"(?i:[a-zäöüß]*(?:eins|zwei|drei|vier|fünf|sechs|sieben|a
 _HOUSE = (r"\s*(?:,\s*)?(?:(?:nr|nummer|number|n[uú]mero|no|n)\.?\s*º?\s*)?(?:\d+[a-zA-Z]?|"
           rf"{_NUMBER_WORDS})\b"
           r"(?![ \t]+(?:Kilo)?[Mm]eter|[ \t]+(?:Blöcke|Häuser|Minuten|[Kk]m|m)\b)")  # a distance
+# Anything that looks like a street and number right before a postal code
+_BEFORE_POSTAL_CODE = re.compile(rf"\b{_CAP}(?: {_CAP}){{0,3}}\s+[1-9]\d{{0,3}}[a-zA-Z]?(?=,?\s+(?:in\s+)?\d{{4,5}}\b)")
 _ADDRESSES = (
     # Lindenstraße 14, Goethestr. 5, Berliner Straße (with or without a number), but not
     # "die Straße" or "Straßenbahn"
@@ -115,6 +127,7 @@ _ADDRESSES = (
                rf"kai|Kai|winkel|grund|feld|bogen|park|brücke|tor|twiete|"
                # Only joined to a name, "Nebelhain 39": not "siehe Anhang 2" or "Kapital 5"
                rf"hain|wiese|garten|höhe|heide|weide|busch|holz|siedlung|wald|bach|graben|hagen|lohe|kamp|"
+               rf"deich|koppel|promenade|"
                rf"weiler|stiege)"
                rf"\s+(?:\d+[a-zA-Z]?|{_NUMBER_WORDS})\b"),
     # "Am Nebelhain 39", "An der Alten Mühle 4": Am and its kin, a name and a number. Not
@@ -127,7 +140,8 @@ _ADDRESSES = (
                rf"Punkt|Termin|Raum|Büro|Haus|Standort|Werk|Lager)\b)"
                rf"(?:{_CAP}\s+){{0,2}}{_CAP}\s+[1-9]\d{{0,2}}[a-zA-Z]?\b(?!\s*(?:Uhr|%|Prozent|Euro|€|Minuten|Stunden|Tage|Leute|Personen|Stück|Mal)\b)"),
     re.compile(rf"\b(?:\d+[A-Za-z]?|{_NUMBER_WORDS})\s+(?:{_CAP}\s+){{1,4}}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|"
-               rf"Drive|Dr|Court|Ct|Way|Place|Pl|Square|Sq|Boulevard|Blvd|Terrace|Close|Crescent|Gardens|Parkway|"
+               rf"Drive|Court|Ct|Way|Place|Pl|Square|Sq|Boulevard|Blvd|Terrace|Close|Crescent|Gardens|Parkway|"
+               # Not "Dr": "2028, Frau Dr. Seifert"
                rf"Mews|Quay|Row|Walk|Hill|Rise|Grove|Green|View|Yard|Wharf|Parade|Circus|Vale|Gate|Mount|Park|"
                rf"Hollow|Meadow|Meadows|Field|Fields|Heights|Approach|Chase|Croft|End|Lea|Path|Ridge|Wynd|"
                rf"Embankment|Crossing|Circle|Trail|Pike|Highway|Hwy|Alley)\b\.?"),
@@ -136,8 +150,6 @@ _ADDRESSES = (
                rf"Parque|Passeio|Cais|Terreiro|Rampa|Vila|Pátio|Jardim|Lugar|Recanto)\s+"
                rf"(?:d[aeo]s?\s+)?{_CAP}(?:\s+(?:d[aeo]s?\s+|e\s+)?{_CAP}){{0,4}}(?:{_HOUSE})?"),
     re.compile(r"\b(?:P\.?\s?O\.?\s?Box|Postfach|Apartado)\s+\d+", re.IGNORECASE),
-    # Anything that looks like a street and number right before a postal code
-    re.compile(rf"\b{_CAP}(?: {_CAP}){{0,3}}\s+[1-9]\d{{0,3}}[a-zA-Z]?(?=,?\s+(?:in\s+)?\d{{4,5}}\b)"),
     # or that is announced as an address
     re.compile(rf"(?:(?<=wohne )|(?<=wohnen )|(?<=wohnt )|(?<=live at )|(?<=lives at )|(?<=moro na )|(?<=mora na )"
                rf"|(?<=moro no )|(?<=mora no )|(?<=moro em )|(?<=mora em ))"
@@ -152,49 +164,41 @@ _ADDRESSES = (
 )
 
 
-def _after_cue(text: str, match: re.Match[str]) -> bool:
-    # Without labels: the number in "Nummer, [Phone 1] zwei eins" would hide the cue.
-    before = LABEL.sub("", text[max(0, match.start() - LOOK_BACK):match.start()])
-    return _PHONE_CUE.search(before) is not None
+def _after_cue(text: str, whole: str, match: re.Match[str]) -> bool:
+    # In the whole text too: another rule may have taken the cue, "1200-195 Lisboa\nHandy".
+    return any(_PHONE_CUE.search(_said_before(t, match)) for t in (text, whole))
 
 
-def _is_spoken_phone(text: str, match: re.Match[str]) -> bool:
+def _said_before(text: str, match: re.Match[str]) -> str:
+    """Without what is taken already: the number in "Nummer, [Phone 1] zwei eins" would hide the cue."""
+    before = text[max(0, match.start() - TAKEN_BACK):match.start()]
+    return LABEL.sub("", before).replace(TAKEN, "")[-LOOK_BACK:]
+
+
+def _is_spoken_phone(text: str, whole: str, match: re.Match[str]) -> bool:
     words = len(re.findall(r"[^\W\d_]+", match.group()))
-    return words >= (PHONE_DIGITS_AFTER_CUE if _after_cue(text, match) else SPOKEN_DIGITS)
+    return words >= (PHONE_DIGITS_AFTER_CUE if _after_cue(text, whole, match) else SPOKEN_DIGITS)
 
 
-def _fold_beside_phone(text: str) -> str:
-    """Digits left right beside a phone label belong to it: "[Phone 1]–7890"."""
-    parts, done = [], 0
-    for label in _PHONE_LABEL.finditer(text):
-        start, end = label.span()
-        window = max(done, start - BESIDE_PHONE)
-        before = _DIGITS_BEFORE.search(text, window, start)
-        after = _DIGITS_AFTER.match(text, end, min(len(text), end + BESIDE_PHONE))
-        parts += [text[done:before.start() if before else start], label.group()]
-        done = after.end() if after else end
-    return "".join(parts) + text[done:]
-
-
-def _is_mixed_phone(text: str, match: re.Match[str]) -> bool:
+def _is_mixed_phone(text: str, whole: str, match: re.Match[str]) -> bool:
     found = match.group()
     words = len(_DIGIT_WORD.findall(found))
     groups = re.findall(r"\d+", found)
     if not words or not groups or _CURRENCY.match(text, match.end()):
         return False  # one kind only: the rules below
     digits = words + sum(map(len, groups))
-    return digits >= (PHONE_DIGITS_AFTER_CUE if _after_cue(text, match) else PHONE_DIGITS)
+    return digits >= (PHONE_DIGITS_AFTER_CUE if _after_cue(text, whole, match) else PHONE_DIGITS)
 
 
-def _is_phone(text: str, match: re.Match[str]) -> bool:
+def _is_phone(text: str, whole: str, match: re.Match[str]) -> bool:
     found = match.group()
     digits = sum(c.isdigit() for c in found)
-    cue = _after_cue(text, match)
+    cue = _after_cue(text, whole, match)
     if _DATE.fullmatch(found) or _CURRENCY.match(text, match.end()):
         return False
     if _YEAR.fullmatch(found):  # "das Jahr 2028", but "Telefon Nr. 2028", "termina em 2028"
-        before = text[max(0, match.start() - LOOK_BACK):match.start()]
-        return _YEAR_WORD.search(before) is None and _after_cue(text, match)
+        before = _said_before(whole, match)
+        return cue and (_YEAR_WORD.search(before) is None or _OWN_NUMBER.search(before) is not None)
     if _AMOUNT.fullmatch(found):
         return digits >= PHONE_DIGITS_WITH_DOTS and (cue or found[0] in "29")  # as in Portugal
     return digits >= (PHONE_DIGITS_AFTER_CUE if cue else PHONE_DIGITS)
@@ -239,13 +243,6 @@ monday tuesday wednesday thursday friday saturday sunday montag dienstag mittwoc
 samstag sonntag segunda terça quarta quinta sexta sábado domingo
 """.split())
 
-# The surname after "last name", "Nachname", "apelido": "Last name first, Fairfax, Claire."
-_SURNAME_CUE = re.compile(rf"\b(?:last name|surname|family name|nachname|familienname|zuname|apelido|sobrenome|"
-                          rf"apellido)s?\b(?:\s*(?:first|is|ist|lautet|é|primeiro|please|bitte|[:,–-]))*\s*"
-                          rf"(?!(?:first|is|ist|lautet|é|primeiro|please|bitte)\b)"
-                          rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NAME_WORD}(?:\s+{_NAME_WORD})?)(?=\s*(?:[,.;!?]|$))",
-                          re.IGNORECASE)
-
 # For whom something is: "aos cuidados de Pereira", "zu Händen von Frau Koch", "c/o Mason".
 _CARE_OF = re.compile(rf"(?i:\b(?:aos cuidados d[aeo]s?|ao cuidado d[aeo]s?|zu h(?:ä|ae)nden(?: von)?|z\.\s?hd\.?|"
                       rf"care of|c/o|attn\.?|attention|à atenção d[aeo]s?)\s+)"
@@ -255,6 +252,13 @@ _CARE_OF = re.compile(rf"(?i:\b(?:aos cuidados d[aeo]s?|ao cuidado d[aeo]s?|zu h
 # misheard just before a correction: "I heard Night." The name ends with the clause.
 _NAME_END = r"(?=\s*(?:[,.;:!?]|$|\s(?:and|und|e|from|aus|here|hier|aqui|speaking|am apparat)\b))"
 _NAME_WORDS = rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NAME_WORD}(?:\s+{_NAME_WORD}){{0,2}}){_NAME_END}"
+# The surname after "last name", "Nachname", "apelido": "Last name first, Fairfax, Claire."
+_CUE = (r"\b(?:last name|surname|family name|nachname|familienname|zuname|apelido|sobrenome|apellido)s?\b"
+        r"(?:\s*(?:(?:first|is|ist|lautet|é|primeiro|please|bitte)\b|[:,–-])){0,6}\s*")
+_SURNAME_CUE = re.compile(rf"{_CUE}(?!(?:first|is|ist|lautet|é|primeiro|please|bitte)\b)"
+                          rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NAME_WORD}(?:\s+{_NAME_WORD})?){_NAME_END}",
+                          re.IGNORECASE)
+_AFTER_CUE = re.compile(rf"{_CUE}$", re.IGNORECASE)
 _INTRODUCED = re.compile(rf"(?i:\b(?:my name is|my name's|my surname is|mein name ist|ich heiße|mein nachname ist|"
                          rf"o meu nome é|chamo-me|me chamo|o meu apelido é|your name was|dein name war|ihr name war|"
                          rf"o seu nome era|o teu nome era)\s+){_NAME_WORDS}")
@@ -317,9 +321,10 @@ def _has_capitals(text: str) -> bool:
 def with_capitals(text: str) -> str:
     """For a text without any capital letters, as some speech models write it: every word
     with one, since names and streets are known by them. Any other text as it is."""
-    said = LABEL.sub("", text)
-    if said != said.lower():
-        return text
+    return text if _has_capitals(text) else _capitalized(text)
+
+
+def _capitalized(text: str) -> str:
     return "".join(c.upper() if (i == 0 or not (text[i - 1].isalnum() or _inside_word(text, i - 1)))
                    and len(c.upper()) == 1 else c
                    for i, c in enumerate(text))
@@ -330,35 +335,91 @@ def _inside_word(text: str, i: int) -> bool:
     return text[i] in "'’" and i > 0 and text[i - 1].isalnum()
 
 
-def _known_by_capitals(kind: str, pattern: re.Pattern[str], text: str,
-                       replacements: Replacements) -> str:
-    done, parts = 0, []
-    # It has the same length, so places in it are places in the text.
-    for match in pattern.finditer(with_capitals(text)):
-        group = "address" if "address" in pattern.groupindex else 0  # what is around it stays
-        start, end = match.span(group)
+def _places(pattern: re.Pattern[str], accept: Callable[[str, str, re.Match[str]], bool] | None = None) -> _Finder:
+    group = "address" if "address" in pattern.groupindex else 0  # what is around it stays
+    return lambda text, whole: [m.span(group) for m in pattern.finditer(text)
+                                if accept is None or accept(text, whole, m)]
+
+
+# In this order: "look at www.example.com" is no email address, and the name in
+# "mueller at example.com" must go together with what follows.
+_WRITTEN_RULES = (("Email", _places(_WRITTEN_EMAIL)), ("Link", _places(_WEB_ADDRESS)),
+                  ("Email", _places(_SPOKEN_EMAIL)), ("Email", _places(_SPOKEN_DOMAIN)),
+                  ("Link", _places(_LINK)), ("Email", _places(_RARER_DOMAIN)))
+_OTHER_RULES = (("Email", _places(_LETTERS_EMAIL)), ("Email", _places(_LETTERS_DOMAIN)),
+                *(("Address", _places(p)) for p in _ADDRESSES),
+                ("Phone", _places(_NUMBER, _is_phone)), ("Phone", _places(_MIXED_NUMBER, _is_mixed_phone)),
+                *(("Spelling", _places(p)) for p in _SPELLED),
+                ("Phone", _places(_SPOKEN_NUMBER, _is_spoken_phone)))
+
+
+def _contacts(text: str, replacements: Replacements) -> str:
+    """Every rule only adds to what the ones before it took. One that ran first and cut a
+    piece out of a phone number must not leave the rest of it standing."""
+    rest, taken = text, []  # rest: the text with TAKEN for every character already taken
+    for kind, find in _WRITTEN_RULES:
+        rest = _take(rest, kind, find(rest, text), taken)
+    # Streets and spelled names are known by their capitals. The length is the same, so places
+    # in the one text are places in the other.
+    whole = text if _has_capitals(rest.replace(TAKEN, "")) else _capitalized(text)
+    rest = _take(whole, "", [(start, end) for start, end, _ in taken], [])
+    for kind, find in _OTHER_RULES:
+        cut = [(start, end) for start, end in find(whole, whole) if _is_cut(rest[start:end])]
+        rest = _take(rest, kind, find(rest, whole) + cut, taken)
+    # Up to three words before the number, so only what is left: "Ich wohne in der [Address 1]".
+    rest = _take(rest, "Address", _places(_BEFORE_POSTAL_CODE)(rest, whole), taken)
+    parts, done = [], 0
+    for start, end, kind in _with_digits_beside(rest, _joined(taken)):
         parts += [text[done:start], replacements.label(kind, text[start:end])]
         done = end
     return "".join(parts) + text[done:]
 
 
-def _contacts(text: str, replacements: Replacements) -> str:
-    # In this order: "look at www.example.com" is no email address, and the name in
-    # "mueller at example.com" must go together with what follows.
-    for kind, pattern in (("Email", _WRITTEN_EMAIL), ("Link", _WEB_ADDRESS),
-                          ("Email", _SPOKEN_EMAIL), ("Email", _SPOKEN_DOMAIN), ("Link", _LINK)):
-        text = pattern.sub(lambda m: replacements.label(kind, m.group()), text)
-    for pattern in _ADDRESSES:
-        text = _known_by_capitals("Address", pattern, text, replacements)
-    text = _MIXED_NUMBER.sub(lambda m: replacements.label("Phone", m.group())
-                             if _is_mixed_phone(text, m) else m.group(), text)
-    text = _NUMBER.sub(lambda m: replacements.label("Phone", m.group())
-                       if _is_phone(text, m) else m.group(), text)
-    text = _fold_beside_phone(text)
-    for pattern in _SPELLED:
-        text = _known_by_capitals("Spelling", pattern, text, replacements)
-    return _SPOKEN_NUMBER.sub(lambda m: replacements.label("Phone", m.group())
-                              if _is_spoken_phone(text, m) else m.group(), text)
+def _take(rest: str, kind: str, found: list[tuple[int, int]], taken: list[_Detail]) -> str:
+    parts, done = [], 0
+    for start, end in _merged(found):
+        parts += [rest[done:start], TAKEN * (end - start)]
+        done = end
+    taken += [(start, end, kind) for start, end in found]
+    return "".join(parts) + rest[done:]
+
+
+def _is_cut(rest: str) -> bool:
+    """Whether a part of it is taken and a part with letters or digits is not."""
+    return TAKEN in rest and any(c.isalnum() for c in rest)
+
+
+def _joined(taken: list[_Detail]) -> list[_Detail]:
+    """Details that overlap become one, called after the longest."""
+    result: list[_Detail] = []
+    longest = 0
+    for start, end, kind in sorted(taken, key=lambda detail: (detail[0], -detail[1])):
+        if result and start < result[-1][1]:
+            first, last, known = result[-1]
+            result[-1] = first, max(last, end), kind if end - start > longest else known
+            longest = max(longest, end - start)
+        else:
+            result.append((start, end, kind))
+            longest = end - start
+    return result
+
+
+def _with_digits_beside(rest: str, details: list[_Detail]) -> list[_Detail]:
+    """Phone numbers with the digits left right beside them: "0171 5551234–42"."""
+    runs = [m.span() for m in _DIGITS.finditer(rest)]
+    result, i = [], 0
+    for start, end, kind in details:
+        while i < len(runs) and runs[i][1] <= start:
+            i += 1
+        if kind == "Phone":
+            if i and _ONLY_GAP.fullmatch(rest, runs[i - 1][1], start):
+                start = runs[i - 1][0]
+            if i < len(runs) and _ONLY_GAP.fullmatch(rest, end, runs[i][0]):
+                end = runs[i][1]
+        if result and start < result[-1][1]:  # the digits between two numbers
+            start = result[-1][1]
+        result.append((start, end, kind))
+    return result
 
 
 @dataclass
@@ -407,6 +468,7 @@ class _People:
         cues = [m.span("name") for pattern in (_SURNAME_CUE, *((_MISHEARD,) if misheard else ()))
                 for m in pattern.finditer(line)]
         cues += [correction.span("name")] if correction else []
+        cues += [(a, b) for a, b in model if _AFTER_CUE.search(line, max(0, a - LOOK_BACK), a)]
         spans += cues
         spans += [m.span("name") for pattern in (_ADDRESSED, _ADDRESSED_SMALL, _CARE_OF, _INTRODUCED)
                   for m in pattern.finditer(line)]
@@ -463,13 +525,16 @@ class _People:
         """First name and surname of what the model found. Either can be empty."""
         titled = _TITLE.search(line, max(0, start - LOOK_BACK), start) is not None
         named = [w for w in line[start:end].split() if not _TITLE_WORD.fullmatch(w)]
+        if surname or not named:
+            # "My surname is Beck", "Close, it's Miles."; "Mr. Family" is a name, "Herr Doktor" is not
+            sure = named or [w for w in line[start:end].split() if w.casefold() in {"family", "família"}]
+            if sure:
+                return "", " ".join(sure)
         words = [w for w in named if w.strip(".,!?").casefold() not in _GREETINGS]
         if titled and not words:
             words = named  # "Herr Klar" is a name
         if not words:
             return line[start:end], ""  # only a title or a greeting
-        if surname:
-            return "", " ".join(words)  # "My surname is Beck", "Close, it's Miles."
         usual = [w for w in words if w.casefold() in FIRST_NAMES or w.casefold() in self.firsts]
         if len(words) == 1:
             word = words[0]
@@ -477,11 +542,15 @@ class _People:
             is_first = (word.casefold() in self.titled if titled
                         else bool(usual))
             return (word, "") if is_first else ("", word)
-        if not usual:
-            return "", " ".join(words)  # "Winkel Mann": no first name in it, so all of it goes
-        if words[0] not in usual and (titled or words[0].casefold() in _PARTICLES):
-            return "", " ".join(words)  # "Herr Nguyen Van Minh", "van der Berg"
-        first = words[0] if words[0] in usual or not usual else usual[0]  # "Müller Anna"
+        if words[0] in usual:
+            first = words[0]
+        else:
+            # "Müller Anna", but "Zuri Elmar" can be either way round, so all of it goes. So do
+            # "Winkel Mann", "Herr Nguyen Van Minh" and "van der Berg".
+            common = [w for w in words if w.casefold() in COMMON_FIRST_NAMES]
+            if not common or titled or words[0].casefold() in _PARTICLES:
+                return "", " ".join(words)
+            first = common[0]
         rest = list(words)
         rest.remove(first)
         if titled:

@@ -418,3 +418,68 @@ def test_a_label_does_not_make_small_letters_count_as_capitals() -> None:
 
 def test_a_year_named_as_one_stays() -> None:
     assert clean("O número do ano é 2028?") == "O número do ano é 2028?"
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    # Review of 2026-12-26: each of these was removed before this branch and came through on it.
+    # A word that is only sometimes a first name, after an unknown one: both go.
+    ("My name is Zuri Elmar.", ["Zuri Elmar"], "My name is [Person 1]."),
+    ("My name is Zuri Arnold.", ["Zuri Arnold"], "My name is [Person 1]."),
+    ("o meu nome é dinis miranda", ["dinis miranda"], "o meu nome é [Person 1]"),
+    # The sentence goes on after the surname.
+    ("My surname is Connor and I live here.", ["Connor"], "My surname is [Person 1] and I live here."),
+    ("mein nachname ist arnold und ich komme aus berlin", [], "mein nachname ist [Person 1] und ich komme aus berlin"),
+    ("O meu apelido é Berta e o meu nome é Pedro.", [], "O meu apelido é [Person 1] e o meu nome é Pedro."),
+    ("My surname is Grace by the way.", ["Grace"], "My surname is [Person 1] by the way."),
+    ("My surname is Good.", [], "My surname is [Person 1]."),
+    ("My surname is Family.", [], "My surname is [Person 1]."),
+    ("Mr. Family called.", [], "Mr. [Person 1] called."),
+    ("Ask Family about it.", ["Family"], "Ask [Person 1] about it."),
+    ("Um 15 Uhr\nFrau Dr. Seifert.", [], "Um 15 Uhr\nFrau Dr. [Person 1]."),
+    ("Herr Doktor, kommen Sie?", [], "Herr Doktor, kommen Sie?"),
+    # "ist" is one word, not "is" and a "t".
+    ("Nachname ist Meier. Herr Meier.", [], "Nachname ist [Person 1]. Herr [Person 1]."),
+    ("Nachname ist Klar.", [], "Nachname ist [Person 1]."),
+])
+def test_surnames_that_came_through_once(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+@pytest.mark.parametrize("text, gone", [
+    # A rule must not cut a piece out of another detail and leave the rest of it.
+    ("Am Handy 912 345 678", "912 345 678"),
+    ("one two three four five six\nGreen Park.", "one two five six"),
+    ("one two three ... four five six 7890123", "one two three 7890123"),
+    ("eins zwei drei ... vier fünf sechs 7890123", "eins zwei drei 7890123"),
+    ("123 456 7\nm at example dot org", "123 456 7 example"),
+    ("M-A-Y E R\nj at example dot org", "M-A-Y E R example"),
+    ("m-a-y e r\nj at example dot org", "m-a-y e r example"),
+    ("Email me at my work dot dev at example mail dot org", "work example mail"),
+    ("Look at the site dot dev.com/private", "dev com private"),
+    ("Look at our new dot me.com/alice", "com alice"),
+    ("1200-195 Lisboa\nHandy 9 3125", "9 3125"),
+    ("Ja, k l a r@example mail dot app", "k l a r example mail app"),
+    ("My extension last year was 2028.", "2028"), ("Die Durchwahl für dieses Jahr ist 2028.", "2028"),
+    ("An der Alten Deichtwiete 3.", "Alten Deichtwiete 3"), ("am alten holztwiete 7", "alten holztwiete 7"),
+    ("Am Roten Mühlengraben 3, 12345 Berlin", "Roten Mühlengraben 3 12345 Berlin"),
+    ("Am Alten Nordseedeich 3, 12345 Berlin", "Alten Nordseedeich 3 12345 Berlin"),
+])
+def test_a_detail_goes_as_a_whole(text: str, gone: str) -> None:
+    left = re.findall(r"\w+", re.sub(r"\[\w+ \d+\]", " ", clean(text)))
+    assert not set(re.findall(r"\w+", gone)) & set(left), left
+
+
+def test_what_is_left_beside_a_number_comes_back_with_it() -> None:
+    text = "Phone 5551234—123. Phone 5551234—456."
+    cleaned, replaced = deidentify(text, knows()())
+    assert cleaned == "Phone [Phone 1]. Phone [Phone 2]."
+    assert replaced.restore(cleaned) == text
+    assert clean("[Phone 1] 42") == "[Phone 1] 42"  # said or typed like that, nothing was taken
+    assert clean("1234567" + "—1" * 150) == "[Phone 1]"
+
+
+def test_a_surname_cue_and_a_long_word_stay_fast() -> None:
+    start = time.perf_counter()
+    clean("surname " + "is" * 8000 + " 1")
+    clean("surname " + "is " * 8000 + " 1")
+    assert time.perf_counter() - start < 3
