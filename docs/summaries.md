@@ -1,8 +1,9 @@
-# Summaries without surnames
+# Summaries, and the filter before them
 
 A summary is written by Claude (or a Hermes server), so for that the text of the
 conversation has to leave your computer. Before it does, names are shortened and
-contact details are taken out, on your computer. This is off until you switch it on.
+contact details are taken out, on your computer, as far as the filter finds them; it
+[misses some](#what-it-does-not-do). This is off until you switch it on.
 
 | Said | Sent |
 |---|---|
@@ -44,15 +45,27 @@ again or switch the summary off for that recording.
 
 ## Read it before it is sent
 
-The text is sent right after the transcription. To look at it first:
+The text is sent right after the transcription. To look at it first, leave the summary off.
+For a recording that is not confirmed yet, when everyone agreed:
 
 ```bash
 lca consent <job> --everyone-agreed --no-summary
 lca process <job>
-lca preview <job>           # prints what would be sent, and sends nothing
-lca summary <job> --on      # if you are content with it
-lca process <job>
+lca preview <job>           # prints the text that would be sent, and sends nothing
 ```
+
+(Already confirmed, but not processed yet? Then start with `lca summary <job> --off` instead
+of the first line; it leaves your answer and remark as they are.)
+
+**Stop here and read it.** If the preview failed, or shows something that must not go out, leave
+the summary off. If you are content with it:
+
+```bash
+lca summary <job> --on
+lca process <job>           # this sends it
+```
+
+The program adds one line with the recording's random ID above the text.
 
 The page has no such preview: untick the summary there, use `lca preview`, and then let it be
 written from the recording's own page.

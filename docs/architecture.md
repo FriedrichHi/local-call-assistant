@@ -109,8 +109,9 @@ api_key_env = "LCA_HERMES_API_KEY"
 ## Privacy
 
 Recording, transcription and note writing run on this machine by default, and
-audio never leaves it unless `[homeserver]` is enabled. Enabling analysis
-sends text only, and never as it was said. `integrations/analysis.py` is the one way
+audio never leaves it unless `[homeserver]` is enabled, or a device you signed in to the
+page plays it. Enabling analysis sends text only, and only after the filter ran, which can
+miss details. `integrations/analysis.py` is the one way
 to both services: it checks that this recording may be summarised, takes out surnames
 and contact details (`privacy/`), checks again, keeps a copy of the exact text
 (`analysis/<job>.sent.txt`) and of what was replaced (`<job>.replaced.json`), and

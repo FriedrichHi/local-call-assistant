@@ -19,11 +19,11 @@ Ask before you press Record, and again when someone joins later:
 
 If a service writes summaries for you (see [summaries](summaries.md)), say that too:
 
-> An AI service writes me a summary. My computer takes surnames and contact details out
-> of the text first, but it can miss some.
+> An AI service gets the text of our conversation to write me a summary. My computer takes
+> out surnames and contact details first, but it can miss some.
 
-> Eine Zusammenfassung schreibt mir ein KI-Dienst. Mein Computer nimmt vorher Nachnamen
-> und Kontaktdaten aus dem Text, kann aber welche übersehen.
+> Ein KI-Dienst bekommt den Text unseres Gesprächs und schreibt mir eine Zusammenfassung.
+> Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen.
 
 If someone says no, do not record.
 
@@ -88,9 +88,9 @@ Nothing about your calls, unless you switch it on:
   allowed it for. Surnames and contact details are taken out first, but some can be missed
   ([summaries](summaries.md)).
 - **`[homeserver]`** sends the whole recording file to a machine of yours, with everything in it,
-  also a picture track of a video file.
-- **The page on your phone** ([phone](phone.md)) shows the recordings, transcripts and summaries
-  to every device that you signed in.
+  also a picture track of a video file, and its checksum.
+- **The page on your phone** ([phone](phone.md)) shows the recordings with their file names, your
+  remarks, the transcripts and the summaries to every device that you signed in.
 
 See [architecture](architecture.md#privacy).
 

@@ -6,8 +6,8 @@ This program handles recordings of private conversations, so reports are welcome
 
 Please don't open a public issue for a security problem. Use
 [Report a vulnerability](https://github.com/FriedrichHi/local-call-assistant/security/advisories/new)
-on GitHub. The report stays private between you and the people who look after this
-repository, today one person. If that page doesn't open for you, open an issue
+on GitHub. The report stays private between you and the people with access to this
+repository's security reports. If that page doesn't open for you, open an issue
 that says only that you found a security problem, without any detail. In the report, say what you did, what happened, and which commit
 you used. **Never include a real recording, transcript or page key**; an invented one shows the
 problem just as well.

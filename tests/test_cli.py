@@ -60,17 +60,28 @@ def test_process_says_how_to_switch_transcription_on(
     assert "transcription reset to pending" in capsys.readouterr().out
 
 
-def test_a_confirmed_summary_says_that_it_is_sent_at_once(
-        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("confirmed_with", ["consent", "ingest"])
+def test_a_confirmed_summary_says_how_to_read_the_text_first(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], confirmed_with: str) -> None:
     source = tmp_path / "call.wav"
     source.write_bytes(b"RIFF fake")
-    home = ["--home", str(tmp_path / "home")]
-    assert main([*home, "ingest", "--min-age", "0", str(source)]) == 0
-    job = capsys.readouterr().out.split()[-1]
-    (tmp_path / "home" / "config.toml").write_text("[claude]\nenabled = true\n", encoding="utf-8")
-    assert main([*home, "consent", job, "--everyone-agreed"]) == 0
+    root = tmp_path / "my calls"
+    root.mkdir()
+    (root / "config.toml").write_text("[claude]\nenabled = true\n", encoding="utf-8")
+    home = ["--home", str(root)]
+    if confirmed_with == "ingest":
+        assert main([*home, "ingest", "--everyone-agreed", "--min-age", "0", str(source)]) == 0
+    else:
+        assert main([*home, "ingest", "--min-age", "0", str(source)]) == 0
+        job = capsys.readouterr().out.split()[-1]
+        assert main([*home, "consent", job, "--everyone-agreed"]) == 0
     out = capsys.readouterr().out
-    assert "right after the transcription" in out and "can be missed" in out and "--off" in out
+    assert "right after the transcription" in out and "can be missed" in out
+    [hint] = [shlex.split(line) for line in out.splitlines() if line.strip().startswith("lca ")]
+    [consent_file] = (root / "consent").glob("*.json")
+    assert json.loads(consent_file.read_text(encoding="utf-8"))["summary"] is True
+    assert main(hint[1:]) == 0  # as printed, for the same folder
+    assert json.loads(consent_file.read_text(encoding="utf-8"))["summary"] is False
 
 
 def test_ingest_explains_a_file_that_is_too_new(

@@ -75,7 +75,7 @@ def cmd_consent(config: Config, args: argparse.Namespace) -> int:
     spool = RecordingSpool(config.runtime_root)
     if args.state != ConsentState.WITHDRAWN:
         spool.confirm_consent(args.job, _confirmation(config, args))
-        _print_summary_choice(config, spool, args.job)
+        _print_summary_choice(config, spool, args.job, args.home)
         print(f"{args.job}: consent recorded ({args.state}); run 'lca process {args.job}'")
         return 0
     finished = spool.withdraw_consent(args.job, args.remark)
@@ -92,13 +92,19 @@ def _confirmation(config: Config, args: argparse.Namespace) -> Consent:
     return confirmed_now(ConsentState(args.state), args.remark, summary=summary)
 
 
-def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str) -> None:
+def _lca(home: str | None) -> str:
+    """How to call this program again for the same folder."""
+    return f'lca --home "{home}"' if home else "lca"
+
+
+def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str,
+                          home: str | None) -> None:
     consent = spool.consent.get(job_id)
     if config.summaries_by is None or consent is None:
         return
     print(f"{config.summaries_by} gets the text right after the transcription to write a summary; "
           "surnames and contact details are taken out first, but some can be missed. To read the "
-          f"text before it is sent, run 'lca summary {job_id} --off' now"
+          f"text before it is sent, run this now:\n        {_lca(home)} summary {job_id} --off"
           if consent.summary else "no summary is made of it")
 
 
@@ -186,7 +192,9 @@ def cmd_ingest(config: Config, args: argparse.Namespace) -> int:
     for result in results:
         suffix = f" -> {result.job_id}" if result.job_id else ""
         print(f"{result.outcome:<9} {result.path.name}{suffix}")
-    if any(result.outcome == "too-new" for result in results):
+        if args.command == "ingest" and args.state and result.outcome == "ingested":
+            _print_summary_choice(config, spool, result.job_id, args.home)
+    if min_age > 0 and any(result.outcome == "too-new" for result in results):
         print(TOO_NEW_MESSAGE)
     return 0
 
@@ -217,8 +225,7 @@ def cmd_process(config: Config, args: argparse.Namespace) -> int:
 
 def _why_not_transcribed(config: Config, job_id: str, home: str | None) -> str:
     """A skipped step stays skipped until it is reset, also after a change of the settings."""
-    lca = f'lca --home "{home}"' if home else "lca"
-    then = f"then run:\n        {lca} retry {job_id}\n        {lca} process {job_id}"
+    then = f"then run:\n        {_lca(home)} retry {job_id}\n        {_lca(home)} process {job_id}"
     if config.transcription.enabled:
         return f"    transcription was off before and is now switched on; {then}"
     return (f"    transcription is switched off; set enabled = true under [transcription] in\n"

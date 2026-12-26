@@ -42,8 +42,7 @@ here has been proven on many real ones.
 You need git and Python 3.11 to 3.14. On Debian and Ubuntu also
 `sudo apt install python3-venv`.
 
-**Linux** (macOS should be the same, but is untested, and the settings file has another
-place there)
+**Linux** (macOS should be the same, but is untested)
 
 ```bash
 git clone https://github.com/FriedrichHi/local-call-assistant.git
@@ -51,10 +50,6 @@ cd local-call-assistant
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[transcription]"
-
-# Transcription is off until you switch it on. This writes a new settings file:
-mkdir -p ~/.local/share/local-call-assistant
-printf '[transcription]\nenabled = true\nmodel = "small"\n' > ~/.local/share/local-call-assistant/config.toml
 ```
 
 **Windows** (PowerShell)
@@ -62,21 +57,28 @@ printf '[transcription]\nenabled = true\nmodel = "small"\n' > ~/.local/share/loc
 ```powershell
 git clone https://github.com/FriedrichHi/local-call-assistant.git
 cd local-call-assistant
-py -m venv .venv
-.venv\Scripts\Activate.ps1     # refused? run: Set-ExecutionPolicy -Scope Process RemoteSigned
+py -3.12 -m venv .venv            # or another version from 3.11 to 3.14
+.venv\Scripts\Activate.ps1
 pip install -e ".[transcription,recording]"
-
-# Transcription is off until you switch it on. This writes a new settings file:
-mkdir -Force "$env:LOCALAPPDATA\local-call-assistant" | Out-Null
-"[transcription]", "enabled = true", 'model = "small"' |
-  Set-Content -Encoding ascii "$env:LOCALAPPDATA\local-call-assistant\config.toml"
 ```
 
-The Windows commands were not run on a fresh computer yet; please say if one fails.
+If PowerShell refuses to activate, skip that line and write `.venv\Scripts\pip` and
+`.venv\Scripts\lca` instead of `pip` and `lca`. These commands were not run on a fresh Windows
+computer yet; please say if one fails.
 
-If you already have a settings file, edit it instead: both commands replace it. `lca status`
-prints where it is, also when you chose another folder. All settings are in
-[architecture](docs/architecture.md#configuration-configtoml).
+### Switch transcription on
+
+It is off until you do. `lca status` prints a line "config file" with the place of the settings
+file. The folder is there after that, the file isn't: create it with a text editor and write
+into it:
+
+```toml
+[transcription]
+enabled = true
+model = "small"
+```
+
+All settings are in [architecture](docs/architecture.md#configuration-configtoml).
 
 ## Try it
 
@@ -123,10 +125,10 @@ German. Following the law, contracts and workplace rules stays your responsibili
 | What | When | Where to |
 |---|---|---|
 | nothing about your calls | by default | |
-| the question whether the speech model is current, and downloads of models | when it transcribes; for summaries once more, for the model that finds names | huggingface.co |
+| the question whether the speech model is current, and downloads of models | when it transcribes; once more for a summary or its preview, for the model that finds names | huggingface.co |
 | the text, after a filter that takes out most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked; then right after the transcription | Claude, or your own Hermes server and the AI provider behind it |
 | the whole recording file | only if you switch on transcription on a second computer | that computer, over SSH |
-| recordings, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
+| recordings with file names and remarks, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
 
 **The text for a summary is not anonymous.** First names, companies and places stay, and the
 filter misses details: on invented calls made difficult on purpose, 58 of 196 surnames and

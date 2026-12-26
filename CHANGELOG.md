@@ -7,8 +7,8 @@ There are no releases yet; everything here is on the `main` branch as version 0.
 - `lca process` says what to do when transcription is switched off. Before, the recording stayed
   "skipped" without a word.
 - The page, the command line and the sentences to read out no longer promise that all surnames and
-  contact details are taken out before a summary; some can be missed. They also say that the text is
-  sent right after the transcription.
+  contact details are taken out before a summary; some can be missed. The page and the command line
+  also say that the text is sent right after the transcription.
 - `lca ingest` explains "too-new".
 - New introduction with pictures, a security policy, a guide for contributors, and a list of the
   licences of libraries and models.

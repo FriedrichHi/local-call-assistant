@@ -19,7 +19,7 @@ They are downloaded from Hugging Face to your computer and are not part of this 
 | Library | For | Licence |
 |---|---|---|
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with CTranslate2 | transcription | MIT |
-| [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause for its own code. Its ready-made packages contain FFmpeg with the video encoders x264 and x265, which are under the GPL |
+| [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause for its own code. The ready-made Linux package of version 18.1.1 contains FFmpeg with the video encoders x264 and x265, which are under the GPL |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name model | MIT |
 | [tokenizers](https://github.com/huggingface/tokenizers), [huggingface-hub](https://github.com/huggingface/huggingface_hub) | the name model and downloads | Apache-2.0 |
 | [NumPy](https://github.com/numpy/numpy) | audio and numbers | BSD-3-Clause and others |
@@ -27,7 +27,8 @@ They are downloaded from Hugging Face to your computer and are not part of this 
 | [nvidia-cublas-cu12](https://pypi.org/project/nvidia-cublas-cu12/) | graphics card on Windows, only with the `gpu` extra | NVIDIA's own, **not open source** |
 
 These bring more libraries along. Checked was what each Linux package says about its own code
-(Python 3.14). Ready-made packages can contain further system libraries with their own terms, for
+(Python 3.14; faster-whisper 1.2.1, CTranslate2 4.9.5, PyAV 18.1.1, ONNX Runtime 1.32.0,
+tokenizers 0.23.3, huggingface-hub 2.8.0, NumPy 2.5.5). Ready-made packages can contain further system libraries with their own terms, for
 example the GCC runtime; these were not all looked through.
 
 If you want to pass on a bundle with these files, such as an installer, go through the licences of
