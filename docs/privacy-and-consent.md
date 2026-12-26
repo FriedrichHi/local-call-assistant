@@ -99,3 +99,17 @@ huggingface.co. Before each transcription the program asks there whether its spe
 current, and downloads what is missing or new. The model that finds names is downloaded once and
 not asked about again. Like every website, that one sees your internet address. Once the models
 are there, setting the environment variable `HF_HUB_OFFLINE=1` stops this.
+
+**Usage data of the programs it uses**
+
+- **ONNX Runtime** by Microsoft finds speech in a recording, and names before a summary. By default
+  it sends usage data to Microsoft, with a random number that stays the same for your account on
+  this computer ([Microsoft's description](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md)).
+  This program switches that off with `ORT_DISABLE_TELEMETRY=1`, unless you have set that variable
+  yourself. Earlier versions, up to 26 December 2026, did not, so they sent it. What was in it was not
+  measured; nothing we know of suggests text or sound of a call. The number they left behind is in
+  a folder named `.onnxruntime`, on Linux in `~/.cache/Microsoft/DeveloperTools`; you can delete it.
+- **Claude**, if you switch summaries on, sends usage data about itself to Anthropic
+  ([its description](https://code.claude.com/docs/en/data-usage)). If you have set
+  `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `DISABLE_ERROR_REPORTING` or
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, that now also counts when this program calls Claude.

@@ -4,6 +4,10 @@ There are no releases yet; everything here is on the `main` branch as version 0.
 
 ## Unreleased
 
+- **No more usage data to Microsoft.** ONNX Runtime, a library used for every transcription, sends
+  it by default. The program now switches that off. What was in the data was not measured.
+- What you have switched off in Claude Code, such as `DISABLE_TELEMETRY`, also counts when this
+  program calls Claude.
 - `lca process` says what to do when transcription is switched off. Before, the recording stayed
   "skipped" without a word.
 - The page, the command line and the sentences to read out no longer promise that all surnames and
