@@ -1,67 +1,210 @@
 # Local Call Assistant
 
-A local-first call recorder and transcription pipeline for Windows, with Linux
-and macOS to follow.
+Turns a call into a transcript on your own computer, and into a short summary if you
+want one. It records nothing and processes nothing until you have confirmed that
+everyone agreed.
 
-The core guarantee is simple: **record locally first; process whenever possible**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.png">
+  <img src="docs/images/page-light.png" width="700" alt="The page: the question whether everyone has agreed, with no answer ticked and the start button switched off, and below it a list of recordings. One waits for consent, two have a transcript, one had its consent withdrawn.">
+</picture>
 
-## What works today
+*Invented recordings, and a simulated microphone. More [pictures](#more-pictures) below.*
 
-- A crash-safe local spool: every recording gets a manifest and a SHA-256
-  checksum, and a recording interrupted by a crash is recovered with its audio.
-- Ingest from an existing recorder's output folder, read-only and checksummed.
-- Optional local transcription with faster-whisper, GPU or CPU.
-- Optional transcription on a homeserver over SSH, as a secondary route.
-- Optional [summaries](docs/summaries.md) through the Claude Code CLI (your Claude
-  subscription) or a Hermes API server. Surnames and contact details are taken out of
-  the text on your computer first, and each recording can be left out. Off by default.
-- Draft notes written to an Obsidian inbox, never overwriting existing files.
-- Retry and recovery state visible per recording.
-- A [page](docs/page.md) on your own computer to add recordings, confirm consent
-  and read transcripts, also [from a phone](docs/phone.md) on your private network.
-- Consent per recording: without it nothing is recorded or processed, and it can
-  be withdrawn.
+## Is it for you?
 
-- Recording on Windows: microphone and computer sound together, from the same
-  page. New, and not yet tested on real calls; see [recording](docs/recording.md).
+**Probably, if** you want transcripts of your own calls, don't want to hand the audio to
+a service, and are fine with Python and a command line for the installation.
 
-You can also keep using another recorder and import its files; how to compare
-them is the [phase 0 test](docs/phase0-recorder-test.md).
+**Not yet, if** you need an installer, a recorder for macOS or Linux, names next to who
+said what, or something that has been proven on many real calls. It's a young project by
+one person, version 0.1.
 
-## Quick start
+## What works, and what is experimental
+
+"Works" means that it has automatic tests and was tried by hand with invented calls. Nothing
+here has been proven on many real ones.
+
+| | State |
+|---|---|
+| Add a sound or video file (wav, mp3, m4a, mp4, ogg, flac and others), transcribe it, read it on a local page | works on Linux; on Windows only the command line was tried |
+| Consent for each recording: held without it, can be withdrawn, can be deleted | works |
+| [Transcription](docs/transcription.md) with Whisper, on the processor or an NVIDIA graphics card | works |
+| **[Recording on Windows](docs/recording.md)**, microphone and computer sound together | **experimental**: tested with simulated devices only, not yet on real calls |
+| [Summaries](docs/summaries.md) by Claude, after a filter for surnames and contact details | works, off by default; the filter **misses some**, see below |
+| [Use from a phone](docs/phone.md) over a private network | tested in a browser at phone size, not on a real phone |
+| [Transcription on a second computer](docs/homeserver.md) of yours, over SSH | works, off by default |
+| Draft notes in an [Obsidian](https://obsidian.md) folder | works, off by default |
+| macOS | never tested; there is no recorder for it |
+
+## Install
+
+You need git and Python 3.11 to 3.14. On Debian and Ubuntu also
+`sudo apt install python3-venv`.
+
+**Linux** (macOS should be the same, but is untested)
 
 ```bash
+git clone https://github.com/FriedrichHi/local-call-assistant.git
+cd local-call-assistant
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[transcription]"
+```
+
+**Windows** (PowerShell)
+
+```powershell
+git clone https://github.com/FriedrichHi/local-call-assistant.git
+cd local-call-assistant
+py -3.12 -m venv .venv            # or another version from 3.11 to 3.14
+.venv\Scripts\Activate.ps1
 pip install -e ".[transcription,recording]"
-lca ingest-dir "<recorder output folder>" --recursive
-lca status                              # shows the job IDs, held until consent
-lca consent <job> --everyone-agreed     # only if everyone did
+```
+
+If PowerShell refuses to activate, skip that line and write `.venv\Scripts\pip` and
+`.venv\Scripts\lca` instead of `pip` and `lca`. These commands were not run on a fresh Windows
+computer yet; please say if one fails.
+
+### Switch transcription on
+
+It is off until you do. `lca status` prints a line "config file" with the place of the settings
+file. The folder is there after that, the file isn't: create it with a text editor and write
+into it:
+
+```toml
+[transcription]
+enabled = true
+model = "small"
+```
+
+All settings are in [architecture](docs/architecture.md#configuration-configtoml).
+
+## Try it
+
+Start with a voice memo of your own, so that nobody has to be asked:
+
+```bash
+lca ingest --only-me --min-age 0 "voice memo.wav"
+lca process          # the first time this downloads the speech model, about 0.5 GB
+lca serve            # opens the page: play it, read the transcript, delete it
+```
+
+For a call from another recorder, ask first, then:
+
+```bash
+lca ingest "call.wav"                   # stored, and held until you confirm
+lca status                              # shows its ID
+lca consent <ID> --everyone-agreed      # only if everyone did
 lca process
 ```
 
-See [privacy and consent](docs/privacy-and-consent.md) first. See [architecture](docs/architecture.md) for the configuration file, runtime
-folder and guarantees, [transcription](docs/transcription.md) for GPU setup,
-and [homeserver](docs/homeserver.md) for transcribing on another machine.
+Or do all of it on the page. On Windows the page also has a
+[record button](docs/recording.md); do the two checks described there before you rely on it.
 
-Or run `lca serve` and do all of this on a page.
+## Consent
 
-## Development
+Recording people without their agreement is a crime in some countries. The program can't
+know whether they really agreed, so it does what a program can do:
 
-```bash
-pip install -e ".[test]"
-pytest
-```
+- It asks for every recording, with nothing ticked beforehand. No setting turns that off.
+- Without a yes, no recording starts, and an added file is only stored.
+- Consent can be withdrawn. The program then removes its transcript and summary and doesn't
+  process the recording any more. You can still play it until you delete it.
+- A summary by an AI service is a separate choice for each recording. Once you have switched such
+  a service on, that choice starts as yes; untick it, or add `--no-summary`.
+- The answer, its time and your remark are kept with the recording.
 
-## Privacy and consent
+What it can't undo: a finished note in Obsidian (it holds the whole transcript), the original
+file you added, your backups, and text that was already sent. [Privacy and
+consent](docs/privacy-and-consent.md) says more, and has sentences to read out in English and
+German. Following the law, contracts and workplace rules stays your responsibility.
 
-This project is for lawful, disclosed recording. Ask everyone first: the program
-refuses to record or process anything until you confirm that they agreed, but it
-cannot check that, and complying with the law, contracts, workplace policy and
-platform rules stays your responsibility. See
-[privacy and consent](docs/privacy-and-consent.md). Recordings, transcripts and notes stay on
-your machine unless you enable summaries, which send the text (never audio, and
-without surnames and contact details) to the service you choose, or homeserver transcription, which sends the
-audio over SSH to a machine you configure.
+## What leaves your computer
+
+| What | When | Where to |
+|---|---|---|
+| nothing about your calls | by default | |
+| the question whether the speech model is current, and downloads of models | when it transcribes; once more for a summary or its preview, for the model that finds names | huggingface.co |
+| the text, after a filter that takes out most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked; then right after the transcription | Claude, or your own Hermes server and the AI provider behind it |
+| the whole recording file | only if you switch on transcription on a second computer | that computer, over SSH |
+| recordings with file names and remarks, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
+
+**The text for a summary is not anonymous.** First names, companies and places stay, and the
+filter misses details: on invented calls made difficult on purpose, 58 of 196 surnames and
+contact details got through ([measured](https://github.com/FriedrichHi/local-call-assistant/pull/11)
+on 23 December 2026). To read the text **before** it is sent, leave the summary off at first:
+[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, nothing is sent.
+
+The program doesn't encrypt its files. Use disk encryption.
+
+## Compared with a cloud note taker
+
+Services differ. The middle column describes a common kind, not every one; check yours.
+
+| | Often, in the cloud | This program |
+|---|---|---|
+| Where the audio goes | to the provider | stays with you, unless you set up a second computer or a phone |
+| Who transcribes | the provider | your computer, so speed depends on it |
+| In the call | joins as a visible guest | records what your computer plays; the others see nothing, so **you** have to tell them |
+| Who said what | yes | no |
+| Setting up | an account | Python and a command line |
+| Teams, calendar, search across calls | yes | no |
+| Cost | a subscription | free; summaries need a Claude subscription or a Hermes server |
+
+## More pictures
+
+<details>
+<summary>A finished call, with the summary and the exact text that Claude was given</summary>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/call-dark.png">
+  <img src="docs/images/call-light.png" width="700" alt="An invented call: the summary, below it the text Claude was given with placeholders for a surname and a phone number, the full transcript and the consent.">
+</picture>
+</details>
+
+<details>
+<summary>While it records (simulated sound devices)</summary>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/recording-dark.png">
+  <img src="docs/images/recording-light.png" width="700" alt="A red bar with a running clock, a level for each side, and the buttons Pause and Stop and save.">
+</picture>
+</details>
+
+<details>
+<summary>At phone size</summary>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-page-dark.png">
+  <img src="docs/images/phone-page-light.png" width="260" alt="The list of recordings at phone size.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-consent-dark.png">
+  <img src="docs/images/phone-consent-light.png" width="260" alt="The consent question for one recording at phone size.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-call-dark.png">
+  <img src="docs/images/phone-call-light.png" width="260" alt="A finished call at phone size.">
+</picture>
+</details>
+
+## Guides
+
+[The page](docs/page.md) ·
+[Recording on Windows](docs/recording.md) ·
+[Transcription and graphics cards](docs/transcription.md) ·
+[Summaries](docs/summaries.md) ·
+[Phone](docs/phone.md) ·
+[Second computer](docs/homeserver.md) ·
+[Privacy and consent](docs/privacy-and-consent.md) ·
+[How it's built](docs/architecture.md)
+
+## Taking part
+
+[Contributing](CONTRIBUTING.md) · [Reporting a security problem](SECURITY.md) ·
+[Changes](CHANGELOG.md)
+
+Please never attach a real recording or transcript to an issue.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The libraries and models it downloads have
+[their own licences](docs/third-party.md).
