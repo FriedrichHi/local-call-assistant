@@ -163,9 +163,9 @@ def test_placeholders_are_not_taken_for_names() -> None:
 
 @pytest.mark.parametrize("piece", ["Meine Nummer ist 12 34, ", "a.b-c", "Anna Berta ", "1.2.3.", "x"])
 def test_a_very_long_text_is_cleaned_in_reasonable_time(piece: str) -> None:
-    begun = time.monotonic()
+    begun = time.process_time()
     clean(piece * (200_000 // len(piece)))
-    assert time.monotonic() - begun < 20  # it took minutes when patterns looked back without bounds
+    assert time.process_time() - begun < 20  # it took minutes when patterns looked back without bounds
 
 
 # ----- the model ------------------------------------------------------------------------
@@ -351,9 +351,9 @@ def test_a_particle_goes_with_its_surname() -> None:
                                   "1" * 5000 + "x", "1" * 5000 + " Telefon 0171 5551234", "1 " * 4000 + "euros",
                                   "Acme Ltd. " * 4000, "A-" * 80 + "x", "My surname is Müller. " * 4000])
 def test_long_runs_of_letters_and_digits_stay_fast(text: str) -> None:
-    start = time.perf_counter()
+    start = time.process_time()
     clean(text)
-    assert time.perf_counter() - start < 3  # 7 s before the letter run was bounded
+    assert time.process_time() - start < 3  # 7 s before the letter run was bounded
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -403,9 +403,9 @@ def test_a_surname_after_a_cue_even_if_it_is_a_first_name(text: str, names: list
 
 def test_many_names_in_one_line_stay_fast() -> None:
     text = "Anna Müller sagt ja. " * 2000
-    start = time.perf_counter()
+    start = time.process_time()
     assert "Müller" not in clean(text, "Anna Müller")
-    assert time.perf_counter() - start < 6  # 3.4 s for _spans alone when it searched the whole line
+    assert time.process_time() - start < 6  # 3.4 s for _spans alone when it searched the whole line
 
 
 def test_a_label_does_not_make_small_letters_count_as_capitals() -> None:
@@ -479,10 +479,10 @@ def test_what_is_left_beside_a_number_comes_back_with_it() -> None:
 
 
 def test_a_surname_cue_and_a_long_word_stay_fast() -> None:
-    start = time.perf_counter()
+    start = time.process_time()
     clean("surname " + "is" * 8000 + " 1")
     clean("surname " + "is " * 8000 + " 1")
-    assert time.perf_counter() - start < 3
+    assert time.process_time() - start < 3
 
 
 @pytest.mark.parametrize("text, names, expected", [
@@ -514,9 +514,9 @@ def test_a_name_after_an_apostrophe_has_its_capital_for_the_model() -> None:
 
 
 def test_many_different_surnames_stay_fast() -> None:
-    start = time.perf_counter()
+    start = time.process_time()
     assert "Winter" not in clean("\n".join(f"Surname: Winter{i}." for i in range(2000)))
-    assert time.perf_counter() - start < 4  # 11 s when every line built its own expression
+    assert time.process_time() - start < 4  # 11 s when every line built its own expression
 
 
 @pytest.mark.parametrize("text, names, expected", [
