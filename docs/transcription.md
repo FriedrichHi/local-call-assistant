@@ -12,7 +12,13 @@ enabled = true
 model = "small"
 ```
 
-The model is downloaded from Hugging Face on first use and cached locally.
+The model is downloaded from Hugging Face on first use and cached locally. Later runs
+only ask there whether it is still current; `HF_HUB_OFFLINE=1` in the environment stops
+that too.
+
+A recording that was processed while transcription was switched off stays "skipped". After
+switching it on, run `lca retry <job>` and `lca process <job>`.
+
 Transcription only reads the spooled audio; transcripts go to `transcripts/`
 as JSON (timestamped segments) and plain text.
 

@@ -81,7 +81,13 @@ Neither can undo everything:
 
 ## What leaves this machine
 
-Nothing, unless you switch it on: `[claude]` or `[hermes]` sends the text without
+Nothing about your calls, unless you switch it on: `[claude]` or `[hermes]` sends the text without
 surnames and contact details, and only for recordings you allowed it for
 ([summaries](summaries.md)); `[homeserver]` sends the audio to a machine of yours. See
 [architecture](architecture.md#privacy).
+
+There is one more connection, without any content of a call. Before each transcription the
+program asks huggingface.co whether its speech model is current, and it downloads the model
+the first time. Like every website, that one sees your internet address. Once the model
+is there, setting the environment variable `HF_HUB_OFFLINE=1` stops this. The model that finds names is
+downloaded once and not asked about again.

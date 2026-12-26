@@ -34,3 +34,30 @@ def test_unknown_job_is_reported_not_raised(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--home", str(tmp_path), "retry", "nope"]) == 2
     assert "unknown job" in capsys.readouterr().err
+
+
+def test_process_says_how_to_switch_transcription_on(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = tmp_path / "call.wav"
+    source.write_bytes(b"RIFF fake")
+    home = tmp_path / "home"
+    assert main(["--home", str(home), "ingest", "--only-me", "--min-age", "0", str(source)]) == 0
+    capsys.readouterr()
+    for _ in range(2):  # a skipped step stays skipped, so the hint has to come every time
+        assert main(["--home", str(home), "process"]) == 0
+        out = capsys.readouterr().out
+        assert "transcription is switched off" in out
+        assert str(home / "config.toml") in out and "lca retry" in out
+    (home / "config.toml").write_text("[transcription]\nenabled = true\n", encoding="utf-8")
+    assert main(["--home", str(home), "process"]) == 0
+    out = capsys.readouterr().out
+    assert "now switched on" in out and "lca retry" in out
+
+
+def test_ingest_explains_a_file_that_is_too_new(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = tmp_path / "call.wav"
+    source.write_bytes(b"RIFF fake")
+    assert main(["--home", str(tmp_path / "home"), "ingest", str(source)]) == 0
+    out = capsys.readouterr().out
+    assert "too-new" in out and "--min-age 0" in out

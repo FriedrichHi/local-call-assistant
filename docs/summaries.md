@@ -68,7 +68,12 @@ stays as it is. Withdrawing consent and deleting remove the same files.
 people could still recognise them from what is said. Do not send a conversation that
 must not be read by others; untick the box for it.
 
-- **It misses things now and then.** Measured on 2026-12-12 with made-up sentences and
+- **It misses things.** On 2026-12-23, invented conversations that were made difficult on
+  purpose and not used to write the rules were run through it: 58 of 196 surnames and
+  contact details got through in part or whole (29.6 percent), among them 22 of 56
+  surnames, 16 of 44 phone numbers and 14 of 48 email addresses. They cannot say
+  how often a real call leaks, but do not expect a clean text.
+- **An earlier, easier check** on 2026-12-12 used made-up sentences and
   conversations in German, English and Portuguese: each time a new text was tried for
   the first time, 9 of 164 surnames and contact details got through, about one in
   eighteen. After the rules were improved, 3 of 210 in all texts still do, among them

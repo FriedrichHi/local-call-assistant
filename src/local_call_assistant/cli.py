@@ -185,6 +185,8 @@ def cmd_ingest(config: Config, args: argparse.Namespace) -> int:
     for result in results:
         suffix = f" -> {result.job_id}" if result.job_id else ""
         print(f"{result.outcome:<9} {result.path.name}{suffix}")
+    if any(result.outcome == "too-new" for result in results):
+        print(TOO_NEW_MESSAGE)
     return 0
 
 
@@ -207,7 +209,19 @@ def cmd_process(config: Config, args: argparse.Namespace) -> int:
         summary = {name: str(manifest.stage(name).status) for name in STAGE_ORDER}
         failed |= "failed" in summary.values()
         print(f"{job_id}  " + " ".join(f"{k}={v}" for k, v in summary.items()))
+        if manifest.stage("transcription").status is StageStatus.SKIPPED:
+            print(_why_not_transcribed(config, job_id))
     return 1 if failed else 0
+
+
+def _why_not_transcribed(config: Config, job_id: str) -> str:
+    """A skipped step stays skipped until it is reset, also after a change of the settings."""
+    then = f"run 'lca retry {job_id}' and 'lca process {job_id}'"
+    if config.transcription.enabled:
+        return f"    transcription was off before and is now switched on; {then}"
+    return ("    transcription is switched off; write these two lines into "
+            f"{config_path(config.runtime_root)}, then {then}:\n"
+            "        [transcription]\n        enabled = true")
 
 
 def _why_held(spool: RecordingSpool, job_id: str) -> str:
@@ -298,6 +312,8 @@ def _add_consent_options(command: argparse.ArgumentParser, *, required: bool):
 NOT_CONFIRMED = "not-confirmed"
 HELD_MESSAGE = ("consent is not confirmed; if everyone agreed, run "
                 "'lca consent <job> --everyone-agreed'")
+TOO_NEW_MESSAGE = ("too-new: changed a moment ago, so a recorder may still be writing it; "
+                   "wait a minute, or add --min-age 0 if the file is finished")
 UNFINISHED_MESSAGE = ("not everything could be removed yet: it is still being worked on, or a file "
                       "is open in another program. Run 'lca recover' afterwards to finish")
 SERVER_COMMAND = "transcribe-stdin"
