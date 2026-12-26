@@ -19,10 +19,11 @@ Changelog = "https://github.com/FriedrichHi/local-call-assistant/blob/main/CHANG
 [project.optional-dependencies]
 test = ["pytest>=8"]
 # av 19 removed the open() argument faster-whisper 1.2 passes (metadata_errors).
-transcription = ["faster-whisper>=1.2,<2", "av>=11,<19"]
+# onnxruntime from 1.31: before that, its usage data can't be switched off on Windows (__init__.py).
+transcription = ["faster-whisper>=1.2,<2", "av>=11,<19", "onnxruntime>=1.31,<2"]
 # Taking names out of the text before a summary is written. transcription brings the
 # same libraries along.
-summaries = ["onnxruntime>=1.16,<2", "tokenizers>=0.15,<1", "huggingface-hub>=0.21", "numpy>=1.24"]
+summaries = ["onnxruntime>=1.31,<2", "tokenizers>=0.15,<1", "huggingface-hub>=0.21", "numpy>=1.24"]
 # Recording microphone and computer sound on the page (Windows).
 recording = ["pyaudiowpatch>=0.2.12.8,<0.3; sys_platform == 'win32'", "numpy>=1.26", "av>=11,<19"]
 # NVIDIA cuBLAS for GPU transcription on Windows (CTranslate2 bundles cuDNN).

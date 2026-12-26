@@ -9,7 +9,9 @@ import pytest
 
 
 def _run(code: str, home: Path, **extra: str) -> str:
-    environment = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"}
+    # Only the basics: with "CI" or "GITHUB_ACTIONS" the library stays silent by itself.
+    basics = ("PATH", "PYTHONPATH", "SYSTEMROOT", "TEMP", "TMP")
+    environment = {k: os.environ[k] for k in basics if k in os.environ}
     environment |= {"HOME": str(home), "XDG_CACHE_HOME": str(home / "cache"), "LOCALAPPDATA": str(home)} | extra
     return subprocess.run([sys.executable, "-c", code], env=environment, check=True,
                           capture_output=True, text=True, timeout=60).stdout.strip()

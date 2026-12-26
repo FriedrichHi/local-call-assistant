@@ -103,13 +103,19 @@ are there, setting the environment variable `HF_HUB_OFFLINE=1` stops this.
 **Usage data of the programs it uses**
 
 - **ONNX Runtime** by Microsoft finds speech in a recording, and names before a summary. By default
-  it sends usage data to Microsoft, with a random number that stays the same for your account on
-  this computer ([Microsoft's description](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md)).
+  it sends usage data to Microsoft, with a number derived from a random one that it keeps on this
+  computer ([Microsoft's description](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md)).
   This program switches that off with `ORT_DISABLE_TELEMETRY=1`, unless you have set that variable
-  yourself. Earlier versions, up to 26 December 2026, did not, so they sent it. What was in it was not
-  measured; nothing we know of suggests text or sound of a call. The number they left behind is in
-  a folder named `.onnxruntime`, on Linux in `~/.cache/Microsoft/DeveloperTools`; you can delete it.
+  yourself. Earlier versions, up to 26 December 2026, did not. What they sent was not measured;
+  nothing we know of suggests text or sound of a call.
+  - To update, run the `pip install` command from the introduction again. On Windows that matters:
+    versions of the library before 1.31 can't be switched off this way. A second computer that
+    transcribes for you needs the update too.
+  - What the library left behind is in a folder named `.onnxruntime`, on Linux in
+    `~/.cache/Microsoft/DeveloperTools`. You can delete it.
 - **Claude**, if you switch summaries on, sends usage data about itself to Anthropic
-  ([its description](https://code.claude.com/docs/en/data-usage)). If you have set
-  `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `DISABLE_ERROR_REPORTING` or
-  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, that now also counts when this program calls Claude.
+  ([its description](https://code.claude.com/docs/en/data-usage)). To switch that off, set
+  `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` as environment variables where you start this
+  program; `DO_NOT_TRACK` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` are passed on too. What you
+  have set only in Claude Code's own settings file does not count here, because this program calls
+  Claude without your settings.

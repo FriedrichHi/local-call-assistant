@@ -126,14 +126,15 @@ German. Following the law, contracts and workplace rules stays your responsibili
 |---|---|---|
 | nothing about your calls | by default | |
 | the question whether the speech model is current, and downloads of models | when it transcribes; once more for a summary or its preview, for the model that finds names | huggingface.co |
-| usage data about the Claude program itself, without your text | only if you switch summaries by Claude on; [your own opt-outs](docs/privacy-and-consent.md#what-leaves-this-machine) count | Anthropic, the maker of Claude, and its service providers |
+| usage data about the Claude program itself, without your text | only if you switch summaries by Claude on; [how to switch it off](docs/privacy-and-consent.md#what-leaves-this-machine) | Anthropic, the maker of Claude, and its service providers |
 | the text, after a filter that takes out most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked; then right after the transcription | Claude, or your own Hermes server and the AI provider behind it |
 | the whole recording file | only if you switch on transcription on a second computer | that computer, over SSH |
 | recordings with file names and remarks, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
 
-Earlier versions, up to 26 December 2026, also let a library, Microsoft's ONNX Runtime, send its
-usage data to Microsoft whenever they transcribed. That is its default, and what was in the data
-was not measured. It is switched off now: [more](docs/privacy-and-consent.md#what-leaves-this-machine).
+Earlier versions, up to 26 December 2026, also let a library, Microsoft's ONNX Runtime, send usage
+data to Microsoft when they transcribed. That is its default. What was sent was not measured. It
+is switched off now; an installation from before needs the update:
+[more](docs/privacy-and-consent.md#what-leaves-this-machine).
 
 **The text for a summary is not anonymous.** First names, companies and places stay, and the
 filter misses details: on invented calls made difficult on purpose, 58 of 196 surnames and

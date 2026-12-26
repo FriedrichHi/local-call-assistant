@@ -4,10 +4,11 @@ There are no releases yet; everything here is on the `main` branch as version 0.
 
 ## Unreleased
 
-- **No more usage data to Microsoft.** ONNX Runtime, a library used for every transcription, sends
-  it by default. The program now switches that off. What was in the data was not measured.
-- What you have switched off in Claude Code, such as `DISABLE_TELEMETRY`, also counts when this
-  program calls Claude.
+- **Usage data to Microsoft is switched off.** ONNX Runtime, a library used for every transcription,
+  sends it by default. What earlier versions sent was not measured. Please run `pip install` again:
+  the program now needs version 1.31 of that library, the first that can be switched off on Windows.
+- The environment variables that switch off Claude's own usage data, such as `DISABLE_TELEMETRY`,
+  are passed on when this program calls Claude.
 - `lca process` says what to do when transcription is switched off. Before, the recording stayed
   "skipped" without a word.
 - The page, the command line and the sentences to read out no longer promise that all surnames and
