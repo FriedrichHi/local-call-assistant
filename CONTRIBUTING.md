@@ -28,7 +28,7 @@ pip install -e ".[test,transcription,recording]"
 pytest
 ```
 
-One test stays skipped: it loads the real name model (355 MB).
+On Linux one test then stays skipped (on Windows a few more): it loads the real name model (355 MB).
 [tests/test_deidentify.py](tests/test_deidentify.py) says how to run it.
 
 ## What a change has to keep

@@ -19,14 +19,16 @@ They are downloaded from Hugging Face to your computer and are not part of this 
 | Library | For | Licence |
 |---|---|---|
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with CTranslate2 | transcription | MIT |
-| [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause. Its ready-made packages contain FFmpeg (which reports LGPL 3 or later) and the video encoders x264 and x265, whose own licence is the GPL |
+| [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause for its own code. Its ready-made packages contain FFmpeg with the video encoders x264 and x265, which are under the GPL |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name model | MIT |
 | [tokenizers](https://github.com/huggingface/tokenizers), [huggingface-hub](https://github.com/huggingface/huggingface_hub) | the name model and downloads | Apache-2.0 |
 | [NumPy](https://github.com/numpy/numpy) | audio and numbers | BSD-3-Clause and others |
 | [PyAudioWPatch](https://github.com/s0d3s/PyAudioWPatch) | recording on Windows | Apache-2.0 |
 | [nvidia-cublas-cu12](https://pypi.org/project/nvidia-cublas-cu12/) | graphics card on Windows, only with the `gpu` extra | NVIDIA's own, **not open source** |
 
-These bring more libraries along, all under permissive licences or the MPL-2.0 (tqdm).
+These bring more libraries along. Checked was what each Linux package says about its own code
+(Python 3.14). Ready-made packages can contain further system libraries with their own terms, for
+example the GCC runtime; these were not all looked through.
 
-If you only use the program, there is nothing to do. If you pass on a bundle that contains these
-files, such as an installer, read the licences of PyAV's FFmpeg, x264 and x265 and of the NVIDIA library first.
+If you want to pass on a bundle with these files, such as an installer, go through the licences of
+everything in it first, above all FFmpeg, x264, x265 and the NVIDIA library.

@@ -13,8 +13,8 @@ model = "small"
 ```
 
 The model is downloaded from Hugging Face on first use and cached locally. Later runs
-only ask there whether it is still current; `HF_HUB_OFFLINE=1` in the environment stops
-that too.
+ask there whether it is still current, and download a newer one if there is one;
+`HF_HUB_OFFLINE=1` in the environment stops that.
 
 A recording that was processed while transcription was switched off stays "skipped". After
 switching it on, run `lca retry <job>` and `lca process <job>`.

@@ -96,8 +96,9 @@ def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str) ->
     consent = spool.consent.get(job_id)
     if config.summaries_by is None or consent is None:
         return
-    print(f"{config.summaries_by} gets the text without surnames and contact details to write a "
-          f"summary; 'lca preview {job_id}' shows it once there is a transcript"
+    print(f"{config.summaries_by} gets the text right after the transcription to write a summary; "
+          "surnames and contact details are taken out first, but some can be missed. To read the "
+          f"text before it is sent, run 'lca summary {job_id} --off' now"
           if consent.summary else "no summary is made of it")
 
 
@@ -210,18 +211,18 @@ def cmd_process(config: Config, args: argparse.Namespace) -> int:
         failed |= "failed" in summary.values()
         print(f"{job_id}  " + " ".join(f"{k}={v}" for k, v in summary.items()))
         if manifest.stage("transcription").status is StageStatus.SKIPPED:
-            print(_why_not_transcribed(config, job_id))
+            print(_why_not_transcribed(config, job_id, args.home))
     return 1 if failed else 0
 
 
-def _why_not_transcribed(config: Config, job_id: str) -> str:
+def _why_not_transcribed(config: Config, job_id: str, home: str | None) -> str:
     """A skipped step stays skipped until it is reset, also after a change of the settings."""
-    then = f"run 'lca retry {job_id}' and 'lca process {job_id}'"
+    lca = f'lca --home "{home}"' if home else "lca"
+    then = f"then run:\n        {lca} retry {job_id}\n        {lca} process {job_id}"
     if config.transcription.enabled:
         return f"    transcription was off before and is now switched on; {then}"
-    return ("    transcription is switched off; write these two lines into "
-            f"{config_path(config.runtime_root)}, then {then}:\n"
-            "        [transcription]\n        enabled = true")
+    return (f"    transcription is switched off; set enabled = true under [transcription] in\n"
+            f"        {config_path(config.runtime_root)}\n    {then}")
 
 
 def _why_held(spool: RecordingSpool, job_id: str) -> str:
@@ -312,8 +313,8 @@ def _add_consent_options(command: argparse.ArgumentParser, *, required: bool):
 NOT_CONFIRMED = "not-confirmed"
 HELD_MESSAGE = ("consent is not confirmed; if everyone agreed, run "
                 "'lca consent <job> --everyone-agreed'")
-TOO_NEW_MESSAGE = ("too-new: changed a moment ago, so a recorder may still be writing it; "
-                   "wait a minute, or add --min-age 0 if the file is finished")
+TOO_NEW_MESSAGE = ("too-new: changed recently, so a recorder may still be writing it; try again "
+                   "later, or add --min-age 0 if the file is finished")
 UNFINISHED_MESSAGE = ("not everything could be removed yet: it is still being worked on, or a file "
                       "is open in another program. Run 'lca recover' afterwards to finish")
 SERVER_COMMAND = "transcribe-stdin"

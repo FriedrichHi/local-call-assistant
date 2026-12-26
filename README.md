@@ -22,13 +22,16 @@ one person, version 0.1.
 
 ## What works, and what is experimental
 
+"Works" means that it has automatic tests and was tried by hand with invented calls. Nothing
+here has been proven on many real ones.
+
 | | State |
 |---|---|
-| Add a recording from any recorder or phone, transcribe it, read it on a local page | works; tested on Linux, the command line on Windows too |
+| Add a sound or video file (wav, mp3, m4a, mp4, ogg, flac and others), transcribe it, read it on a local page | works on Linux; on Windows only the command line was tried |
 | Consent for each recording: held without it, can be withdrawn, can be deleted | works |
 | [Transcription](docs/transcription.md) with Whisper, on the processor or an NVIDIA graphics card | works |
 | **[Recording on Windows](docs/recording.md)**, microphone and computer sound together | **experimental**: tested with simulated devices only, not yet on real calls |
-| [Summaries](docs/summaries.md) by Claude, without surnames and contact details | works, off by default; the filter **misses details**, see below |
+| [Summaries](docs/summaries.md) by Claude, after a filter for surnames and contact details | works, off by default; the filter **misses some**, see below |
 | [Use from a phone](docs/phone.md) over a private network | tested in a browser at phone size, not on a real phone |
 | [Transcription on a second computer](docs/homeserver.md) of yours, over SSH | works, off by default |
 | Draft notes in an [Obsidian](https://obsidian.md) folder | works, off by default |
@@ -36,7 +39,8 @@ one person, version 0.1.
 
 ## Install
 
-You need Python 3.11 or newer and git. On Debian and Ubuntu also `sudo apt install python3-venv`.
+You need git and Python 3.11 to 3.14. On Debian and Ubuntu also
+`sudo apt install python3-venv`.
 
 **Linux** (macOS should be the same, but is untested, and the settings file has another
 place there)
@@ -48,7 +52,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[transcription]"
 
-# Transcription is off until you switch it on:
+# Transcription is off until you switch it on. This writes a new settings file:
 mkdir -p ~/.local/share/local-call-assistant
 printf '[transcription]\nenabled = true\nmodel = "small"\n' > ~/.local/share/local-call-assistant/config.toml
 ```
@@ -59,15 +63,19 @@ printf '[transcription]\nenabled = true\nmodel = "small"\n' > ~/.local/share/loc
 git clone https://github.com/FriedrichHi/local-call-assistant.git
 cd local-call-assistant
 py -m venv .venv
-.venv\Scripts\Activate.ps1
+.venv\Scripts\Activate.ps1     # refused? run: Set-ExecutionPolicy -Scope Process RemoteSigned
 pip install -e ".[transcription,recording]"
 
-# Transcription is off until you switch it on:
+# Transcription is off until you switch it on. This writes a new settings file:
 mkdir -Force "$env:LOCALAPPDATA\local-call-assistant" | Out-Null
-"[transcription]", "enabled = true", 'model = "small"' | Set-Content "$env:LOCALAPPDATA\local-call-assistant\config.toml"
+"[transcription]", "enabled = true", 'model = "small"' |
+  Set-Content -Encoding ascii "$env:LOCALAPPDATA\local-call-assistant\config.toml"
 ```
 
-`lca status` prints where the settings file belongs on your computer. All settings are in
+The Windows commands were not run on a fresh computer yet; please say if one fails.
+
+If you already have a settings file, edit it instead: both commands replace it. `lca status`
+prints where it is, also when you chose another folder. All settings are in
 [architecture](docs/architecture.md#configuration-configtoml).
 
 ## Try it
@@ -99,44 +107,48 @@ know whether they really agreed, so it does what a program can do:
 
 - It asks for every recording, with nothing ticked beforehand. No setting turns that off.
 - Without a yes, no recording starts, and an added file is only stored.
-- Consent can be withdrawn. The transcript and the summary are then removed, and the audio
-  is held until you delete it.
+- Consent can be withdrawn. The program then removes its transcript and summary and doesn't
+  process the recording any more. You can still play it until you delete it.
+- A summary by an AI service is a separate choice for each recording. Once you have switched such
+  a service on, that choice starts as yes; untick it, or add `--no-summary`.
 - The answer, its time and your remark are kept with the recording.
 
-[Privacy and consent](docs/privacy-and-consent.md) has a sentence to read out, in English and
-German, and says what the program can't undo. Following the law, contracts and workplace rules
-stays your responsibility.
+What it can't undo: a finished note in Obsidian (it holds the whole transcript), the original
+file you added, your backups, and text that was already sent. [Privacy and
+consent](docs/privacy-and-consent.md) says more, and has sentences to read out in English and
+German. Following the law, contracts and workplace rules stays your responsibility.
 
 ## What leaves your computer
 
 | What | When | Where to |
 |---|---|---|
 | nothing about your calls | by default | |
-| the question whether the speech model is current, and its download the first time | when it transcribes | huggingface.co |
-| the text, without most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked | Claude, or your own Hermes server and the AI provider behind it |
-| the audio | only if you switch on transcription on a second computer | that computer, over SSH |
+| the question whether the speech model is current, and downloads of models | when it transcribes; for summaries once more, for the model that finds names | huggingface.co |
+| the text, after a filter that takes out most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked; then right after the transcription | Claude, or your own Hermes server and the AI provider behind it |
+| the whole recording file | only if you switch on transcription on a second computer | that computer, over SSH |
+| recordings, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
 
 **The text for a summary is not anonymous.** First names, companies and places stay, and the
 filter misses details: on invented calls made difficult on purpose, 58 of 196 surnames and
-contact details got through (23 December 2026). You can see the exact text with
-`lca preview <ID>` before anything is sent, and on the page afterwards. If the filter can't
-run, nothing is sent. More in [summaries](docs/summaries.md).
+contact details got through ([measured](https://github.com/FriedrichHi/local-call-assistant/pull/11)
+on 23 December 2026). To read the text **before** it is sent, leave the summary off at first:
+[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, nothing is sent.
 
 The program doesn't encrypt its files. Use disk encryption.
 
 ## Compared with a cloud note taker
 
-Services differ, so this describes the usual kind that joins a call or gets the audio.
+Services differ. The middle column describes a common kind, not every one; check yours.
 
-| | Usual cloud note taker | This program |
+| | Often, in the cloud | This program |
 |---|---|---|
-| Where the audio goes | to the provider | stays with you, unless you set up a second computer |
-| Who transcribes | the provider's servers | your computer, so speed depends on it |
-| In the call | often joins as a visible guest | records what your computer plays; the others see nothing, so **you** have to tell them |
-| Who said what | often yes | no |
+| Where the audio goes | to the provider | stays with you, unless you set up a second computer or a phone |
+| Who transcribes | the provider | your computer, so speed depends on it |
+| In the call | joins as a visible guest | records what your computer plays; the others see nothing, so **you** have to tell them |
+| Who said what | yes | no |
 | Setting up | an account | Python and a command line |
-| Teams, calendar, search across calls | often yes | no |
-| Cost | often a subscription | free; summaries need a Claude subscription or a Hermes server |
+| Teams, calendar, search across calls | yes | no |
+| Cost | a subscription | free; summaries need a Claude subscription or a Hermes server |
 
 ## More pictures
 

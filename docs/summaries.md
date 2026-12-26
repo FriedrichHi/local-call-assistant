@@ -42,6 +42,21 @@ because the model is missing, damaged or does not work on this computer, nothing
 sent and the summary fails with a message. A draft note then waits too, until you try
 again or switch the summary off for that recording.
 
+## Read it before it is sent
+
+The text is sent right after the transcription. To look at it first:
+
+```bash
+lca consent <job> --everyone-agreed --no-summary
+lca process <job>
+lca preview <job>           # prints what would be sent, and sends nothing
+lca summary <job> --on      # if you are content with it
+lca process <job>
+```
+
+The page has no such preview: untick the summary there, use `lca preview`, and then let it be
+written from the recording's own page.
+
 ## Per recording
 
 Once it is switched on, the page asks with every recording whether Claude may write a
@@ -71,7 +86,8 @@ must not be read by others; untick the box for it.
 - **It misses things.** On 2026-12-23, invented conversations that were made difficult on
   purpose and not used to write the rules were run through it: 58 of 196 surnames and
   contact details got through in part or whole (29.6 percent), among them 22 of 56
-  surnames, 16 of 44 phone numbers and 14 of 48 email addresses. They cannot say
+  surnames, 16 of 44 phone numbers and 14 of 48 email addresses. The conversations and
+  the script are in [pull request 11](https://github.com/FriedrichHi/local-call-assistant/pull/11). They cannot say
   how often a real call leaks, but do not expect a clean text.
 - **An earlier, easier check** on 2026-12-12 used made-up sentences and
   conversations in German, English and Portuguese: each time a new text was tried for

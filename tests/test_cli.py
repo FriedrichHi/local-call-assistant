@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import time
 from pathlib import Path
 
@@ -47,11 +48,29 @@ def test_process_says_how_to_switch_transcription_on(
         assert main(["--home", str(home), "process"]) == 0
         out = capsys.readouterr().out
         assert "transcription is switched off" in out
-        assert str(home / "config.toml") in out and "lca retry" in out
+        assert str(home / "config.toml") in out
     (home / "config.toml").write_text("[transcription]\nenabled = true\n", encoding="utf-8")
     assert main(["--home", str(home), "process"]) == 0
     out = capsys.readouterr().out
-    assert "now switched on" in out and "lca retry" in out
+    assert "now switched on" in out
+    # The commands it names have to work as printed, also with another folder.
+    hints = [shlex.split(line) for line in out.splitlines() if line.strip().startswith("lca ")]
+    assert [hint[-2] for hint in hints] == ["retry", "process"]
+    assert main(hints[0][1:]) == 0
+    assert "transcription reset to pending" in capsys.readouterr().out
+
+
+def test_a_confirmed_summary_says_that_it_is_sent_at_once(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = tmp_path / "call.wav"
+    source.write_bytes(b"RIFF fake")
+    home = ["--home", str(tmp_path / "home")]
+    assert main([*home, "ingest", "--min-age", "0", str(source)]) == 0
+    job = capsys.readouterr().out.split()[-1]
+    (tmp_path / "home" / "config.toml").write_text("[claude]\nenabled = true\n", encoding="utf-8")
+    assert main([*home, "consent", job, "--everyone-agreed"]) == 0
+    out = capsys.readouterr().out
+    assert "right after the transcription" in out and "can be missed" in out and "--off" in out
 
 
 def test_ingest_explains_a_file_that_is_too_new(
