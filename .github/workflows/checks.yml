@@ -10,15 +10,18 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The names are required checks in the rule "Protect main": without versions, so that a new
+  # Python version doesn't change them.
   tests:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, python: '3.11' }
-          - { os: ubuntu-latest, python: '3.14' }
-          - { os: windows-latest, python: '3.12' }
-          - { os: macos-latest, python: '3.13' }
+          - { name: Linux oldest Python, os: ubuntu-latest, python: '3.11' }
+          - { name: Linux newest Python, os: ubuntu-latest, python: '3.14' }
+          - { name: Windows, os: windows-latest, python: '3.12' }
+          - { name: macOS, os: macos-latest, python: '3.13' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -35,6 +38,7 @@ jobs:
 
   # The installation from the README, with the tests that need its libraries. Still no model.
   readme-install:
+    name: README installation
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

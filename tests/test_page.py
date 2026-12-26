@@ -775,6 +775,7 @@ def test_terminating_the_page_stops_its_work_and_leaves_it_resumable(
             time.sleep(0.05)
         running.terminate()
         assert running.wait(timeout=15) == 0
+        deadline = time.monotonic() + 20
         while _alive(int((tmp_path / "pid").read_text())):
             assert time.monotonic() < deadline
             time.sleep(0.05)
