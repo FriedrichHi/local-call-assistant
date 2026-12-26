@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shlex
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -75,7 +77,7 @@ def cmd_consent(config: Config, args: argparse.Namespace) -> int:
     spool = RecordingSpool(config.runtime_root)
     if args.state != ConsentState.WITHDRAWN:
         spool.confirm_consent(args.job, _confirmation(config, args))
-        _print_summary_choice(config, spool, args.job)
+        _print_summary_choice(config, spool, args.job, args.home)
         print(f"{args.job}: consent recorded ({args.state}); run 'lca process {args.job}'")
         return 0
     finished = spool.withdraw_consent(args.job, args.remark)
@@ -92,12 +94,27 @@ def _confirmation(config: Config, args: argparse.Namespace) -> Consent:
     return confirmed_now(ConsentState(args.state), args.remark, summary=summary)
 
 
-def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str) -> None:
+def _lca(home: str | None) -> str:
+    """How to call this program again for the same folder, ready to be pasted into a shell."""
+    if not home:
+        return "lca"
+    if sys.platform != "win32":
+        return f"lca --home {shlex.quote(home)}"
+    # A Windows path has no plain double quote in it. PowerShell replaces $ and ` between
+    # double quotes, and takes typographic quotes for plain ones.
+    if not set(home) & set("$`\u201c\u201d\u201e"):
+        return f'lca --home "{home}"'
+    return "lca --home '" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", home) + "'"
+
+
+def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str,
+                          home: str | None) -> None:
     consent = spool.consent.get(job_id)
     if config.summaries_by is None or consent is None:
         return
-    print(f"{config.summaries_by} gets the text without surnames and contact details to write a "
-          f"summary; 'lca preview {job_id}' shows it once there is a transcript"
+    print(f"{config.summaries_by} gets the text right after the transcription to write a summary; "
+          "surnames and contact details are taken out first, but some can be missed. To read the "
+          f"text before it is sent, run this now:\n        {_lca(home)} summary {job_id} --off"
           if consent.summary else "no summary is made of it")
 
 
@@ -185,6 +202,10 @@ def cmd_ingest(config: Config, args: argparse.Namespace) -> int:
     for result in results:
         suffix = f" -> {result.job_id}" if result.job_id else ""
         print(f"{result.outcome:<9} {result.path.name}{suffix}")
+        if args.command == "ingest" and args.state and result.outcome == "ingested":
+            _print_summary_choice(config, spool, result.job_id, args.home)
+    if min_age > 0 and any(result.outcome == "too-new" for result in results):
+        print(TOO_NEW_MESSAGE)
     return 0
 
 
@@ -207,7 +228,18 @@ def cmd_process(config: Config, args: argparse.Namespace) -> int:
         summary = {name: str(manifest.stage(name).status) for name in STAGE_ORDER}
         failed |= "failed" in summary.values()
         print(f"{job_id}  " + " ".join(f"{k}={v}" for k, v in summary.items()))
+        if manifest.stage("transcription").status is StageStatus.SKIPPED:
+            print(_why_not_transcribed(config, job_id, args.home))
     return 1 if failed else 0
+
+
+def _why_not_transcribed(config: Config, job_id: str, home: str | None) -> str:
+    """A skipped step stays skipped until it is reset, also after a change of the settings."""
+    then = f"then run:\n        {_lca(home)} retry {job_id}\n        {_lca(home)} process {job_id}"
+    if config.transcription.enabled:
+        return f"    transcription was off before and is now switched on; {then}"
+    return (f"    transcription is switched off; set enabled = true under [transcription] in\n"
+            f"        {config_path(config.runtime_root)}\n    {then}")
 
 
 def _why_held(spool: RecordingSpool, job_id: str) -> str:
@@ -298,6 +330,8 @@ def _add_consent_options(command: argparse.ArgumentParser, *, required: bool):
 NOT_CONFIRMED = "not-confirmed"
 HELD_MESSAGE = ("consent is not confirmed; if everyone agreed, run "
                 "'lca consent <job> --everyone-agreed'")
+TOO_NEW_MESSAGE = ("too-new: changed recently, so a recorder may still be writing it; try again "
+                   "later, or add --min-age 0 if the file is finished")
 UNFINISHED_MESSAGE = ("not everything could be removed yet: it is still being worked on, or a file "
                       "is open in another program. Run 'lca recover' afterwards to finish")
 SERVER_COMMAND = "transcribe-stdin"
