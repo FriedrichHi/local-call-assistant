@@ -483,3 +483,37 @@ def test_a_surname_cue_and_a_long_word_stay_fast() -> None:
     clean("surname " + "is" * 8000 + " 1")
     clean("surname " + "is " * 8000 + " 1")
     assert time.perf_counter() - start < 3
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    # Second review of 2026-12-26.
+    ("Rosenhang 12, 12345 Berlin", [], "[Address 1], [Address 2]"),
+    ("Vila Nova de Gaia Rua de São João da Ponte 12", [], "[Address 1] [Address 2]"),
+    ("n'avenida da liberdade 24", [], "n'[Address 1]"),
+    ("My surname is\nAllison. Allison called.", ["Allison"], "My surname is\n[Person 1]. [Person 1] called."),
+    ("My name is Zuri Siobhan.", ["Zuri Siobhan"], "My name is [Person 1]."),
+    ("[Mr. Brown]: Hello", [], "[Mr. [Person 1]]: Hello"),
+    ("my surname is b e c k\nHauptstraße 12", [], "my surname is [Spelling 1]\n[Address 1]"),
+    ("My direct dial number last year was 2028.", [], "My direct dial number last year was [Phone 1]."),
+    ("My number last year was 2028.", [], "My number last year was [Phone 1]."),
+    ("Meine Büronummer letztes Jahr war 2028.", [], "Meine Büronummer letztes Jahr war [Phone 1]."),
+    ("Ref A42—5551234. Ref A43—5551234.", [], "Ref A42—[Phone 1]. Ref A43—[Phone 1]."),
+    ("Phone 1234567—42. 7 euros.", [], "Phone [Phone 1]. 7 euros."),
+    # Two people, not a first name and a surname.
+    ("Anna und Peter. Peter ruft an.", [], "Anna und Peter. Peter ruft an."),
+    ("Ana e Pedro. Pedro vem.", [], "Ana e Pedro. Pedro vem."),
+    ("Anna und Peter und Maria und Thomas und Eva und Lisa und Paul und Lukas und Max.", [],
+     "Anna und Peter und Maria und Thomas und Eva und Lisa und Paul und Lukas und Max."),
+])
+def test_what_the_second_review_found(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+def test_a_name_after_an_apostrophe_has_its_capital_for_the_model() -> None:
+    assert names_module.with_capitals("o'connor called") == "O'Connor Called"
+
+
+def test_many_different_surnames_stay_fast() -> None:
+    start = time.perf_counter()
+    assert "Winter" not in clean("\n".join(f"Surname: Winter{i}." for i in range(2000)))
+    assert time.perf_counter() - start < 4  # 11 s when every line built its own expression

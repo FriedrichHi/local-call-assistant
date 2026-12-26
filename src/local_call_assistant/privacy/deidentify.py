@@ -33,6 +33,8 @@ _Detail = tuple[int, int, str]  # start, end, kind
 
 LABEL = re.compile(r"\[(?:Person|Email|Phone|Address|Link|Spelling) \d+\]")
 
+LABEL_LENGTH = 20
+
 
 class DeidentifyError(RuntimeError):
     """The text could not be cleaned reliably, so it must not be sent."""
@@ -75,8 +77,9 @@ _DIGIT_PART = rf"(?:(?:{_DIGIT_WORDS})\b|\d+)"
 _MIXED_NUMBER = re.compile(rf"\b(?:plus\s+)?{_DIGIT_PART}(?:[\s,.()/–—-]{{1,3}}{_DIGIT_PART}){{2,}}", re.IGNORECASE)
 # Digits left beside a phone number belong to it: "0171 5551234–42".
 _PHONE_GAP = r"[\s()/.–—-]"
-_DIGITS = re.compile(rf"\d+(?:{_PHONE_GAP}{{1,3}}\d+)*")
-_ONLY_GAP = re.compile(rf"{_PHONE_GAP}{{0,3}}")
+# Not over the end of a sentence, and not from the middle of "A42".
+_DIGITS = re.compile(rf"(?<!\w)\d+(?:(?:(?!\.\s){_PHONE_GAP}){{1,3}}\d+)*")
+_ONLY_GAP = re.compile(rf"(?:(?!\.\s){_PHONE_GAP}){{0,3}}")
 _DIGIT_WORD = re.compile(rf"\b(?:{_DIGIT_WORDS})\b", re.IGNORECASE)
 _NUMBER = re.compile(r"(?<![\w.,])\+?\(?\d(?:[\s()/.–-]{0,3}\d)+(?![\w])")
 _DATE = re.compile(r"\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})|\d{4}-\d{2}-\d{2}")
@@ -85,10 +88,12 @@ _CURRENCY = re.compile(r"\s*(?:euros?|eur|€|dollars?|usd|\$|pfund|pounds?|gbp|
 _PHONE_CUE = re.compile(r"(?:telefon|handy|mobil|contact|conta[c]?to|durchwahl|nummer|phone|mobile|cell|extension|number|call me|"
                         r"reach me|telem[oó]vel|n[uú]mero|ligue)\D{0,30}$", re.IGNORECASE)
 # These say plainly that a phone number follows, even in "my extension last year was 2028".
-_OWN_NUMBER = re.compile(r"telefon|handy|mobil|durchwahl|phone|mobile|\bcell|extension|telem[oó]vel|call me|reach me|ligue",
+_OWN_NUMBER = re.compile(r"telefon|contact|kontakt|direct|rufnummer|handy|mobil|durchwahl|phone|mobile|\bcell|extension|telem[oó]vel|call me|reach me|ligue",
                          re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)\d\d")
-_YEAR_WORD = re.compile(r"\b(?:jahr|jahre|year|ano)(?:\W+(?:is|was|ist|war|é|era|do|dos))?\W{0,3}$", re.IGNORECASE)
+# "das Jahr 2028", "O número do ano é 2028", but not "my number last year was 2028"
+_YEAR_WORD = re.compile(r"\b(?:(?:jahre?|year|ano)|(?:do|of the|des)\s+(?:ano|year|jahres)\s+(?:is|was|ist|war|é|era))\W{0,3}$",
+                        re.IGNORECASE)
 TAKEN = "\0"  # stands for each character that a rule has taken, so that places stay the same
 TAKEN_BACK = 240
 LOOK_BACK = 60  # characters before something; the whole text each time would be slow
@@ -113,7 +118,8 @@ _HOUSE = (r"\s*(?:,\s*)?(?:(?:nr|nummer|number|n[uú]mero|no|n)\.?\s*º?\s*)?(?:
           r"(?![ \t]+(?:Kilo)?[Mm]eter|[ \t]+(?:Blöcke|Häuser|Minuten|[Kk]m|m)\b)")  # a distance
 # Anything that looks like a street and number right before a postal code
 _BEFORE_POSTAL_CODE = re.compile(rf"\b{_CAP}(?: {_CAP}){{0,3}}\s+[1-9]\d{{0,3}}[a-zA-Z]?(?=,?\s+(?:in\s+)?\d{{4,5}}\b)")
-_ADDRESSES = (
+_RUA = r"Rua|Avenida|Av\.|Travessa|Largo|Praça|Estrada|Caminho|Beco|Ladeira|Canada"
+_STREETS = (
     # Lindenstraße 14, Goethestr. 5, Berliner Straße (with or without a number), but not
     # "die Straße" or "Straßenbahn"
     # (Not "-zeile", "-wall", "-pfad" or "-terrasse": Kopfzeile, Firewall, Dateipfad.)
@@ -145,12 +151,16 @@ _ADDRESSES = (
                rf"Mews|Quay|Row|Walk|Hill|Rise|Grove|Green|View|Yard|Wharf|Parade|Circus|Vale|Gate|Mount|Park|"
                rf"Hollow|Meadow|Meadows|Field|Fields|Heights|Approach|Chase|Croft|End|Lea|Path|Ridge|Wynd|"
                rf"Embankment|Crossing|Circle|Trail|Pike|Highway|Hwy|Alley)\b\.?"),
-    re.compile(rf"\b(?:Rua|Avenida|Av\.|Travessa|Largo|Praça|Estrada|Caminho|Beco|Ladeira|Canada|Alameda|"
-               rf"Calçada|Rotunda|Quinta|Urbanização|Bairro|Viela|Escadinhas|Escadas|Azinhaga|Praceta|"
+    re.compile(rf"\b(?:{_RUA})\s+(?:d[aeo]s?\s+)?{_CAP}(?:\s+(?:d[aeo]s?\s+|e\s+)?{_CAP}){{0,4}}(?:{_HOUSE})?"),
+    # Not on into the next street: "Vila Nova de Gaia Rua de São João"
+    re.compile(rf"\b(?:Alameda|Calçada|Rotunda|Quinta|Urbanização|Bairro|Viela|Escadinhas|Escadas|Azinhaga|Praceta|"
                rf"Parque|Passeio|Cais|Terreiro|Rampa|Vila|Pátio|Jardim|Lugar|Recanto)\s+"
-               rf"(?:d[aeo]s?\s+)?{_CAP}(?:\s+(?:d[aeo]s?\s+|e\s+)?{_CAP}){{0,4}}(?:{_HOUSE})?"),
+               rf"(?:d[aeo]s?\s+)?(?!(?:{_RUA})(?!\w)){_CAP}"
+               rf"(?:\s+(?:d[aeo]s?\s+|e\s+)?(?!(?:{_RUA})(?!\w)){_CAP}){{0,4}}(?:{_HOUSE})?"),
     re.compile(r"\b(?:P\.?\s?O\.?\s?Box|Postfach|Apartado)\s+\d+", re.IGNORECASE),
-    # or that is announced as an address
+)
+_OTHER_ADDRESSES = (
+    # A street and number that is announced as an address
     re.compile(rf"(?:(?<=wohne )|(?<=wohnen )|(?<=wohnt )|(?<=live at )|(?<=lives at )|(?<=moro na )|(?<=mora na )"
                rf"|(?<=moro no )|(?<=mora no )|(?<=moro em )|(?<=mora em ))"
                rf"(?:in der |in |am |an der )?(?P<address>{_CAP}(?:\s+(?:d[aeo]s?\s+)?{_CAP}){{0,3}}\s+"
@@ -227,6 +237,7 @@ _GREETINGS = frozenset("hallo hi hey hello olá ola oi danke thanks obrigado obr
 _PARTICLES = frozenset("von van de der den da das do dos du di del della la le zu zur af al el bin ibn e und y".split())
 # The ones that start a surname: "da Cunha", "von Bergen". Not "und" or "e".
 _SURNAME_START = r"(?:von|van|de|der|den|da|das|do|dos|du|di|del|della|la|le|zu|zur|af|al|el)"
+_SURNAME_STARTS = _PARTICLES - {"und", "e", "y", "ibn", "bin"}
 _NAME_WORD = r"[^\W\d_][\w'’-]*"
 
 
@@ -325,14 +336,8 @@ def with_capitals(text: str) -> str:
 
 
 def _capitalized(text: str) -> str:
-    return "".join(c.upper() if (i == 0 or not (text[i - 1].isalnum() or _inside_word(text, i - 1)))
-                   and len(c.upper()) == 1 else c
+    return "".join(c.upper() if (i == 0 or not text[i - 1].isalnum()) and len(c.upper()) == 1 else c
                    for i, c in enumerate(text))
-
-
-def _inside_word(text: str, i: int) -> bool:
-    """An apostrophe between letters, as in "it's"; not an opening quote, "'rua do sol 12'"."""
-    return text[i] in "'’" and i > 0 and text[i - 1].isalnum()
 
 
 def _places(pattern: re.Pattern[str], accept: Callable[[str, str, re.Match[str]], bool] | None = None) -> _Finder:
@@ -341,13 +346,17 @@ def _places(pattern: re.Pattern[str], accept: Callable[[str, str, re.Match[str]]
                                 if accept is None or accept(text, whole, m)]
 
 
+# Takes up to three words before the number, so only from what is left: "Ich wohne in der [Address 1]".
+_street_before_postal_code = _places(_BEFORE_POSTAL_CODE)
+
 # In this order: "look at www.example.com" is no email address, and the name in
 # "mueller at example.com" must go together with what follows.
 _WRITTEN_RULES = (("Email", _places(_WRITTEN_EMAIL)), ("Link", _places(_WEB_ADDRESS)),
                   ("Email", _places(_SPOKEN_EMAIL)), ("Email", _places(_SPOKEN_DOMAIN)),
                   ("Link", _places(_LINK)), ("Email", _places(_RARER_DOMAIN)))
 _OTHER_RULES = (("Email", _places(_LETTERS_EMAIL)), ("Email", _places(_LETTERS_DOMAIN)),
-                *(("Address", _places(p)) for p in _ADDRESSES),
+                *(("Address", _places(p)) for p in _STREETS), ("Address", _street_before_postal_code),
+                *(("Address", _places(p)) for p in _OTHER_ADDRESSES),
                 ("Phone", _places(_NUMBER, _is_phone)), ("Phone", _places(_MIXED_NUMBER, _is_mixed_phone)),
                 *(("Spelling", _places(p)) for p in _SPELLED),
                 ("Phone", _places(_SPOKEN_NUMBER, _is_spoken_phone)))
@@ -359,15 +368,16 @@ def _contacts(text: str, replacements: Replacements) -> str:
     rest, taken = text, []  # rest: the text with TAKEN for every character already taken
     for kind, find in _WRITTEN_RULES:
         rest = _take(rest, kind, find(rest, text), taken)
-    # Streets and spelled names are known by their capitals. The length is the same, so places
-    # in the one text are places in the other.
-    whole = text if _has_capitals(rest.replace(TAKEN, "")) else _capitalized(text)
-    rest = _take(whole, "", [(start, end) for start, end, _ in taken], [])
+    whole = text
     for kind, find in _OTHER_RULES:
-        cut = [(start, end) for start, end in find(whole, whole) if _is_cut(rest[start:end])]
+        # Streets and spelled names are known by their capitals. The length is the same, so
+        # places in the one text are places in the other.
+        if whole is text and not _has_capitals(rest.replace(TAKEN, "")):
+            whole = _capitalized(text)
+            rest = _take(whole, "", [(start, end) for start, end, _ in taken], [])
+        cut = [] if find is _street_before_postal_code else [
+            (start, end) for start, end in find(whole, whole) if _is_cut(rest[start:end])]
         rest = _take(rest, kind, find(rest, whole) + cut, taken)
-    # Up to three words before the number, so only what is left: "Ich wohne in der [Address 1]".
-    rest = _take(rest, "Address", _places(_BEFORE_POSTAL_CODE)(rest, whole), taken)
     parts, done = [], 0
     for start, end, kind in _with_digits_beside(rest, _joined(taken)):
         parts += [text[done:start], replacements.label(kind, text[start:end])]
@@ -406,7 +416,7 @@ def _joined(taken: list[_Detail]) -> list[_Detail]:
 
 def _with_digits_beside(rest: str, details: list[_Detail]) -> list[_Detail]:
     """Phone numbers with the digits left right beside them: "0171 5551234–42"."""
-    runs = [m.span() for m in _DIGITS.finditer(rest)]
+    runs = [m.span() for m in _DIGITS.finditer(rest) if not _CURRENCY.match(rest, m.end())]
     result, i = [], 0
     for start, end, kind in details:
         while i < len(runs) and runs[i][1] <= start:
@@ -440,13 +450,18 @@ class _People:
         corrections = [_correction(line, after) for line, after in zip(lines, heard, strict=True)]
         corrected = [*(c is not None for c in corrections[1:]), False]
         found, forced = [], []
+        before = ""
         for line, model, after, correction in zip(lines, find_names(lines), corrected, corrections, strict=True):
             spans, cues = self._spans(line, model, misheard=after, correction=correction)
+            if _AFTER_CUE.search(before, max(0, len(before) - LOOK_BACK)):  # "My surname is\nAllison."
+                cues += [self._with_particle(line, a, b) for a, b in model if not line[:a].strip()]
+            before = line
             found.append(spans)
             forced.append(_containing(spans, cues))
         for line, spans, sure in zip(lines, found, forced, strict=True):
             for start, end in spans:
                 self._learn(*self._split(line, start, end, (start, end) in sure))
+        elsewhere = self._elsewhere()
         cleaned = []
         for line, spans, sure in zip(lines, found, forced, strict=True):
             new = []  # in reading order, so that people are numbered as they appear
@@ -455,7 +470,7 @@ class _People:
                 new.append(first or self._stand_in(last, replacements))
             for (start, end), name in reversed(list(zip(spans, new, strict=True))):
                 line = line[:start] + name + line[end:]
-            cleaned.append(self._surnames_elsewhere(line, replacements))
+            cleaned.append(self._surnames_elsewhere(line, elsewhere, replacements))
         return cleaned
 
     def _spans(self, line: str, model: list[tuple[int, int]], misheard: bool,
@@ -507,7 +522,7 @@ class _People:
                 continue
             if rest[0].casefold() in FIRST_NAMES or rest[0].casefold() in _NOT_AFTER_FIRST:
                 continue  # "Anna Maria", "Maya today"
-            if (rest[0].casefold() in _PARTICLES and rest[0].islower() and len(rest) > 1
+            if (rest[0].casefold() in _SURNAME_STARTS and rest[0].islower() and len(rest) > 1
                     and (not mixed or rest[1][0].isupper())):
                 spans.append(match.span())
         return spans
@@ -568,13 +583,21 @@ class _People:
         self.titled.add(first.casefold())  # "Frau Vogelsang" may have become "Frau Petra"
         return first
 
-    def _surnames_elsewhere(self, line: str, replacements: Replacements) -> str:
-        """Also where the model missed one, as in "die Unterlagen von Brandt"."""
+    def _elsewhere(self) -> re.Pattern[str] | None:
+        """Every surname learned so far, once per round: per line it was slow with many names."""
         # Not where it is somebody's first name: "Martin Kurz" next to "Herr Martin".
         surnames = self.first_of.keys() - self.firsts
         if not surnames:
-            return line
+            return None
         names = "|".join(sorted(map(re.escape, surnames), key=len, reverse=True))
+        # Not inside a label such as "[Person 1]".
+        return re.compile(rf"(?<![\w\[])(?:(?P<particle>{_SURNAME_START})\s+)?(?P<name>{names})(?:['’]?s)?(?!\w)",
+                          re.IGNORECASE)
+
+    def _surnames_elsewhere(self, line: str, surnames: re.Pattern[str] | None, replacements: Replacements) -> str:
+        """Also where the model missed one, as in "die Unterlagen von Brandt"."""
+        if surnames is None:
+            return line
         all_small = not _has_capitals(line)
 
         def replace(match: re.Match[str]) -> str:
@@ -588,9 +611,7 @@ class _People:
                 return f"{particle} {name}"
             return name
 
-        # Not inside a label such as "[Person 1]".
-        return re.sub(rf"(?<![\w\[])(?:(?P<particle>{_SURNAME_START})\s+)?(?P<name>{names})(?:['’]?s)?(?!\w)",
-                      replace, line, flags=re.IGNORECASE)
+        return surnames.sub(replace, line)
 
 
 def _correction(line: str, after_heard: bool) -> re.Match[str] | None:
@@ -633,7 +654,9 @@ def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 
 def _inside_label(line: str, start: int, end: int) -> bool:
-    return line.rfind("[", 0, end) > line.rfind("]", 0, start + 1) and "]" in line[start:]
+    """Not every bracket: "[Mr. Brown]: Hello" names a speaker."""
+    return any(m.start() < end and start < m.end()
+               for m in LABEL.finditer(line, max(0, start - LABEL_LENGTH), end + LABEL_LENGTH))
 
 
 def _surname_parts(surname: str) -> list[str]:
