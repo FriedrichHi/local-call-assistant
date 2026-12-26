@@ -73,12 +73,12 @@ _DIGIT_WORDS = (r"null|eins|ein|zwei|zwo|drei|vier|fünf|sechs|sieben|acht|neun|
 _SPOKEN_NUMBER = re.compile(rf"\b(?:plus\s+)?(?:(?:{_DIGIT_WORDS})\b[\s,.-]*){{3,}}(?:{_DIGIT_WORDS})\b",
                             re.IGNORECASE)
 # "null null null 444-1050", "000 444 zwei null fünf drei": both kinds in one number
-_DIGIT_PART = rf"(?:(?:{_DIGIT_WORDS})\b|\d++(?![^\W\d_]))"
+_DIGIT_PART = rf"(?:(?:{_DIGIT_WORDS})\b|\d++(?![^\W\d_]|:\d))"
 _MIXED_NUMBER = re.compile(rf"\b(?:plus\s+)?{_DIGIT_PART}(?:[\s,.()/–—-]{{1,3}}{_DIGIT_PART}){{2,}}", re.IGNORECASE)
 # Digits left beside a phone number belong to it: "0171 5551234–42".
 _PHONE_GAP = r"[\s()/.–—-]"
 # Not over the end of a sentence, and not a part of "A42" or "10am".
-_DIGITS = re.compile(rf"(?<!\w)\d++(?!\w)(?:(?:(?!\.\s){_PHONE_GAP}){{1,3}}\d++(?!\w))*")
+_DIGITS = re.compile(rf"(?<!\w)\d++(?!\w|:\d)(?:(?:(?!\.\s){_PHONE_GAP}){{1,3}}\d++(?!\w|:\d))*")
 _ONLY_GAP = re.compile(rf"(?:(?!\.\s){_PHONE_GAP}){{0,3}}")
 _DIGIT_WORD = re.compile(rf"\b(?:{_DIGIT_WORDS})\b", re.IGNORECASE)
 _NUMBER = re.compile(r"(?<![\w.,])\+?\(?\d(?:[\s()/.–-]{0,3}\d)+(?![\w])")
@@ -88,7 +88,7 @@ _CURRENCY = re.compile(r"\s*(?:euros?|eur|€|dollars?|usd|\$|pfund|pounds?|gbp|
 _PHONE_CUE = re.compile(r"(?:telefon|handy|mobil|contact|conta[c]?to|durchwahl|nummer|phone|mobile|cell|extension|number|call me|"
                         r"reach me|telem[oó]vel|n[uú]mero|ligue)\D{0,30}$", re.IGNORECASE)
 # These say plainly that a phone number follows, even in "my extension last year was 2028".
-_OWN_NUMBER = re.compile(r"telefon|contact|kontakt|direct|rufnummer|handy|mobil|durchwahl|phone|mobile|\bcell|extension|telem[oó]vel|call me|reach me|ligue",
+_OWN_NUMBER = re.compile(r"\bmy\b|\bour\b|\bmeine?\b|\bunsere?\b|\bmeu\b|\bminha\b|\bnosso\b|office|büro|telefon|contact|kontakt|direct|rufnummer|handy|mobil|durchwahl|phone|mobile|\bcell|extension|telem[oó]vel|call me|reach me|ligue",
                          re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # "das Jahr 2028", "O número do ano é 2028", but not "my number this year: 2028"
@@ -237,12 +237,15 @@ _GREETINGS = frozenset("hallo hi hey hello olá ola oi danke thanks obrigado obr
 _PARTICLES = frozenset("von van de der den da das do dos du di del della la le zu zur af al el bin ibn e und y".split())
 # The ones that start a surname: "da Cunha", "von Bergen". Not "und" or "e".
 _SURNAME_START = r"(?:von|van|de|der|den|da|das|do|dos|du|di|del|della|la|le|zu|zur|af|al|el)"
-_SURNAME_STARTS = _PARTICLES - {"und", "e", "y", "ibn", "bin"}
+# After a first name only these: "Anna das Geld schicken", "Ana do Porto", "Anna von Siemens".
+_AFTER_FIRST_NAME = frozenset({"da", "dos", "van", "del", "della", "di"})
 _NAME_WORD = r"[^\W\d_][\w'’-]*"
 
 
+# Not the b of "my surname is b e c k", which is spelled.
+_NO_LETTER = r"(?!\w(?![\w'’]))"
 # "Anna und Peter", "Anna from Berlin": the name is Anna.
-_MORE_NAME = rf"(?:\s+(?!(?i:and|und|e|from|aus|here|hier|aqui|speaking)\b){_NAME_WORD})"
+_MORE_NAME = rf"(?:\s+(?!(?i:and|und|e|from|aus|here|hier|aqui|speaking|not|nicht|não|with|mit|com|at|bei|in|em)\b){_NAME_WORD})"
 
 # A surname right after a first name, as speech recognition may hear it: "Nora Sei fährt",
 # "Claire Fair facts", "Inês da unha". It ends where the sentence or clause does.
@@ -264,13 +267,13 @@ _CARE_OF = re.compile(rf"(?i:\b(?:aos cuidados d[aeo]s?|ao cuidado d[aeo]s?|zu h
 
 # Names that people give or correct: "my name is ...", "Close, it's Knight." And what was
 # misheard just before a correction: "I heard Night." The name ends with the clause.
-_NAME_END = r"(?=\s*(?:[,.;:!?]|$|\s(?:and|und|e|from|aus|here|hier|aqui|speaking|am apparat)\b))"
-_NAME_WORDS = rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NAME_WORD}{_MORE_NAME}{{0,2}}){_NAME_END}"
+_NAME_END = r"(?=\s*(?:[,.;:!?\[]|$|\s(?:and|und|e|from|aus|here|hier|aqui|speaking|am apparat)\b))"
+_NAME_WORDS = rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NO_LETTER}{_NAME_WORD}{_MORE_NAME}{{0,2}}){_NAME_END}"
 # The surname after "last name", "Nachname", "apelido": "Last name first, Fairfax, Claire."
 _CUE = (r"\b(?:last name|surname|family name|nachname|familienname|zuname|apelido|sobrenome|apellido)s?\b"
         r"(?:\s*(?:(?:first|is|ist|lautet|é|primeiro|please|bitte)\b|[:,–-])){0,6}\s*")
 _SURNAME_CUE = re.compile(rf"{_CUE}(?!(?:first|is|ist|lautet|é|primeiro|please|bitte)\b)"
-                          rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NAME_WORD}{_MORE_NAME}?){_NAME_END}",
+                          rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NO_LETTER}{_NAME_WORD}{_MORE_NAME}?){_NAME_END}",
                           re.IGNORECASE)
 _AFTER_CUE = re.compile(rf"{_CUE}$", re.IGNORECASE)
 _INTRODUCED = re.compile(rf"(?i:\b(?:my name is|my name's|my surname is|mein name ist|ich heiße|mein nachname ist|"
@@ -317,12 +320,44 @@ def deidentify(text: str, find_names: NameFinder) -> tuple[str, Replacements]:
     """
     replacements, people = Replacements(), _People()
     for _ in range(MAX_ROUNDS):
-        lines = _contacts(text, replacements).split("\n")
-        cleaned = "\n".join(people.shorten(lines, find_names, replacements))
+        without = _contacts(text, replacements)
+        # The model may know a name only by what stood beside it: "Correia na Alameda das Flores 12".
+        known = _names_that_stay(text, without, find_names) if without.text != text else None
+        cleaned = "\n".join(people.shorten(without.text.split("\n"), find_names, replacements, known))
         if cleaned == text:
             return text, replacements
         text = cleaned
     raise DeidentifyError("names or contact details were still found after cleaning")
+
+
+@dataclass(frozen=True)
+class _Cleaned:
+    text: str
+    details: list[tuple[int, int, int]]  # start and end before, length of the label
+
+
+def _names_that_stay(text: str, without: _Cleaned, find_names: NameFinder) -> list[list[tuple[int, int]]]:
+    """Names found in the text as it was, by line and place in the one without contact details."""
+    lines = text.split("\n")
+    names, begin = [], 0
+    for line, spans in zip(lines, find_names(lines), strict=True):
+        names += [(begin + start, begin + end) for start, end in spans if not _inside_label(line, start, end)]
+        begin += len(line) + 1
+    result: list[list[tuple[int, int]]] = [[] for _ in without.text.split("\n")]
+    details = [*without.details, (len(text), len(text), 0)]
+    i, moved, row, row_begin = 0, 0, 0, 0
+    row_lengths = [len(line) for line in without.text.split("\n")]
+    for start, end in sorted(names):
+        while details[i][1] <= start and i < len(details) - 1:
+            moved += details[i][2] - (details[i][1] - details[i][0])
+            i += 1
+        if end > details[i][0]:
+            continue  # it is in a contact detail, which goes anyway
+        while start + moved > row_begin + row_lengths[row]:
+            row_begin += row_lengths[row] + 1
+            row += 1
+        result[row].append((start + moved - row_begin, end + moved - row_begin))
+    return result
 
 
 def _has_capitals(text: str) -> bool:
@@ -365,7 +400,7 @@ _OTHER_RULES = (("Email", _places(_LETTERS_EMAIL)), ("Email", _places(_LETTERS_D
                 ("Phone", _places(_SPOKEN_NUMBER, _is_spoken_phone)))
 
 
-def _contacts(text: str, replacements: Replacements) -> str:
+def _contacts(text: str, replacements: Replacements) -> _Cleaned:
     """Every rule only adds to what the ones before it took. One that ran first and cut a
     piece out of a phone number must not leave the rest of it standing."""
     rest, taken = text, []  # rest: the text with TAKEN for every character already taken
@@ -381,11 +416,13 @@ def _contacts(text: str, replacements: Replacements) -> str:
         cut = [] if find is _street_before_postal_code or not taken else [
             (start, end) for start, end in find(whole, whole) if _is_cut(rest[start:end])]
         rest = _take(rest, kind, find(rest, whole) + cut, taken)
-    parts, done = [], 0
+    parts, details, done = [], [], 0
     for start, end, kind in _with_digits_beside(rest, _joined(taken)):
-        parts += [text[done:start], replacements.label(kind, text[start:end])]
+        label = replacements.label(kind, text[start:end])
+        parts += [text[done:start], label]
+        details.append((start, end, len(label)))
         done = end
-    return "".join(parts) + text[done:]
+    return _Cleaned("".join(parts) + text[done:], details)
 
 
 def _take(rest: str, kind: str, found: list[tuple[int, int]], taken: list[_Detail]) -> str:
@@ -446,7 +483,7 @@ class _People:
     particled: set[str] = field(default_factory=set)  # surnames heard after "von", "da": "von Bergen"
 
     def shorten(self, lines: list[str], find_names: NameFinder,
-                replacements: Replacements) -> list[str]:
+                replacements: Replacements, known: list[list[tuple[int, int]]] | None = None) -> list[str]:
         self.seen = {w.casefold() for line in lines for w in re.findall(_NAME_WORD, line)
                      if w.casefold() in FIRST_NAMES or w.casefold() in self.firsts}
         heard = [False, *(_MISHEARD.search(line) is not None for line in lines[:-1])]
@@ -454,6 +491,8 @@ class _People:
         corrected = [*(c is not None for c in corrections[1:]), False]
         found, forced = [], []
         by_model = find_names(lines)
+        if known is not None:
+            by_model = [_merged([*now, *earlier]) for now, earlier in zip(by_model, known, strict=True)]
         before = ""
         for line, model, after, correction in zip(lines, by_model, corrected, corrections, strict=True):
             spans, cues = self._spans(line, model, misheard=after, correction=correction)
@@ -467,7 +506,7 @@ class _People:
                 (start, end) for start, end in model if len(line[start:end].split()) > 1])
             for start, end in spans:
                 first, last = self._split(line, start, end, (start, end) in sure)
-                # Only the rule for "Ana da Cunha" found it: it may be "Ana do Porto", so Porto
+                # Only the rule for "Ana da Cunha" found it: it may be "Ana da Madeira", so Madeira
                 # gets a placeholder elsewhere, which can be filled in again, and not "Ana".
                 self._learn("" if (start, end) in guessed else first, last)
         elsewhere = self._elsewhere()
@@ -496,8 +535,10 @@ class _People:
         cues += [correction.span("name")] if correction else []
         cues += [(a, b) for a, b in model if _AFTER_CUE.search(line, max(0, a - LOOK_BACK), a)]
         spans += cues
-        spans += [m.span("name") for pattern in (_ADDRESSED, _ADDRESSED_SMALL, _CARE_OF, _INTRODUCED)
+        spans += [m.span("name") for pattern in (_ADDRESSED, _ADDRESSED_SMALL, _CARE_OF)
                   for m in pattern.finditer(line)]
+        introduced = [m.span("name") for m in _INTRODUCED.finditer(line)]
+        spans += [_name_only(line, a, b) for a, b in introduced] if introduced and _has_capitals(line) else introduced
         spans += self._after_first(line)
         merged = _merged([self._with_particle(line, a, b) for a, b in spans if not _inside_label(line, a, b)])
         return merged, [self._with_particle(line, a, b) for a, b in cues]
@@ -531,9 +572,9 @@ class _People:
             first, rest = match.group("first"), match.group("rest").split()
             if first.casefold() not in self.seen or (mixed and not first[0].isupper()):
                 continue
-            if any(w.casefold() in FIRST_NAMES for w in rest) or rest[0].casefold() in _NOT_AFTER_FIRST:
+            if any(w.casefold() in FIRST_NAMES or w.casefold() in self.seen for w in rest) or rest[0].casefold() in _NOT_AFTER_FIRST:
                 continue  # "Anna Maria", "Maya today"
-            if (rest[0].casefold() in _SURNAME_STARTS and rest[0].islower() and len(rest) > 1
+            if (rest[0].casefold() in _AFTER_FIRST_NAME and rest[0].islower() and len(rest) > 1
                     and (not mixed or rest[1][0].isupper())):
                 spans.append(match.span())
         return spans
@@ -568,14 +609,15 @@ class _People:
             is_first = (word.casefold() in self.titled if titled
                         else bool(usual))
             return (word, "") if is_first else ("", word)
-        if words[0] in usual or (words[0].casefold() in RARER_FIRST_NAMES and not usual):
+        common = [w for w in words if w.casefold() in FIRST_NAMES]
+        if words[0] in usual or (words[0].casefold() in RARER_FIRST_NAMES and not common and not titled):
             first = words[0]
-        elif words[0].casefold() in RARER_FIRST_NAMES or not usual or titled or words[0].casefold() in _PARTICLES:
+        elif words[0].casefold() in RARER_FIRST_NAMES or not common or titled or words[0].casefold() in _PARTICLES:
             # "Matias João" can be either way round, "Winkel Mann" has no first name, and
             # "Herr Nguyen Van Minh" and "van der Berg" start with the surname: all of it goes.
             return "", " ".join(words)
         else:
-            first = usual[0]  # "Müller Anna"
+            first = common[0]  # "Müller Anna"
         rest = list(words)
         rest.remove(first)
         if titled:
@@ -635,6 +677,16 @@ def _correction(line: str, after_heard: bool) -> re.Match[str] | None:
         first = name[1] if len(name) > 1 and name[0].casefold() in _PARTICLES else name[0]
         return match if first[0].isupper() else None
     return match if after_heard else None
+
+
+def _name_only(line: str, start: int, end: int) -> tuple[int, int]:
+    """Without the words after it that are none: "My name is Anna calling again". For
+    a line with capitals."""
+    words = list(re.finditer(r"\S+", line[start:end]))
+    for word, after in zip(words, words[1:]):
+        if after.group()[0].islower() and after.group() not in _PARTICLES and word.group() not in _PARTICLES:
+            return start, start + word.end()
+    return start, end
 
 
 def _containing(spans: list[tuple[int, int]], inner: list[tuple[int, int]]) -> set[tuple[int, int]]:

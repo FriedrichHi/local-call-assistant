@@ -541,6 +541,38 @@ def test_what_the_third_review_found(text: str, names: list[str], expected: str)
 
 
 def test_a_place_after_a_name_can_be_filled_in_again() -> None:
-    cleaned, replaced = deidentify("Ana do Porto. Vou ao Porto.", knows()())
-    assert cleaned == "Ana. Vou ao [Person 1]."
-    assert replaced.restore(cleaned) == "Ana. Vou ao Porto."
+    cleaned, replaced = deidentify("Ana da Madeira. Vou à Madeira.", knows()())
+    assert cleaned == "Ana. Vou à [Person 1]."
+    assert replaced.restore(cleaned) == "Ana. Vou à Madeira."
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    # Fourth review of 2026-12-26.
+    ("hauptstraße 12\nherr Elmar Koch", ["Elmar Koch"], "[Address 1]\nherr [Person 1]"),
+    ("O meu apelido é Seifert Im Holzhain 14, Lisboa", [], "O meu apelido é [Person 1] [Address 1], Lisboa"),
+    ("my surname is b e c k\nClaire, thanks.", ["Claire"], "my surname is [Spelling 1]\n[Person 1], thanks."),
+    ("My name is Zuri Allison and my manager is Allison Jones.", ["Zuri Allison", "Allison Jones"],
+     "My name is [Person 1] and my manager is Allison."),
+    ("My office number for the rest of the year is 2028.", [], "My office number for the rest of the year is [Phone 1]."),
+    ("O meu número para o resto do ano é 2028.", [], "O meu número para o resto do ano é [Phone 1]."),
+    ("Ich habe Anna das Geld geschickt.", [], "Ich habe Anna das Geld geschickt."),
+    ("Gib Anna das Buch. Das Buch ist neu.", [], "Gib Anna das Buch. Das Buch ist neu."),
+    ("Ich bringe Anna zur Arbeit.", [], "Ich bringe Anna zur Arbeit."),
+    ("Ana do Porto. Vou ao Porto.", [], "Ana do Porto. Vou ao Porto."),
+    ("My name is Anna not Emma. Emma is away.", [], "My name is Anna not Emma. Emma is away."),
+    ("My name is Anna Smith with Acme. Acme will call.", ["Anna Smith"],
+     "My name is Anna with Acme. Acme will call."),
+    ("Call me at 5551234 — 10:30 is fine.", [], "Call me at [Phone 1] — 10:30 is fine."),
+    ("Phone one two three four five six seven. 10:30 is fine.", [], "Phone [Phone 1]. 10:30 is fine."),
+])
+def test_what_the_fourth_review_found(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+def test_a_name_known_only_by_the_address_beside_it() -> None:
+    def only_with_the_street(lines: list[str]) -> list[list[tuple[int, int]]]:
+        return [[m.span() for m in re.finditer("Correia", line)] if "Flores" in line else [] for line in lines]
+
+    text = "Olá,\nrua azul 5 e 0171 5551234.\nLigue para Correia na Alameda das Flores 12, Correia!\nCorreia?"
+    assert deidentify(text, only_with_the_street)[0] == (
+        "Olá,\nrua azul 5 e [Phone 1].\nLigue para [Person 1] na [Address 1], [Person 1]!\n[Person 1]?")
