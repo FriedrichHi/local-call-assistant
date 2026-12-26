@@ -1,0 +1,35 @@
+# Licences of what it downloads
+
+This repository contains only its own code, under the [MIT licence](../LICENSE). Installing it
+downloads libraries, and using it downloads two models. Each has its own licence. Checked on
+26 December 2026 against the installed packages, PyPI and the model pages; it is not legal
+advice.
+
+## Models
+
+| Model | For | Licence |
+|---|---|---|
+| Whisper, converted by [Systran](https://huggingface.co/Systran/faster-whisper-small) (`small`, `large-v3` and others) | transcription | the converted models say MIT; [OpenAI's originals](https://huggingface.co/openai/whisper-small) on Hugging Face say Apache-2.0 |
+| [bert-base-multilingual-cased-ner-hrl](https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl) by Davlan | finding names before a summary | AFL-3.0. The file used is a [conversion by Xenova](https://huggingface.co/Xenova/bert-base-multilingual-cased-ner-hrl), whose page names no licence of its own |
+
+They are downloaded from Hugging Face to your computer and are not part of this repository.
+
+## Libraries it asks for
+
+| Library | For | Licence |
+|---|---|---|
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with CTranslate2 | transcription | MIT |
+| [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause for its own code. The ready-made Linux package of version 18.1.1 contains FFmpeg with the video encoders x264 and x265, which are under the GPL |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name model | MIT |
+| [tokenizers](https://github.com/huggingface/tokenizers), [huggingface-hub](https://github.com/huggingface/huggingface_hub) | the name model and downloads | Apache-2.0 |
+| [NumPy](https://github.com/numpy/numpy) | audio and numbers | BSD-3-Clause and others |
+| [PyAudioWPatch](https://github.com/s0d3s/PyAudioWPatch) | recording on Windows | Apache-2.0 |
+| [nvidia-cublas-cu12](https://pypi.org/project/nvidia-cublas-cu12/) | graphics card on Windows, only with the `gpu` extra | NVIDIA's own, **not open source** |
+
+These bring more libraries along. Checked was what each Linux package says about its own code
+(Python 3.14; faster-whisper 1.2.1, CTranslate2 4.9.5, PyAV 18.1.1, ONNX Runtime 1.32.0,
+tokenizers 0.23.3, huggingface-hub 2.8.0, NumPy 2.5.5). Ready-made packages can contain further system libraries with their own terms, for
+example the GCC runtime; these were not all looked through.
+
+If you want to pass on a bundle with these files, such as an installer, go through the licences of
+everything in it first, above all FFmpeg, x264, x265 and the NVIDIA library.

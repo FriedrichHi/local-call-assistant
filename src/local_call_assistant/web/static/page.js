@@ -102,7 +102,7 @@ function summaryChoice() {
   return {
     node: el("label", { class: "choice for-summaries" }, box,
       el("span", {}, "Let ", el("span", { class: "summaries-by", text: summariesBy || "" }),
-        " write a summary. It gets the text with first names only, without contact details.")),
+        " write a summary. It gets the text right after the transcription. Surnames and contact details are taken out first, but some can be missed.")),
     answer: () => Boolean(summariesBy) && box.checked,
   };
 }
@@ -453,7 +453,7 @@ function summaryCard(job, act) {
   });
   return el("section", { class: "card" },
     el("p", { class: "hint", text: on
-      ? `${by} may write a summary of this recording. It gets the text with first names only, without contact details.`
+      ? `${by} may write a summary of this recording. It gets the text. Surnames and contact details are taken out first, but some can be missed.`
       : "No summary is written of this recording." }),
     job.sent !== null && el("details", {},
       el("summary", { text: `What ${by} was given` }), el("p", { class: "sent", text: job.sent })),

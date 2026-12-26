@@ -1,15 +1,20 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-call-assistant"
 version = "0.1.0"
-description = "Local-first, cross-platform call recording and transcription pipeline"
+description = "Record or import a call, transcribe it on your own computer, and do nothing without consent"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/FriedrichHi/local-call-assistant"
+Changelog = "https://github.com/FriedrichHi/local-call-assistant/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]

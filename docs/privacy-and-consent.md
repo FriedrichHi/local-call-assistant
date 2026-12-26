@@ -19,11 +19,11 @@ Ask before you press Record, and again when someone joins later:
 
 If a service writes summaries for you (see [summaries](summaries.md)), say that too:
 
-> An AI service writes me a summary. It gets the text, without surnames and contact
-> details.
+> An AI service gets the text of our conversation to write me a summary. My computer takes
+> out surnames and contact details first, but it can miss some.
 
-> Eine Zusammenfassung schreibt mir ein KI-Dienst. Er bekommt den Text ohne Nachnamen
-> und Kontaktdaten.
+> Ein KI-Dienst bekommt den Text unseres Gesprächs und schreibt mir eine Zusammenfassung.
+> Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen.
 
 If someone says no, do not record.
 
@@ -55,7 +55,8 @@ lca delete <job> --yes
 
 **Withdrawn** stops a running recording within a second or two, stops further
 processing, and removes the transcript and analysis. The audio is held. If it was
-a mistake, confirm again and the recording is processed from the start.
+a mistake, confirm again and the recording is processed from the start. You can still play
+a recording that is held; it is only not processed.
 
 **Delete** also removes the audio, for good. What remains is a marker with the
 job ID, the time and the checksum of the audio, so that the same file is not
@@ -81,7 +82,20 @@ Neither can undo everything:
 
 ## What leaves this machine
 
-Nothing, unless you switch it on: `[claude]` or `[hermes]` sends the text without
-surnames and contact details, and only for recordings you allowed it for
-([summaries](summaries.md)); `[homeserver]` sends the audio to a machine of yours. See
-[architecture](architecture.md#privacy).
+Nothing about your calls, unless you switch it on:
+
+- **`[claude]` or `[hermes]`** sends the text right after the transcription, for recordings you
+  allowed it for. Surnames and contact details are taken out first, but some can be missed
+  ([summaries](summaries.md)).
+- **`[homeserver]`** sends the whole recording file to a machine of yours, with everything in it,
+  also a picture track of a video file, and its checksum.
+- **The page on your phone** ([phone](phone.md)) shows the recordings with their file names, your
+  remarks, the transcripts and the summaries to every device that you signed in.
+
+See [architecture](architecture.md#privacy).
+
+There is one more connection, without any content of a call: the models come from
+huggingface.co. Before each transcription the program asks there whether its speech model is
+current, and downloads what is missing or new. The model that finds names is downloaded once and
+not asked about again. Like every website, that one sees your internet address. Once the models
+are there, setting the environment variable `HF_HUB_OFFLINE=1` stops this.

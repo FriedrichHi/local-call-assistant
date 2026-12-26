@@ -1,8 +1,9 @@
-# Summaries without surnames
+# Summaries, and the filter before them
 
 A summary is written by Claude (or a Hermes server), so for that the text of the
 conversation has to leave your computer. Before it does, names are shortened and
-contact details are taken out, on your computer. This is off until you switch it on.
+contact details are taken out, on your computer, as far as the filter finds them; it
+[misses some](#what-it-does-not-do). This is off until you switch it on.
 
 | Said | Sent |
 |---|---|
@@ -42,6 +43,33 @@ because the model is missing, damaged or does not work on this computer, nothing
 sent and the summary fails with a message. A draft note then waits too, until you try
 again or switch the summary off for that recording.
 
+## Read it before it is sent
+
+The text is sent right after the transcription. To look at it first, leave the summary off.
+For a recording that is not confirmed yet, when everyone agreed:
+
+```bash
+lca consent <job> --everyone-agreed --no-summary
+lca process <job>
+lca preview <job>           # prints the text that would be sent, and sends nothing
+```
+
+(Already confirmed, but not processed yet? Then start with `lca summary <job> --off` instead
+of the first line; it leaves your answer and remark as they are.)
+
+**Stop here and read it.** If the preview failed, or shows something that must not go out, leave
+the summary off. If you are content with it:
+
+```bash
+lca summary <job> --on
+lca process <job>           # this sends it
+```
+
+The program adds one line with the recording's random ID above the text.
+
+The page has no such preview: untick the summary there, use `lca preview`, and then let it be
+written from the recording's own page.
+
 ## Per recording
 
 Once it is switched on, the page asks with every recording whether Claude may write a
@@ -68,7 +96,13 @@ stays as it is. Withdrawing consent and deleting remove the same files.
 people could still recognise them from what is said. Do not send a conversation that
 must not be read by others; untick the box for it.
 
-- **It misses things now and then.** Measured on 2026-12-12 with made-up sentences and
+- **It misses things.** On 2026-12-23, invented conversations that were made difficult on
+  purpose and not used to write the rules were run through it: 58 of 196 surnames and
+  contact details got through in part or whole (29.6 percent), among them 22 of 56
+  surnames, 16 of 44 phone numbers and 14 of 48 email addresses. The conversations and
+  the script are in [pull request 11](https://github.com/FriedrichHi/local-call-assistant/pull/11). They cannot say
+  how often a real call leaks, but do not expect a clean text.
+- **An earlier, easier check** on 2026-12-12 used made-up sentences and
   conversations in German, English and Portuguese: each time a new text was tried for
   the first time, 9 of 164 surnames and contact details got through, about one in
   eighteen. After the rules were improved, 3 of 210 in all texts still do, among them
