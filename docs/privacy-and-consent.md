@@ -108,8 +108,8 @@ are there, setting the environment variable `HF_HUB_OFFLINE=1` stops this.
   This program switches that off with `ORT_DISABLE_TELEMETRY=1`, unless you have set that variable
   yourself. Earlier versions, up to 26 December 2026, did not. What they sent was not measured;
   nothing we know of suggests text or sound of a call.
-  - To update, run the `pip install` command from the introduction again. On Windows that matters:
-    versions of the library before 1.31 can't be switched off this way. A second computer that
+  - To update, run `git pull` in the program's folder, then the `pip install` command from the
+    introduction again, and restart the page. On Windows the second step matters: versions of the library before 1.31 can't be switched off this way. A second computer that
     transcribes for you needs the update too.
   - What the library left behind is in a folder named `.onnxruntime`, on Linux in
     `~/.cache/Microsoft/DeveloperTools`. You can delete it.
