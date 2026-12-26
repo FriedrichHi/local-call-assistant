@@ -332,14 +332,14 @@ def test_a_misheard_name_and_its_correction() -> None:
 
 
 @pytest.mark.parametrize("text", [
-    "Ich habe Anna Bescheid gesagt.", "Nora kommt morgen.", "Ask Claire today.", "Fast, alles fertig.",
+    "Ich habe Anna Bescheid gesagt.", "Nora kommt morgen.", "Ask Laura today.", "Fast, alles fertig.",
     "Die Teams und die Tickets sind da.", "the year we open", "We met the Germans.",
     "Anna Unterlagen schicken.", "Fale com a Ana do trabalho.", "Die Details fehlen.",
     "Let us review the Options.", "Anna Hilfe holen.", "Open the Windows settings.", "Ask the Sales team.",
     "Die Unterlagen von Anna liegen da.", "Close the door, please.",
 ])
 def test_ordinary_text_around_first_names_stays(text: str) -> None:
-    assert clean(text, "Anna", "Nora", "Claire") == text
+    assert clean(text, "Anna", "Nora", "Laura") == text
 
 
 def test_a_particle_goes_with_its_surname() -> None:
@@ -517,3 +517,30 @@ def test_many_different_surnames_stay_fast() -> None:
     start = time.perf_counter()
     assert "Winter" not in clean("\n".join(f"Surname: Winter{i}." for i in range(2000)))
     assert time.perf_counter() - start < 4  # 11 s when every line built its own expression
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    # Third review of 2026-12-26. A rarer first name alone can be the surname.
+    ("My name is John\nAllison.", ["Allison"], "My name is John\n[Person 1]."),
+    ("Allison is my surname.", ["Allison"], "[Person 1] is my surname."),
+    ("Claire Ashdown is here. Ask Claire.", ["Claire Ashdown", "Claire"], "Claire is here. Ask Claire."),
+    ("Matias João, apelido primeiro.", ["Matias João"], "[Person 1], apelido primeiro."),
+    ("My work number this year: 2028. Call me there.", [], "My work number this year: [Phone 1]. Call me there."),
+    ("In der Alten Mühlbrücke 7", [], "[Address 1]"),
+    ("Call 5551234 10am is fine.", [], "Call [Phone 1] 10am is fine."),
+    # Names and places after "and" or "from" are not the speaker's surname.
+    ("My name is Anna and Peter\nwill join us later. Peter is here.", [],
+     "My name is Anna and Peter\nwill join us later. Peter is here."),
+    ("My name is Anna from Berlin. Berlin is in Germany.", [], "My name is Anna from Berlin. Berlin is in Germany."),
+    ("Ich heiße Anna und Peter und Maria und Thomas und Eva und Lisa und Paul und Lukas und Max.", [],
+     "Ich heiße Anna und Peter und Maria und Thomas und Eva und Lisa und Paul und Lukas und Max."),
+    ("Anna von " * 8 + "Anna.", [], "Anna von " * 8 + "Anna."),
+])
+def test_what_the_third_review_found(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+def test_a_place_after_a_name_can_be_filled_in_again() -> None:
+    cleaned, replaced = deidentify("Ana do Porto. Vou ao Porto.", knows()())
+    assert cleaned == "Ana. Vou ao [Person 1]."
+    assert replaced.restore(cleaned) == "Ana. Vou ao Porto."

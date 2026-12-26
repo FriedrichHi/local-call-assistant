@@ -2,7 +2,7 @@
 stands alone. A first name that is missing here is replaced as well, which is the safe
 mistake. Names that are more often surnames are left out."""
 
-COMMON_FIRST_NAMES = frozenset("""
+FIRST_NAMES = frozenset("""
 aaron abigail achim ada adam adele adrian agnes ahmed ahmet aisha alan albert alejandro alessandra alessandro alex
 alexa alexander alexandra alexandre alexia alexis alfred ali alice alicia alina alison almut alma amalia amanda amelie
 amelia amina amir amy ana anabela anastasia andre andrea andreas andreia andrew andrzej andy angela angelika angelina
@@ -58,9 +58,9 @@ volker volkmar walter waltraud wanda werner wendy wiebke wilfried wilhelm willi 
 wolfram xavier yannick yara yasemin yasmin yusuf yvette yvonne zeynep zoe zoé
 """.split())
 
-# Kept too when they come first or stand alone. After an unknown word they may as well be the
-# surname, "Zuri Elmar", so there both go.
-FIRST_NAMES = COMMON_FIRST_NAMES | frozenset("""
+# Kept only in front of a surname, "Claire Ashdown". Alone, "Allison", it may as well be the
+# surname, so there it is replaced.
+RARER_FIRST_NAMES = frozenset("""
 abby abdul adeline adriana adrienne agatha aidan aileen aimee alba alberto aleksandra alessia alfie alfredo alicja
 alissa alistair allison alícia amalie amara amira amos amélia ana-maria anabel anais andrei andres andrés angus anika
 annabelle annalena annemarie annie anouk antonella antónia arda ari arian ariana arianna arjun arlo armin arnd arya
