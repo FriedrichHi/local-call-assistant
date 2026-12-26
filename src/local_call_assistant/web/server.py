@@ -34,6 +34,7 @@ from urllib.parse import unquote, urlsplit
 from local_call_assistant.capture import CaptureError
 from local_call_assistant.consent import ConsentError
 from local_call_assistant.storage.spool import SpoolError
+from local_call_assistant.web.controls import ROUTE_SPECS, Controls
 from local_call_assistant.web.auth import Gate, SESSION_SECONDS, SignInLocked
 from local_call_assistant.web.service import RequestError, Service
 
@@ -110,13 +111,26 @@ class StatusStreams:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._open: list[object] = []
+        self._ended = False
+
+    def count(self) -> int:
+        """How many pages on this computer are open right now."""
+        with self._lock:
+            return len(self._open)
+
+    def end_all(self) -> None:
+        """End every open connection, for good: the program closes, or starts again in
+        place. One that comes after this ends at once, so none outlives this server."""
+        with self._lock:
+            self._ended, self._open = True, []
 
     @contextmanager
     def one(self) -> Iterator[Callable[[], bool]]:
         """Yields a function that tells whether this connection may stay open."""
         me = object()
         with self._lock:
-            self._open = [*self._open, me][-MAX_STATUS_STREAMS:]
+            if not self._ended:
+                self._open = [*self._open, me][-MAX_STATUS_STREAMS:]
         try:
             yield lambda: me in self._open
         finally:
@@ -130,6 +144,7 @@ class PageServer(ThreadingHTTPServer):
     # option would let another program take over the port, so there the opposite
     # is asked for in server_bind.
     allow_reuse_address = os.name != "nt"
+    controls: Controls | None = None  # set by whoever starts the page, see web/app.py
 
     def __init__(self, port: int, service: Service, gate: Gate,
                  public_origin: str | None = None) -> None:
@@ -193,7 +208,8 @@ class Handler(BaseHTTPRequestHandler):
         if method != "GET" and (self._only("Origin") or "").lower() != address.origin:
             raise RequestError("this request did not come from the page", 403)
         path = urlsplit(self.path).path
-        matches = [(r, m) for r in ROUTES if r.method == method and (m := r.pattern.fullmatch(path))]
+        matches = [(r, m) for r in (*ROUTES, *CONTROL_ROUTES)
+                   if r.method == method and (m := r.pattern.fullmatch(path))]
         public = any(route.public for route, _ in matches)
         if not public and not self.server.gate.is_session(self._cookie()):
             if method == "GET" and path == "/":
@@ -484,6 +500,11 @@ JOB = r"/api/jobs/([0-9a-f]{32})"
 def _route(method: str, pattern: str, handler: Callable[..., None], public: bool = False,
            local: bool = False) -> Route:
     return Route(method, re.compile(pattern), handler, public, local)
+
+
+# Closing the program and its settings (web/controls.py). Checked like every other route.
+CONTROL_ROUTES = tuple(_route(method, pattern, handler, local=local)
+                       for method, pattern, handler, local in ROUTE_SPECS)
 
 
 ROUTES = (

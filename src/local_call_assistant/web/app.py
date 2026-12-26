@@ -5,8 +5,10 @@ from __future__ import annotations
 import errno
 import signal
 import sys
+import time
 import webbrowser
 from collections.abc import Callable
+from dataclasses import dataclass
 from types import FrameType
 
 from local_call_assistant.capture import CaptureError, system_backend
@@ -14,19 +16,43 @@ from local_call_assistant.config import Config
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.auth import Gate, load_or_create_key
+from local_call_assistant.web.controls import Controls
 from local_call_assistant.web.server import LOOPBACK, PageServer
 from local_call_assistant.web.service import Service
 from local_call_assistant.web.worker import Worker
 
 PAGE_LOCK_NAME = "page.lock"
+ALREADY_RUNNING = 2
+# Windows reports a port that it keeps for something else as "access denied".
+PORT_TAKEN = frozenset({errno.EADDRINUSE, errno.EACCES, getattr(errno, "WSAEACCES", errno.EACCES)})
+# Starting again in place: how long the port of the round before may take to become
+# free. The connections of the page that is open end a moment after that round.
+SAME_PORT_SECONDS = 6.0
+SAME_PORT_RETRY_SECONDS = 0.3
 
 
-def serve(config: Config, pipeline: Pipeline, *, open_browser: bool) -> int:
+@dataclass
+class Desktop:
+    """What starting from the desktop icon changes (see desktop/starter.py).
+
+    The page gets its own window instead of a browser tab. A port that another program
+    uses is no reason to give up: any free one does, because nobody types the address.
+    And the program ends by itself: with its window, with Quit, or to start again with
+    new settings.
+    """
+    open_url: Callable[[str], None]
+    started: Callable[[int], None] = lambda port: None  # the page is up, on this port
+    port: int | None = None  # the port of the round before, when it starts again in place
+    outcome: str | None = None  # why the page ended, set when serve returns
+
+
+def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
+          desktop: Desktop | None = None) -> int:
     """Run the page until it is interrupted. Only one per runtime folder."""
     lock = JobLock(pipeline.spool.locks / PAGE_LOCK_NAME)
     if not lock.acquire():
         print("the page is already running for this folder", file=sys.stderr)
-        return 2
+        return ALREADY_RUNNING
     worker = Worker(config.runtime_root)
     service = Service(config, pipeline, worker)
     # A service manager stops programs with SIGTERM. Treated like Ctrl+C, so that
@@ -34,15 +60,28 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool) -> int:
     signal.signal(signal.SIGTERM, _interrupt)
     try:
         gate = Gate(load_or_create_key(config.runtime_root))
-        with PageServer(config.page.port, service, gate, config.page.public_origin) as server:
+        with _page_server(config, service, gate, desktop) as server:
             port = server.server_address[1]
+            open_url = webbrowser.open if desktop is None else desktop.open_url
+            server.controls = controls = Controls(server, service, gate,
+                                                  desktop=desktop is not None,
+                                                  notice=_port_notice(config, port))
             service.prepare()
-            _add_recorder(service, lambda: _open_page(gate, port))
+            _add_recorder(service, lambda: _open_page(gate, port, open_url))
             worker.start()
             _announce(config, port)
-            if open_browser:
-                _open_page(gate, port)
+            if desktop is not None:
+                desktop.started(port)
+                if config.page.public_origin is None:  # other devices use it without a window
+                    controls.watch()
+            # Also when it starts again in place on another port: the window that is
+            # open only knows the old one (the starter closes it).
+            moved = desktop is not None and desktop.port not in (None, port)
+            if open_browser or moved:
+                _open_page(gate, port, open_url)
             server.serve_forever()
+        if desktop is not None:
+            desktop.outcome = controls.outcome
         return 0
     except OSError as error:
         if error.errno != errno.EADDRINUSE:
@@ -62,6 +101,41 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool) -> int:
 
 def _interrupt(signal_number: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
+
+
+def _page_server(config: Config, service: Service, gate: Gate,
+                 desktop: Desktop | None) -> PageServer:
+    """The page on its port; from the desktop icon on another one if that port is taken.
+
+    Starting again in place, the port of the round before comes first, and gets a moment
+    to become free: the window that is open knows only that one.
+    """
+    ports = [config.page.port] if desktop is None else [desktop.port, config.page.port, 0]
+    wanted = [port for port in dict.fromkeys(ports) if port is not None]
+    for port in wanted:
+        same = desktop is not None and port == desktop.port
+        patient_until = time.monotonic() + (SAME_PORT_SECONDS if same else 0)
+        while True:
+            try:
+                return PageServer(port, service, gate, config.page.public_origin)
+            except OSError as error:
+                if port == wanted[-1] or error.errno not in PORT_TAKEN:
+                    raise
+            if time.monotonic() >= patient_until:
+                break
+            time.sleep(SAME_PORT_RETRY_SECONDS)
+    raise AssertionError("unreachable: the last port either works or raises")
+
+
+def _port_notice(config: Config, port: int) -> str:
+    if port == config.page.port:
+        return ""
+    notice = (f"Port {config.page.port} is used by another program, so this time the page "
+              f"runs on port {port}.")
+    if config.page.public_origin:
+        notice += (" Other devices cannot reach it until that program is closed and this "
+                   "one is started again.")
+    return notice
 
 
 def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
@@ -86,6 +160,10 @@ def _announce(config: Config, port: int) -> None:
     print("'lca page-key' shows the key to sign in with.")
 
 
-def _open_page(gate: Gate, port: int) -> None:
+def _open_page(gate: Gate, port: int, open_url: Callable[[str], object]) -> None:
     # The part after # is not sent to any server, and the code works once.
-    webbrowser.open(f"http://{LOOPBACK}:{port}/sign-in#{gate.new_code()}")
+    open_url(sign_in_address(port, gate.new_code()))
+
+
+def sign_in_address(port: int, code: str) -> str:
+    return f"http://{LOOPBACK}:{port}/sign-in#{code}"
