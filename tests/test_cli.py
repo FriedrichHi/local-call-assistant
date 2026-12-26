@@ -98,6 +98,9 @@ def test_a_hint_on_windows_is_safe_in_powershell(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(sys, "platform", "win32")
     assert _lca(r"C:\My calls") == r'lca --home "C:\My calls"'
     assert _lca(r"C:\Tom's $100") == r"lca --home 'C:\Tom''s $100'"
+    assert _lca("C:\\O\u2019Brien ($)") == "lca --home 'C:\\O\u2019\u2019Brien ($)'"
+    assert _lca("C:\\O\u2019Brien") == 'lca --home "C:\\O\u2019Brien"'
+    assert _lca("C:\\the \u201cbig\u201d one") == "lca --home 'C:\\the \u201cbig\u201d one'"
 
 
 def test_ingest_explains_a_file_that_is_too_new(

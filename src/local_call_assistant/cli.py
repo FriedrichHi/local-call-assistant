@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import sys
 from collections.abc import Sequence
@@ -99,9 +100,11 @@ def _lca(home: str | None) -> str:
         return "lca"
     if sys.platform != "win32":
         return f"lca --home {shlex.quote(home)}"
-    # A Windows path has no double quote in it. PowerShell would replace $ and ` inside them.
-    quoted = "'" + home.replace("'", "''") + "'" if set(home) & set("$`") else f'"{home}"'
-    return f"lca --home {quoted}"
+    # A Windows path has no plain double quote in it. PowerShell replaces $ and ` between
+    # double quotes, and takes typographic quotes for plain ones.
+    if not set(home) & set("$`\u201c\u201d\u201e"):
+        return f'lca --home "{home}"'
+    return "lca --home '" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", home) + "'"
 
 
 def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str,
