@@ -4,6 +4,8 @@ There are no releases yet; everything here is on the `main` branch as version 0.
 
 ## Unreleased
 
+- **The filter before a summary misses less.** In the hard test 18 of 196 surnames and contact
+  details got through instead of 58. [What it still misses](docs/privacy-bench.md#after-the-fix).
 - `lca process` says what to do when transcription is switched off. Before, the recording stayed
   "skipped" without a word.
 - The page, the command line and the sentences to read out no longer promise that all surnames and

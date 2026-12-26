@@ -131,9 +131,8 @@ German. Following the law, contracts and workplace rules stays your responsibili
 | recordings with file names and remarks, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
 
 **The text for a summary is not anonymous.** First names, companies and places stay, and the
-filter misses details: on invented calls made difficult on purpose, 58 of 196 surnames and
-contact details got through ([measured](https://github.com/FriedrichHi/local-call-assistant/pull/11)
-on 23 December 2026). To read the text **before** it is sent, leave the summary off at first:
+filter misses details: on invented calls made difficult on purpose, 18 of 196 surnames and
+contact details got through ([measured](docs/privacy-bench.md) on 26 December 2026). To read the text **before** it is sent, leave the summary off at first:
 [how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, nothing is sent.
 
 The program doesn't encrypt its files. Use disk encryption.
