@@ -86,6 +86,17 @@ def test_analysis_reaches_the_note_through_an_isolated_call(
     assert "Ship on Friday." in note
 
 
+def test_what_someone_switched_off_in_claude_stays_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    switches = {"DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1", "DISABLE_ERROR_REPORTING": "1",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    for name in switches:
+        monkeypatch.delenv(name, raising=False)
+    assert not switches.keys() & claude_cli.child_environment().keys()  # not decided for them
+    for name, value in switches.items():
+        monkeypatch.setenv(name, value)
+    assert switches.items() <= claude_cli.child_environment().items()
+
+
 @pytest.mark.parametrize("mode", ["is-error", "exit", "garbage"])
 def test_failures_are_recorded_without_cli_output(
         spool: RecordingSpool, recorded: Manifest, record: Path, tmp_path: Path,
