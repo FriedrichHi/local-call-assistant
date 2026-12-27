@@ -1,0 +1,23 @@
+/* Settings and Quit (controls.js). Only on the computer the program runs on. */
+header { justify-content: flex-end; gap: .25rem; }
+header .home { margin-right: auto; }
+#app-settings { order: 1; }
+#sign-out { order: 2; }
+#app-quit { order: 3; }
+.banner.notice { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+dialog {
+  width: min(36rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto;
+  padding: 1.25rem; border: 1px solid var(--line); border-radius: .75rem;
+  background: var(--card); color: var(--ink);
+}
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog h2 { font-size: 1.25rem; }
+dialog fieldset { margin: 1.25rem 0; }
+dialog .remark { margin: .75rem 0 .25rem; }
+dialog .hint { margin: .35rem 0 0; }
+dialog ul { padding-left: 1.2rem; }
+#settings-more { margin-top: 1.25rem; }
+#settings-more summary { cursor: pointer; color: var(--muted); min-height: 1.5rem; }
+#settings-more button { margin-top: .6rem; }
+#settings-closing { margin-top: 1.25rem; }
+#app-closed { text-align: center; }

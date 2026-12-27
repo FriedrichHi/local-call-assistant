@@ -1,0 +1,317 @@
+"""Quit and Settings on the page: only on this computer, and never through a recording."""
+
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from test_page import NO_JOB, PUBLIC, Page, StandInRecorder, _example, page  # noqa: F401
+
+from local_call_assistant.config import load_config
+from local_call_assistant.web import auth, controls as controls_module
+from local_call_assistant.web.controls import CLOSED, QUIT, RESTART, Controls
+from local_call_assistant.web.server import CONTROL_ROUTES, ROUTES
+
+
+class Recording(StandInRecorder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.state = "recording"
+
+    def status(self) -> dict:
+        return {"state": self.state, "message": ""}
+
+
+class Ends:
+    """Stands in for the server's shutdown, so the page of the test stays up."""
+
+    def __init__(self, controls: Controls, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.happened = threading.Event()
+        monkeypatch.setattr(controls, "_shut_down", self.happened.set)
+
+
+def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tuple[Controls, Ends]:
+    page.server.controls = made = Controls(page.server, page.service, page.server.gate, **options)
+    return made, Ends(made, monkeypatch)
+
+
+def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 8
+    page.server.controls = Controls(page.server, page.service, page.server.gate)
+    host = PUBLIC.removeprefix("https://")
+    _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
+                              cookie="", host=host, origin=PUBLIC)
+    elsewhere = headers["set-cookie"].split(";")[0]
+    for route in CONTROL_ROUTES:
+        path = _example(route).replace("controls.js|controls.css", "controls.js")
+        assert not route.public
+        assert page.call(route.method, path, host="evil.example")[0] == 421
+        assert page.call(route.method, path, cookie="x=y")[0] == 401
+        if route.method == "POST":
+            assert page.call("POST", path, origin="http://evil.example")[0] == 403
+        status, _, body = page.call(route.method, path, headers={"tailscale-funnel-request": "?1"})
+        assert status == 403 and b"public internet" in body
+        status = page.call(route.method, path, host=host, origin=PUBLIC, cookie=elsewhere)[0]
+        assert status == (403 if route.local else 200), path
+    assert [r.pattern.pattern for r in CONTROL_ROUTES if not r.local] == [
+        r"/static/(controls\.js|controls\.css)"]
+    assert page.server.controls.outcome is None
+
+
+def test_a_page_started_without_them_has_no_such_routes(page: Page) -> None:
+    assert page.json("GET", "/api/app", expect=404)["error"] == "there is no such page"
+    page.json("POST", "/api/app/quit", {"anyway": True}, expect=404)
+    assert page.call("GET", "/static/controls.js")[0] == 200  # the page itself always loads
+
+
+def test_quit_ends_the_program(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, ends = with_controls(page, monkeypatch, desktop=True, notice="Port 1 is used.")
+    assert page.json("GET", "/api/app") == {"desktop": True, "notice": "Port 1 is used.",
+                                            "busy": None, "ends_with_window": False,
+                                            "started": made.started}
+    # Another program each time: a window sees that the one it waited for is the new one.
+    assert Controls(page.server, page.service, page.server.gate).started != made.started
+    page.server.controls = made
+    page.json("POST", "/api/app/quit", {"anyway": "yes"}, expect=400)
+    assert made.outcome is None
+    assert page.json("POST", "/api/app/quit") == {}
+    assert ends.happened.wait(5) and made.outcome == QUIT
+
+
+def test_nothing_ends_the_program_while_it_records(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, ends = with_controls(page, monkeypatch, desktop=True)
+    page.service.recorder = recorder = Recording()
+    for state in ("recording", "paused", "saving"):
+        recorder.state = state
+        for body in ({}, {"anyway": True}):
+            answer = page.json("POST", "/api/app/quit", body, expect=409)
+            assert answer["reason"] == "recording" and "Stop and save it first" in answer["error"]
+        answer = page.json("POST", "/api/app/settings", {"values": {"language": "de"}, "anyway": True},
+                           expect=409)
+        assert answer["reason"] == "recording"
+    assert made.outcome is None and not (page.root / "config.toml").exists()
+    recorder.state = "idle"
+    page.json("POST", "/api/app/quit")
+    assert ends.happened.wait(5)
+
+
+def test_no_recording_starts_once_the_program_is_on_its_way_out(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[tuple] = []
+    page.service.start_recording = lambda *chosen: started.append(chosen) or "a-job"
+    with_controls(page, monkeypatch)
+    start = {"state": "only-me", "remark": "", "summary": False}
+    assert page.json("POST", "/api/recorder/start", start) == {"job_id": "a-job"}
+    page.json("POST", "/api/app/quit", {})  # nothing runs, so it ends: decided
+    refused = page.json("POST", "/api/recorder/start", start, expect=409)
+    assert refused["error"] == controls_module.CLOSING and len(started) == 1
+
+
+def test_no_work_on_a_transcript_starts_once_the_program_is_on_its_way_out(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    added: list[str] = []
+    page.service.worker.add = added.append
+    with_controls(page, monkeypatch)
+    page.service.worker.add("before")
+    with page.server.streams.one() as may_stay:
+        page.json("POST", "/api/app/quit", {})
+        page.service.worker.add("after")  # the next start takes it up, nothing is cut off
+        assert added == ["before"]
+        assert may_stay()
+        page.server.streams.end_all()  # what the shutdown does first
+        assert not may_stay()  # the open page is let go ...
+    with page.server.streams.one() as late:
+        assert not late() and page.server.streams.count() == 0  # ... and none comes after
+
+
+def test_work_on_a_transcript_is_only_cut_off_after_asking(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, ends = with_controls(page, monkeypatch, desktop=True)
+    (page.root / "slow").touch()
+    job_id = page.upload()["job_id"]
+    page.wait_for(job_id, lambda job: job["activity"] == "working")
+    assert page.json("GET", "/api/app")["busy"] == "working"
+    answer = page.json("POST", "/api/app/quit", expect=409)
+    assert answer["reason"] == "working" and "is cut off" in answer["error"]
+    assert page.json("POST", "/api/app/settings", {"values": {"language": "de"}},
+                     expect=409)["reason"] == "working"
+    assert made.outcome is None
+    page.json("POST", "/api/app/quit", {"anyway": True})
+    assert ends.happened.wait(5) and made.outcome == QUIT
+
+
+def test_a_code_from_the_running_program_signs_one_window_in(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    with_controls(page, monkeypatch)
+    code = page.json("POST", "/api/app/code")["code"]
+    status, headers, _ = page.call("POST", "/api/sign-in", {"code": code}, cookie="")
+    assert status == 200 and headers["set-cookie"].startswith("lca_session=")
+    assert page.call("POST", "/api/sign-in", {"code": code}, cookie="")[0] == 403  # only once
+
+
+def test_settings_are_shown_saved_and_take_effect_by_starting_again(
+        page: Page, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    made, ends = with_controls(page, monkeypatch, desktop=True)
+    shown = page.json("GET", "/api/app/settings")
+    assert shown["values"] == {"transcription": True, "model": "small", "language": "",
+                               "device": "auto", "summaries": False, "inbox": ""}
+    assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 7
+    assert page.json("POST", "/api/app/settings", {"values": shown["values"]}) == {"restart": None}
+    assert made.outcome is None and not (page.root / "config.toml").exists()
+    for body in ({}, {"values": []}, {"values": {}, "anyway": 1}):
+        page.json("POST", "/api/app/settings", body, expect=400)
+    for values in ({"port": 1}, {"model": "../x"}, {"inbox": str(tmp_path / "missing")}):
+        assert "error" in page.json("POST", "/api/app/settings", {"values": values}, expect=409)
+    assert page.json("POST", "/api/app/settings", {"values": {
+        "model": "large-v3", "language": "de", "inbox": str(tmp_path)}}) == {"restart": "now"}
+    assert ends.happened.wait(5) and made.outcome == RESTART
+    config = load_config(page.root)
+    assert (config.transcription.model, config.transcription.language) == ("large-v3", "de")
+    assert config.obsidian.inbox == tmp_path
+
+
+def test_settings_say_where_the_sound_goes_as_the_file_says_now(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    with_controls(page, monkeypatch, desktop=True)
+    assert page.json("GET", "/api/app/settings")["transcription_elsewhere"] is False
+    # Changed in an editor while the program runs: work on the next recording reads the
+    # file, so the page must not go on saying that the sound stays on this computer.
+    (page.root / "config.toml").write_text(
+        '[transcription]\nenabled = true\nmodel = "tiny"\n'
+        '[homeserver]\nenabled = true\nhost = "server"\nremote_command = "/usr/bin/lca"\n',
+        encoding="utf-8")
+    assert load_config(page.root).homeserver.enabled  # the file is one the program accepts
+    shown = page.json("GET", "/api/app/settings")
+    assert shown["transcription_elsewhere"] is True and shown["values"]["model"] == "tiny"
+    # What the page showed can be taken back from the page: the change is measured
+    # against the file, not against the settings the program started with.
+    made = page.server.controls
+    assert page.json("POST", "/api/app/settings", {"values": {"model": "small"}}) == {"restart": "now"}
+    assert load_config(page.root).transcription.model == "small" and made.outcome == RESTART
+    for mistake in ("[page]\nport = 80\n", 'obsidian = "C:/Notes"\n'):
+        (page.root / "config.toml").write_text(mistake, encoding="utf-8")
+        assert page.json("GET", "/api/app/settings")["values"]["model"] == "small"  # as it runs
+
+
+def test_only_what_was_asked_for_is_written(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, _ends = with_controls(page, monkeypatch, desktop=True)
+    path = page.root / "config.toml"
+    # A section written as a value: saving says so and writes nothing.
+    path.write_text('obsidian = "C:/Notes"\n', encoding="utf-8")
+    refused = page.json("POST", "/api/app/settings", {"values": {"language": "de"}}, expect=409)
+    assert "mistake" in refused["error"] and path.read_text(encoding="utf-8") == 'obsidian = "C:/Notes"\n'
+    # Summaries were switched on in an editor while the page was open. The page sends
+    # the one choice the user changed; nothing else is put back as it was before.
+    path.write_text("[claude]\nenabled = true\n", encoding="utf-8")
+    assert page.json("GET", "/api/app/settings")["values"]["summaries"] is True
+    assert page.json("POST", "/api/app/settings", {"values": {"language": "de"}}) == {"restart": "now"}
+    saved = load_config(page.root)
+    assert saved.claude.enabled and saved.transcription.language == "de" and made.outcome == RESTART
+
+
+def test_saving_starts_again_when_the_file_says_more_than_the_program_knows(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, _ends = with_controls(page, monkeypatch, desktop=True)
+    assert page.json("POST", "/api/app/settings", {"values": {}}) == {"restart": None}
+    assert made.outcome is None  # nothing to write, nothing new in the file
+    # Who writes the summaries was changed in an editor. The program still asks for
+    # consent with the old name, so Save starts it again, with nothing left to write.
+    text = "[claude]\nenabled = true\n"
+    (page.root / "config.toml").write_text(text, encoding="utf-8")
+    assert page.json("POST", "/api/app/settings", {"values": {}}) == {"restart": "now"}
+    assert made.outcome == RESTART
+    assert (page.root / "config.toml").read_text(encoding="utf-8") == text
+
+
+def test_the_two_icons_are_switched_from_the_page(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    with_controls(page, monkeypatch, desktop=True)
+    off_and_on = {"desktop": False, "start_menu": True}
+    assert page.json("GET", "/api/app/settings")["shortcuts"] is None  # no launcher set this up
+    refused = page.json("POST", "/api/app/shortcuts", off_and_on, expect=409)
+    assert "not started from it" in refused["error"]
+    for body in ({}, {"desktop": "no", "start_menu": True}, {"desktop": False}):
+        page.json("POST", "/api/app/shortcuts", body, expect=400)
+    asked: list[dict] = []
+    monkeypatch.setattr(controls_module.shortcuts, "state", lambda: {"desktop": True, "start_menu": True})
+    monkeypatch.setattr(controls_module.shortcuts, "change", lambda wanted: asked.append(wanted) or wanted)
+    assert page.json("GET", "/api/app/settings")["shortcuts"] == {"desktop": True, "start_menu": True}
+    assert page.json("POST", "/api/app/shortcuts", off_and_on) == {"shortcuts": off_and_on}
+    assert asked == [off_and_on]
+
+
+def test_started_from_a_command_it_says_to_start_again_by_hand(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, _ = with_controls(page, monkeypatch, desktop=False)
+    page.service.recorder = Recording()  # nothing is ended, so a recording is no obstacle
+    assert page.json("POST", "/api/app/settings",
+                     {"values": {"summaries": True}}) == {"restart": "by hand"}
+    assert made.outcome is None and load_config(page.root).claude.enabled
+
+
+def test_the_settings_file_is_made_before_it_is_shown(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    with_controls(page, monkeypatch)
+    started = []
+    monkeypatch.setattr(controls_module.subprocess, "Popen", lambda command, **_: started.append(command))
+    monkeypatch.setattr(controls_module.os, "name", "nt")
+    answer = page.json("POST", "/api/app/settings/open-file")
+    file = page.root / "config.toml"
+    assert answer == {"file": str(file), "opened": True} and started == [["notepad.exe", str(file)]]
+    assert file.read_text(encoding="utf-8").startswith("# Settings of") and load_config(page.root)
+    file.write_text("max_attempts = 4\n", encoding="utf-8")
+    page.json("POST", "/api/app/settings/open-file")
+    assert file.read_text(encoding="utf-8") == "max_attempts = 4\n"  # never written over
+
+
+def _watching(page: Page, monkeypatch: pytest.MonkeyPatch, first_page: float = 60.0):
+    monkeypatch.setattr(controls_module, "WATCH_SECONDS", 0.02)
+    monkeypatch.setattr(controls_module, "CLOSED_SECONDS", 0.3)
+    monkeypatch.setattr(controls_module, "FIRST_PAGE_SECONDS", first_page)
+    made, ends = with_controls(page, monkeypatch, desktop=True)
+    made.watch()
+    assert page.json("GET", "/api/app")["ends_with_window"]
+    return made, ends
+
+
+def test_the_program_ends_with_its_last_window(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, ends = _watching(page, monkeypatch)
+    assert not ends.happened.wait(0.8)  # no window yet: it is still on its way
+    with page.server.streams.one(), page.server.streams.one():
+        assert not ends.happened.wait(0.8)  # open
+    assert ends.happened.wait(5) and made.outcome == CLOSED
+
+
+def test_it_does_not_end_while_there_is_work_or_a_recording(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, ends = _watching(page, monkeypatch)
+    page.service.recorder = recorder = Recording()
+    with page.server.streams.one():
+        time.sleep(0.2)
+    assert not ends.happened.wait(0.8)  # the window is gone, the recording is not
+    (page.root / "slow").touch()
+    job_id = page.upload()["job_id"]
+    # Until the stand-in for the work has started all of itself, as in test_page.
+    page.wait_for(job_id, lambda job: job["activity"] == "working"
+                  and (page.root / "pids").exists() and (page.root / "pids").read_text())
+    recorder.state = "idle"
+    assert not ends.happened.wait(0.8)  # the recording is over, the work on a transcript is not
+    page.json("POST", f"/api/jobs/{job_id}/delete")
+    assert ends.happened.wait(5) and made.outcome == CLOSED
+
+
+def test_a_window_that_never_appears_does_not_keep_it_running(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, ends = _watching(page, monkeypatch, first_page=0.2)
+    assert ends.happened.wait(5) and made.outcome == CLOSED
+
+
+def test_ending_twice_ends_once(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, ends = with_controls(page, monkeypatch, desktop=True)
+    page.json("POST", "/api/app/quit")
+    assert ends.happened.wait(5)
+    ends.happened.clear()
+    page.json("POST", "/api/app/settings", {"values": {"language": "de"}})
+    time.sleep(0.2)
+    assert made.outcome == QUIT and not ends.happened.is_set()
+    assert NO_JOB  # (imported for the examples above)

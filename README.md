@@ -40,6 +40,17 @@ here has been proven on many real ones.
 
 ## Install
 
+### Windows, with a click
+
+No command line needed. Download the project (the green Code button on GitHub, then
+Download ZIP, and unpack it) and double-click `Call Assistant.cmd` in its folder. It asks
+before it downloads anything, sets itself up with its own Python, switches transcription
+on, and puts a Call Assistant icon on the desktop and in the Start menu. No administrator
+rights are needed. See [start with a click](docs/launcher.md), also for updating and
+removing it.
+
+### With commands
+
 You need git and Python 3.11 to 3.14. On Debian and Ubuntu also
 `sudo apt install python3-venv`.
 
@@ -213,6 +224,10 @@ Services differ. The middle column describes a common kind, not every one; check
 [Changes](CHANGELOG.md)
 
 Please never attach a real recording or transcript to an issue.
+
+## Credits
+
+The logo is in the hirler.works style: a dark green tile with white, teal and gold.
 
 ## License
 

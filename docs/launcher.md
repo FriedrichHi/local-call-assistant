@@ -1,0 +1,169 @@
+# Start with a click (Windows)
+
+On Windows you do not need a command line. Double-click **`Call Assistant.cmd`** in the
+folder of the project. The first time it asks before it downloads anything and then sets
+itself up. After that an icon on the desktop and an entry in the Start menu, both called
+**Call Assistant**, open the page in a window of its own.
+
+No administrator rights are needed, and nothing is installed outside the places named
+below.
+
+## The first start
+
+A window lists what is missing, how large each download is, where it comes from and under
+which licence. Nothing is downloaded before you press **Yes, set it up**.
+
+| Part | Download | From | Licence |
+|---|---|---|---|
+| uv, the program that fetches the other parts. Skipped if you have uv 0.12 or newer | 16 MB | [github.com/astral-sh/uv](https://github.com/astral-sh/uv), version 0.14.0, checksum checked | MIT or Apache-2.0 |
+| Python 3.14, a copy of its own. Skipped if you have Python 3.14; yours is used and not changed | about 25 MB | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), fetched by uv | Python licence (PSF) |
+| Speech and recording parts: faster-whisper, CTranslate2, PyAV, ONNX Runtime, PyAudioWPatch and what they need, 25 packages | 92 MB | [pypi.org](https://pypi.org) | MIT, BSD and Apache-2.0. PyAV contains FFmpeg, which has LGPL and GPL parts |
+| Graphics card parts, only with an NVIDIA card: cuBLAS and what it needs | 629 MB | [pypi.org](https://pypi.org) | NVIDIA's own, **not open source** |
+| A Whisper speech model, the one you choose. Skipped if it is on the computer already | 75 MB to 2.9 GB | [huggingface.co/Systran](https://huggingface.co/Systran) | MIT |
+
+Every package is pinned to one version and checked against its checksum
+(`launcher/windows/requirements.txt` and `requirements-gpu.txt`). A file that differs is
+not installed.
+
+**Graphics card.** An NVIDIA card is found by itself and tried out once at the end of the
+setup. With 7 GB of memory or more the window suggests the model `large-v3`, from 4.5 GB
+`medium`, otherwise and without a card `small`. If the card cannot be used, the processor
+takes over, during the setup and later for every transcript. You can choose another model
+in the window, and later under Settings on the page.
+
+**The two icons.** The window has two tick boxes, *Icon on the desktop* and *Entry in the
+Start menu*. Both are ticked; untick what you do not want. You can change both later
+under Settings on the page. Without them, start the program with `Call Assistant.cmd`.
+If an icon with that name exists already and belongs to something else, it is left as it
+is and the setup says so.
+
+**Where things go.**
+
+- `.call-assistant` inside the folder of the project: the Python environment, the copies
+  of uv and Python if they were needed, downloaded packages, a log and a record of the setup.
+- The speech model: the folder where Hugging Face keeps models for all programs
+  (`%USERPROFILE%\.cache\huggingface`).
+- Your recordings, transcripts and settings: the runtime folder, as described in
+  [architecture](architecture.md#runtime-folder). The setup creates `config.toml` there with
+  transcription switched on and the chosen model, unless the file exists; then it is kept.
+- The two icons, and one line in the Windows list of installed apps.
+
+**If it fails**, the window says why in plain words and what to do next: no connection,
+disk full, a download that is not the expected file, or a speech model that cannot be made
+ready. *Try again* goes on where it stopped; what is downloaded is kept. *Show details*
+opens the log, `.call-assistant\logs\setup.log`.
+
+## Every day
+
+- **Start:** the icon, the Start menu or `Call Assistant.cmd`. No console window opens.
+- **Already running:** a second click only brings the window to the front. It never starts
+  a second copy.
+- **Port taken:** if another program uses the port of the page, the page runs on a free one
+  this time and says so at the top.
+- **Close:** close the window. The program ends about 20 seconds later, unless something
+  is being recorded or written.
+- **Quit:** the button at the top right ends it at once.
+- **During a recording** nothing ends the program without asking. Quit asks whether to stop
+  and save the recording first. If you close the window, the recording goes on, the window
+  comes back after a few seconds, and after 30 seconds without a window the recording is
+  stopped and saved, as the [recorder](recording.md) always does. Update and Remove refuse
+  while a recording runs.
+- **While a transcript or summary is written**, Quit asks too. That work is tried again
+  the next time, unless it was tried too often before.
+
+The window is Microsoft Edge (or Chrome) showing one page without tabs, with a browser
+profile of its own in the runtime folder, so your browser's extensions do not see the page.
+The consent rules are the same as with `lca serve`: see [privacy and consent](privacy-and-consent.md).
+
+## Settings on the page
+
+The **Settings** button changes what you would otherwise edit in `config.toml`:
+
+- transcripts on or off, the speech model, the language, graphics card or processor
+- summaries by Claude on or off
+- the folder for draft notes
+- the two icons
+
+The program starts again by itself to use new settings, and refuses while a recording runs.
+Still only in the file, which Settings can open for you:
+
+- the port of the page, and its address for a phone (`[page]`)
+- transcription on another computer (`[homeserver]`)
+- summaries through a Hermes server (`[hermes]`)
+- which Claude command and model write the summary, and how long they may take (`[claude]`)
+- how exactly the speech model calculates (`compute_type` under `[transcription]`)
+- how often a failed step is tried again (`max_attempts`)
+- how old a file must be before a folder import takes it (`ingest_min_age_seconds`)
+
+## Update
+
+Double-click `launcher\windows\Update Call Assistant.cmd`.
+
+- If you got the project with git, it closes the program (never during a recording),
+  fetches the new version and starts again. If the new version needs other packages, the
+  window of the first start shows them and asks.
+- If you downloaded the project as a file, it cannot fetch by itself. It shows the four
+  steps instead: close, download the newest version, unpack it over the folder, start.
+
+Your recordings and settings are not in the project folder and are kept.
+
+## Remove
+
+Windows Settings, Apps, Installed apps, **Call Assistant**, Uninstall. Or double-click
+`launcher\windows\Remove Call Assistant.cmd`. It asks first and then removes:
+
+- both icons and the line in the Windows app list, if they are the ones of this folder
+- what the setup put into the folder `.call-assistant`. Other files in it are kept, and
+  the removal says so. A part that has recordings in it is never deleted this way
+- if ticked (it is, by default): the speech models this setup downloaded as a whole.
+  Models that were on the computer before, even in part, are never removed
+- if ticked (it is not, by default), and after a second question: your recordings,
+  transcripts and settings in the runtime folder
+
+It refuses during a recording, while Call Assistant is still running and cannot be
+closed, and while any Call Assistant, however it was started, uses the same runtime
+folder. Setting up, updating and removing happen one at a time: a second one only says
+that the first is still open.
+
+The folder of the project itself stays; delete it yourself. Nothing else on the computer
+was changed.
+
+## What was tried, and what was not
+
+Tried by hand on one laptop with Windows 11, Python 3.14 and an NVIDIA RTX 4060, with
+invented sound only: first start from a clean folder, with and without graphics card, with
+uv and Python of the computer and with downloaded ones; a second click; a taken port; no
+internet; closing and quitting during a recording; settings; update with git and of a
+downloaded copy; remove, also with files of others in the folder and with an icon name
+that was taken.
+
+A folder that was downloaded with a browser: Windows marks its files as coming from the
+internet and asks before it runs `Call Assistant.cmd`, *The publisher could not be
+verified. Are you sure you want to run this software?* Press **Run**. The scripts then run
+as usual, and the icons the setup makes do not ask.
+
+Not tried: Windows 10, a computer without Edge and Chrome, Windows on ARM, and a real call.
+
+## For developers
+
+The launcher is `Call Assistant.cmd` and the PowerShell scripts in `launcher/windows`,
+written for the Windows PowerShell 5.1 that every Windows has. `Parts.psd1` holds the sizes,
+sources and licences shown in the window. The program side is
+`local_call_assistant.desktop` (`python -m local_call_assistant.desktop`).
+
+To try the launcher without touching your own setup, set these before starting it:
+
+| Variable | Effect |
+|---|---|
+| `LCA_HOME` | another runtime folder. Not inside `.call-assistant`: the setup replaces what is in there, and refuses |
+| `LCA_LAUNCHER_NAME` | another name for the icons and the app list entry |
+| `LCA_SETUP_MODEL` | the suggested speech model |
+| `LCA_SETUP_NO_GPU` | behave as if there were no graphics card |
+| `LCA_SETUP_OWN_UV` | download uv even if one is installed |
+| `UV_PYTHON_PREFERENCE=only-managed` | download Python even if one is installed |
+| `HF_HOME` | another folder for speech models |
+
+To pin newer packages, compile `requirements.txt` again with
+`uv pip compile --generate-hashes --python-version 3.14 --python-platform x86_64-pc-windows-msvc`
+from the `transcription`, `recording` and `summaries` extras, and `requirements-gpu.txt` from
+the `gpu` extra, then update the sizes in `Parts.psd1`.

@@ -1,0 +1,3 @@
+# Windows runs .cmd files reliably only with its own line ends.
+*.cmd text eol=crlf
+*.ico binary
