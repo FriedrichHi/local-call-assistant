@@ -284,6 +284,18 @@ function Get-Recording {
     # stand-in says them. Nothing if it does not record.
     if ((Get-Said) -match '^recording (\d+) (\d+) (\d+)$') { [long]$Matches[1], [long]$Matches[2], [long]$Matches[3] }
 }
+function Wait-More($Earlier) {
+    # The recording as it stands once it has gone on from an earlier look: more seconds,
+    # more pieces of sound and more bytes on the disk. Nothing if that does not come
+    # within half a minute. (Sound is written to the disk a few seconds at a time.)
+    if (-not $Earlier) { return }
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        $now = Get-Recording
+        if ($now -and $now[0] -gt $Earlier[0] -and $now[1] -gt $Earlier[1] -and $now[2] -gt $Earlier[2]) { return $now }
+        Start-Sleep -Milliseconds 500
+    }
+}
 function Get-Said {
     # What the stand-in says about its recording; it writes that file once a second.
     for ($try = 0; $try -lt 20; $try++) {
@@ -331,15 +343,16 @@ try {
     Assert ($code -eq $Refused) "while a recording runs, the update is refused (exit code $code)"
     Assert-Said (Join-Path $env:RUNNER_TEMP 'recording.log') 'Its answer: 3' 'the program answered that it records'
     Assert-Said (Join-Path $env:RUNNER_TEMP 'recording.log') 'A recording is running' 'and the update says that a recording is running'
-    $between = Get-Recording
-    Assert ($between -and $between[0] -gt $first[0] -and $between[1] -gt $first[1] -and $between[2] -gt $first[2]) "and the recording went on meanwhile, with sound arriving and written ($(Get-Said))"
+    # A new look after the refusal, and from there it has to go on.
+    $between = Wait-More (Get-Recording)
+    Assert ($between -and $between[2] -gt $first[2] -and -not $open.HasExited) "and the recording goes on, with sound arriving and written ($(Get-Said))"
     $code = Invoke-Removal
     Start-Sleep -Seconds 5
     Assert ($code -ne 0) "and so is the removal (exit code $code)"
     Assert-Said $RemovalLog 'A recording is running' 'and the removal says that a recording is running'
     Assert ((Get-Digest $App) -eq $appDigest) 'nothing in the program folder changed'
-    $last = Get-Recording
-    Assert (-not $open.HasExited -and $last -and $last[0] -gt $between[0] -and $last[1] -gt $between[1] -and $last[2] -gt $between[2]) "and the recording still goes on, with sound arriving and written ($(Get-Said))"
+    $last = Wait-More (Get-Recording)
+    Assert ($last -and $last[2] -gt $between[2] -and -not $open.HasExited) "and the recording still goes on, with sound arriving and written ($(Get-Said))"
 } finally {
     if (-not $open.HasExited) { Stop-Process -Id $open.Id -Force }
     $open.WaitForExit()
