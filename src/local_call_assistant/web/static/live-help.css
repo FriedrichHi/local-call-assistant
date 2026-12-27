@@ -1,0 +1,38 @@
+/* Live help. Its colors come from page.css, by the names of the shared look or the ones before it. */
+:root {
+  --live-surface: var(--surface, var(--card));
+  --live-ink: var(--ink);
+  --live-soft: var(--soft, var(--muted));
+  --live-line: var(--rule, var(--line));
+  --live-accent: var(--accent);
+}
+.live { margin-top: 1rem; border-top: 1px solid currentColor; padding-top: .5rem; }
+#live-lines { max-height: 16rem; overflow-y: auto; }
+.live-line { margin: .2rem 0; }
+
+.package table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.package th, .package td { text-align: left; padding: .3rem .4rem; border-bottom: 1px solid var(--live-line); vertical-align: top; }
+.package th, .package td strong { overflow-wrap: normal; }
+.package td:first-child { width: 3rem; }
+.package td .meta { display: block; }
+.package td .where { overflow-wrap: anywhere; }
+.package .scroll { max-height: 24rem; overflow: auto; margin: .6rem 0; }
+.package input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--live-accent); }
+body:not(.live-help) .for-live-help { display: none !important; }
+.live-help-choice { margin-top: .8rem; }
+.live-help-choice button[aria-pressed=true] { background: #fff; color: #a3261d; font-weight: 600; }
+.recording input[type=text] { background: var(--live-surface); color: var(--live-ink); }
+.cards { margin-top: .8rem; }
+.card-item { background: var(--live-surface); color: var(--live-ink); border-radius: .5rem; padding: .6rem .8rem; margin: .5rem 0; }
+.card-item p { margin: .2rem 0; }
+.card-item .meta { color: var(--live-soft); font-size: .85rem; }
+.card-item a { color: var(--live-accent); }
+.package-note { display: none; }
+body.package-on .package-note { display: block; }
+/* Recording names can name other clients: hidden while a package is open, and until the
+   page knows whether one is. */
+body.package-on #recordings, body.package-on #detail, body.package-on #add,
+body.package-unknown #recordings, body.package-unknown #detail, body.package-unknown #add { display: none !important; }
+.found { padding-left: 1.2rem; }
+.found li { margin: .7rem 0; }
+.found p { margin: .2rem 0; white-space: pre-wrap; }
