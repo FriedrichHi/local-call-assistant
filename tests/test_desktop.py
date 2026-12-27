@@ -1,5 +1,6 @@
 """The click on the icon: start, show what is running, pick another port, and end."""
 
+import sys
 import ctypes
 import hashlib
 import http.client
@@ -267,6 +268,8 @@ def test_a_port_that_is_lost_with_new_settings_gets_a_new_window(
     from local_call_assistant.web import app
 
     thief = socket.socket()
+    if sys.platform != "win32":  # else Linux keeps a port that was just closed for a minute
+        thief.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     monkeypatch.setattr(app, "SAME_PORT_SECONDS", 0.5)
     monkeypatch.setattr(app, "SAME_PORT_RETRY_SECONDS", 0.1)
     ports, windows = restarted_once(
@@ -590,7 +593,8 @@ def test_the_page_and_the_shortcut_show_the_same_logo() -> None:
         assert "#%02x%02x%02x" % colour in drawing
     for x, top, bottom, _ in icon.BARS:
         assert f"M{x:g} {top:g}v{bottom - top:g}" in drawing
-    if LAUNCHER.is_dir():  # the file the shortcut uses is the one this module draws
+    # The file the shortcut uses is the one this module draws. Other systems pack it differently.
+    if LAUNCHER.is_dir() and sys.platform == "win32":
         assert (LAUNCHER / "call-assistant.ico").read_bytes() == icon.ico()
 
 

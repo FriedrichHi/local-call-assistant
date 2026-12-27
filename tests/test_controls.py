@@ -1,5 +1,6 @@
 """Quit and Settings on the page: only on this computer, and never through a recording."""
 
+import sys
 import threading
 import time
 from pathlib import Path
@@ -249,6 +250,7 @@ def test_started_from_a_command_it_says_to_start_again_by_hand(
     assert made.outcome is None and load_config(page.root).claude.enabled
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="opens the Windows editor")
 def test_the_settings_file_is_made_before_it_is_shown(
         page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
     with_controls(page, monkeypatch)
