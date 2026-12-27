@@ -61,7 +61,7 @@ else:
     print(json.dumps({"ok": True, "model": args[args.index("--model") + 1],
                       "device": "cuda" if works else "cpu",
                       "graphics_card_problem": None if works or not card else "RuntimeError: no CUDA",
-                      "downloaded": True, "settings": "created"}))
+                      "downloaded": True, "settings": plan.get("settings", "created")}))
     sys.exit(0 if plan.get("ending", "ok") == "ok" else 1)
 '''
 
@@ -132,6 +132,7 @@ def test_everything_is_fetched_after_a_yes_and_then_nothing_is_missing(bench: Be
     assert sorted(entry.name for entry in bench.folder.iterdir()) == ["parts", "program"]  # no cache, nothing half done
     record = json.loads((parts / first_start.RECORD_FILE).read_text())
     assert record["set_up"] and record["model"] == "tiny" and record["device"] == "cuda"
+    assert record["chosen"] == setup.chosen() == {"model": "tiny", "transcription": True}
     assert list(bench.root.iterdir()) == []  # the folder with recordings was not touched by this
     again = bench.setup()  # the next start of the program
     assert not again.held and again.reason() is None
@@ -496,3 +497,24 @@ def test_the_model_choice_only_names_times_that_were_measured(bench: Bench) -> N
         encoding="utf-8")
     assert "not measured with a graphics card yet" in page and "not measured without one yet" in page
     assert "The times were measured on " in page and "one invented call" in page
+
+
+def test_settings_start_from_what_the_setup_chose(bench: Bench) -> None:
+    setup = bench.setup()
+    assert setup.chosen() == {}  # before any setup, the program's defaults count
+    # A settings file from before is left alone, so the setup switched nothing on there.
+    bench.say({"settings": "kept"})
+    assert run(setup, "small")["problem"] is None
+    assert setup.chosen() == {"model": "small"}
+    # The next setup replaces what the one before chose.
+    bench.say({})
+    assert run(setup, "tiny")["problem"] is None
+    assert setup.chosen() == {"model": "tiny", "transcription": True}
+    # What a later version no longer knows, or what is no yes or no, is not passed on.
+    file = bench.folder / "parts" / first_start.RECORD_FILE
+    record = json.loads(file.read_text())
+    for chosen, known in (({"model": "enormous", "transcription": "yes", "summaries": True}, {}),
+                          ({"model": "tiny", "summaries": True}, {"model": "tiny"}), ("tiny", {}),
+                          ({"model": []}, {}), ({"model": {}, "transcription": False}, {"transcription": False})):
+        file.write_text(json.dumps({**record, "chosen": chosen}))
+        assert setup.chosen() == known

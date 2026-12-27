@@ -169,6 +169,7 @@ class Controls:
         now = self._settings_now()
         return {**settings.describe(now), "shortcuts": shortcuts.state(),
                 "setup": self.setup is not None, "ends_with_window": self.ends_with_window,
+                "from_setup": self.setup.chosen() if self.setup is not None else {},
                 "where": {"recordings": str(now.runtime_root),
                           "settings": str(config_path(now.runtime_root)),
                           "models": str(settings.model_cache()),

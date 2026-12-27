@@ -87,6 +87,8 @@
     transcription: "set-transcription", model: "set-model", language: "set-language",
     device: "set-device", summaries: "set-summaries", inbox: "set-inbox",
   };
+  /** The only settings the first start chooses (desktop/first_start.py, chosen). */
+  const FROM_SETUP = ["transcription", "model"];
   /** What the user changed in the open form and has not saved. Only that is kept when
    *  the file changes meanwhile, and only that is sent: a choice nobody touched must
    *  never go back into the file as if it had been asked for. */
@@ -110,7 +112,10 @@
     // What is on this computer says nothing when another computer writes the transcripts.
     const where = (model) => (data.transcription_elsewhere ? ""
       : (model.here ? " (on this computer)" : " (" + size(model.megabytes) + " to download)"));
-    const usual = (name) => (data.defaults && data.defaults.model === name ? " (default)" : "");
+    // The model the setup chose is where this person starts, so the list names that one.
+    const chosen = data.from_setup || {};
+    const usual = (name) => ("model" in chosen ? (chosen.model === name ? " (from the setup)" : "")
+      : (data.defaults && data.defaults.model === name ? " (default)" : ""));
     const models = data.models.map((model) => new Option(model.name + usual(model.name) + ": " + model.about + where(model), model.name));
     if (!data.models.some((model) => model.name === values.model)) {
       models.push(new Option(values.model + " (from the settings file)", values.model));
@@ -151,10 +156,18 @@
     byId("settings-where").replaceChildren(...(box && data.where ? [box(data.where, data.ends_with_window)] : []));
   }
 
-  /** The default of a setting, in the words the form uses for it. */
-  function usualWords(name) {
+  /** Where a setting starts for this person: what the setup chose on this computer, for
+   *  the two settings it chooses, and else the program's own default. Whatever sends
+   *  something out or lets somebody in always starts at the program's default. */
+  function startOf(name) {
+    const chosen = known.from_setup || {};
+    return FROM_SETUP.includes(name) && name in chosen
+      ? { value: chosen[name], setup: true } : { value: known.defaults[name], setup: false };
+  }
+
+  /** A value of a setting, in the words the form uses for it. */
+  function wordsFor(name, value) {
     const field = byId(fields[name]);
-    const value = known.defaults[name];
     if (field.type === "checkbox") return value ? "on" : "off";
     if (field.tagName !== "SELECT") return value || "empty";
     if (name === "model") return value;
@@ -162,8 +175,8 @@
     return option ? option.dataset.label || option.text : value;
   }
 
-  /** Under each setting, quietly: that it was changed, what the default is, and the way
-   *  back. A list marks its default itself. Taking a suggestion is not a warning. */
+  /** Under each setting, quietly: that it was changed, where it started (startOf), and
+   *  the way back. A list marks its default itself. Taking a suggestion is not a warning. */
   function marks() {
     // For the button that leaves this window without saving (setup.js): is there
     // anything that Save would send?
@@ -173,9 +186,10 @@
     if (!known || !known.defaults) return;
     for (const name of Object.keys(fields)) {
       const field = byId(fields[name]);
-      const same = valueOf(name) === known.defaults[name];
+      const start = startOf(name);
+      const same = valueOf(name) === start.value;
       const line = byId("default-" + name);
-      const now = same + "/" + field.disabled;
+      const now = [same, field.disabled, start.setup, start.value].join("/");
       if (line.dataset.now === now) continue; // read out, so only written when it turns over
       line.dataset.now = now;
       // The words are read out when they change; the first ones are just there.
@@ -187,26 +201,29 @@
       }
       for (const old of line.querySelectorAll("button")) old.remove();
       if (same) {
-        small.textContent = field.tagName === "SELECT" ? "" : "This is the default.";
+        small.textContent = start.setup ? "Chosen in the setup."
+          : (field.tagName === "SELECT" ? "" : "This is the default.");
         continue;
       }
       const changed = document.createElement("b");
       changed.textContent = "Changed.";
-      small.replaceChildren(changed, " Default: " + usualWords(name) + ".");
+      small.replaceChildren(changed, (start.setup ? " In the setup: " : " Default: ") + wordsFor(name, start.value) + ".");
       const back = document.createElement("button");
       back.type = "button";
       back.className = "mild";
-      back.textContent = "Use the default";
-      back.setAttribute("aria-label", "Use the default for: " + byId("label-" + name).textContent);
-      back.addEventListener("click", () => { backToDefault(name); });
+      back.textContent = start.setup ? "Use that again" : "Use the default";
+      back.setAttribute("aria-label", (start.setup ? "Use what the setup chose for: " : "Use the default for: ")
+        + byId("label-" + name).textContent);
+      back.addEventListener("click", () => { backToStart(name); });
       if (!field.disabled) line.append(back);
     }
   }
 
-  function backToDefault(name) {
+  function backToStart(name) {
     const field = byId(fields[name]);
-    if (field.type === "checkbox") field.checked = known.defaults[name];
-    else field.value = known.defaults[name];
+    const value = startOf(name).value;
+    if (field.type === "checkbox") field.checked = value;
+    else field.value = value;
     touched.add(name);
     if (name === "model") noteModel();
     marks();

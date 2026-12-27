@@ -298,6 +298,25 @@ class FirstStart:
             return {}
         return found if isinstance(found, dict) and found.get("version") == RECORD_VERSION else {}
 
+    def chosen(self) -> dict[str, Any]:
+        """What the last setup chose, as where these settings start for this person.
+
+        Settings says "Chosen in the setup" for them and offers the way back to them, not
+        to the program's own default. Only for transcripts and the speech model: nothing
+        that sends something out or lets somebody in is ever taken from here. A model
+        this version no longer knows is left out, so the default counts again.
+        """
+        found = self.record().get("chosen")
+        if not isinstance(found, dict):
+            return {}
+        known: dict[str, Any] = {}
+        if isinstance(found.get("transcription"), bool):
+            known["transcription"] = found["transcription"]
+        model = found.get("model")
+        if isinstance(model, str) and model in {known_model.name for known_model in settings.MODELS}:
+            known["model"] = model
+        return known
+
     def reason(self, record: dict[str, Any] | None = None) -> str | None:
         """Why a setup is needed, or None when everything is there."""
         record = self.record() if record is None else record
@@ -610,8 +629,13 @@ class FirstStart:
         folder = str(settings.model_folder(choice.model))
         if answer.get("downloaded") and folder not in models:
             models.append(folder)
+        # What the person said yes to, for Settings (chosen): kept apart from the settings
+        # file, so saving there changes nothing here. Only the next setup replaces it.
+        chosen: dict[str, Any] = {"model": choice.model}
+        if answer.get("settings") == "created":  # a settings file from before was left alone
+            chosen["transcription"] = True
         record.update({"model": choice.model, "device": device, "models_downloaded": models,
-                       "set_up": time.strftime("%Y-%m-%dT%H:%M:%S")})
+                       "set_up": time.strftime("%Y-%m-%dT%H:%M:%S"), "chosen": chosen})
         problem = answer.get("graphics_card_problem") if choice.graphics_card else None
         if problem:
             self._keep_words(CHECK, [str(problem)])

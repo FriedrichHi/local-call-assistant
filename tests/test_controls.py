@@ -71,10 +71,20 @@ def test_settings_say_what_the_default_is_and_where_things_are_kept(
                               "settings": str(config_path(page.root)),
                               "models": str(settings.model_cache()), "parts": None}
     assert shown["setup"] is False and shown["ends_with_window"] is False
+    assert shown["from_setup"] == {}  # no setup chose anything: the defaults are the start
     # Started any other way than by the installer, there is no first start to show.
     page.json("GET", "/api/app/setup", expect=404)
     page.json("POST", "/api/app/setup/start",
               {"model": "tiny", "graphics_card": False, "megabytes": 0}, expect=404)
+
+
+def test_what_the_setup_chose_is_never_called_changed() -> None:
+    script = (Path(controls_module.__file__).parent / "static" / "controls.js").read_text(encoding="utf-8")
+    # Only the two settings the setup chooses start from it. Whatever sends something out
+    # or lets somebody in starts at the program's own default, whatever a setup did.
+    assert 'const FROM_SETUP = ["transcription", "model"];' in script
+    for words in ('"Chosen in the setup."', '" In the setup: "', '"Use that again"', '" (from the setup)"'):
+        assert words in script
 
 
 def test_every_setting_has_its_explanation_and_a_place_for_its_default(page: Page) -> None:
@@ -120,7 +130,8 @@ def test_the_first_start_holds_back_until_everything_is_there(
     first = page.json("GET", "/api/app/setup")
     assert first["needed"] and first["held"] and first["reason"] == first_start.MISSING
     assert first["ends_with_window"] is False and first["card"] is None
-    assert page.json("GET", "/api/app/settings")["where"]["parts"] == str(setup.parts)
+    before = page.json("GET", "/api/app/settings")
+    assert before["where"]["parts"] == str(setup.parts) and before["from_setup"] == {}
     # No recording is sent to be transcribed before the speech parts are there.
     page.service.worker.add(NO_JOB)
     assert sent == []
@@ -152,8 +163,26 @@ def test_the_first_start_holds_back_until_everything_is_there(
     assert not done["needed"] and done["problem"] is None and done["result"]["model"] == "tiny"
     assert done["held"]  # decided when the program started; it starts again to use the parts
     assert made.outcome is None
+    # Settings start from what the setup chose.
+    assert page.json("GET", "/api/app/settings")["from_setup"] == {"model": "tiny", "transcription": True}
     assert page.json("POST", "/api/app/setup/finish") == {"restart": "now"}
     assert ends.happened.wait(5) and made.outcome == RESTART
+
+
+def test_saving_settings_leaves_what_the_setup_chose(
+        page: Page, bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = bench.setup(card=None)
+    with_controls(page, monkeypatch, desktop=True, setup=setup)
+    megabytes = page.json("GET", "/api/app/setup")["plans"]["tiny"]["no_card"]["megabytes"]
+    page.json("POST", "/api/app/setup/start",
+              {"model": "tiny", "graphics_card": False, "megabytes": megabytes})
+    _until_done(setup)
+    chosen = {"model": "tiny", "transcription": True}
+    assert page.json("GET", "/api/app/settings")["from_setup"] == chosen
+    page.json("POST", "/api/app/settings", {"values": {"model": "base", "transcription": False}})
+    after = page.json("GET", "/api/app/settings")
+    assert after["values"]["model"] == "base" and after["values"]["transcription"] is False
+    assert after["from_setup"] == chosen  # only the next setup replaces it
 
 
 def test_started_from_a_command_the_first_start_says_to_start_again_by_hand(
