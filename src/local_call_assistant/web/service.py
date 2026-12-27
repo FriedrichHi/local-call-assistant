@@ -295,8 +295,7 @@ class Service:
     def _recent(self, job_id: str) -> list[Any]:
         lines, _ = self._allowed_lines(job_id)
         if not lines:
-            raise RequestError("there is no live text from the last minute and a half; it needs "
-                               "[live] switched on", 409)
+            raise RequestError(NO_LIVE_TEXT if self.config.live.enabled else LIVE_TEXT_OFF, 409)
         return lines
 
     def _private_words(self) -> cards.PrivateWords:
@@ -525,6 +524,9 @@ def _set_recorded_time(path: Path, seconds: float) -> None:
 # ----- live help: the package for a call ---------------------------------------------
 
 LIVE_HELP_OFF = "live help is switched off; see [live_help] in config.toml"
+LIVE_TEXT_OFF = "this needs the live text; switch on [live] in config.toml"
+NO_LIVE_TEXT = ("there is no live text yet. Only what is said after your latest yes counts, and only "
+                "the last minute and a half; wait for the next sentences and press again")
 
 
 def _desk(config: Config) -> Desk | None:

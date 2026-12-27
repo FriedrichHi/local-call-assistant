@@ -169,7 +169,7 @@ const add = { file: null, question: null };
 function resetAdd() {
   add.file = null;
   byId("add").reset();
-  byId("file-name").textContent = "Choose a recording";
+  byId("file-name").textContent = "Choose a file";
   byId("add-rest").hidden = true;
   byId("progress").hidden = true;
   byId("file").disabled = false;
@@ -254,9 +254,10 @@ const SIDE_NAMES = { microphone: "your microphone", computer: "this computer's s
 /** A fresh, unanswered question for every recording. */
 function askForRecording() {
   recording.question = consentQuestion("record", "Has everyone agreed to be recorded?",
-    () => { byId("record-button").disabled = recording.busy; });
+    () => { byId("record-button").disabled = recording.busy; byId("record-why").hidden = true; });
   byId("record-consent").replaceChildren(recording.question.node);
   byId("record-button").disabled = true;
+  byId("record-why").hidden = false;
 }
 
 async function loadDevices() {
@@ -739,8 +740,8 @@ async function refresh(force = false) {
   shown = now;
   setSummariesBy(data.summaries_by);
   const remote = data.audio_destination !== "local";
-  byId("audio-en").textContent = remote ? `I will send the whole recording to my second computer (${data.audio_destination}) for transcription.` : "";
-  byId("audio-de").textContent = remote ? `Ich sende die ganze Aufnahme zum Abschreiben an meinen zweiten Computer (${data.audio_destination}).` : "";
+  byId("audio-en").textContent = remote ? `I will send the whole recording to my second computer (${data.audio_destination}) for transcription.` : "The recording stays with me.";
+  byId("audio-de").textContent = remote ? `Ich sende die ganze Aufnahme zum Abschreiben an meinen zweiten Computer (${data.audio_destination}).` : "Die Aufnahme bleibt bei mir.";
   destinationText = (data.audio_destination === "local" ? "" :
     `The complete recording goes to the second computer (${data.audio_destination}) for transcription. `) +
     (data.writes_notes ? "A full transcript goes to the configured notes folder. Check the folder in Settings." : "");

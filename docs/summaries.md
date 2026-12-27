@@ -1,17 +1,8 @@
 # Summaries, and the filter before them
 
-**The filter still missed 103 of 334 surnames and contact details** in 220 fresh,
-invented everyday calls that nobody working on the filter had read. On the same calls,
-`main` missed 124. Misses fell from 33 to 19 for addresses, 26 to 20 for phone numbers
-and 6 to 5 for email. Surnames stayed at 43 of 139, links at 9 and spelled names at 7.
-No protected detail did worse in this comparison.
-
-The filter also replaced more text that should stay. It removed 70 of 131 first names
-(up from 56) and 38 of 3,805 ordinary words (up from 25). The next step is a stronger
-name model. These results cannot predict the risk on a real call.
-
-The older open set had 24 misses out of 445. The old held-out result of 18 out of 196
-comes from an earlier version. That set was not measured again on the final code.
+**The text is not anonymous.** In 220 fresh invented everyday calls the filter missed 103 of 334
+surnames and contact details, among them 43 of 139 surnames
+([measured](privacy-bench.md) on 27 December 2026). A real call can be better or worse.
 
 A summary is written by Claude (or a Hermes server), so for that the text of the
 conversation has to leave your computer. Before it does, names are shortened and

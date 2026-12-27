@@ -4,21 +4,6 @@ Turns a call into a transcript on your own computer, and into a short summary if
 want one. It records nothing and processes nothing until you have confirmed that
 everyone agreed.
 
-**The filter still missed 103 of 334 surnames and contact details** in 220 fresh,
-invented everyday calls that nobody working on the filter had read. On the same calls,
-`main` missed 124. Misses fell from 33 to 19 for addresses, 26 to 20 for phone numbers
-and 6 to 5 for email. Surnames stayed at 43 of 139, links at 9 and spelled names at 7.
-No protected detail did worse in this comparison.
-
-The filter also replaced more text that should stay. It removed 70 of 131 first names
-(up from 56) and 38 of 3,805 ordinary words (up from 25). The next step is a stronger
-name model. These results cannot predict the risk on a real call.
-
-The older open set had 24 misses out of 445. The old held-out result of 18 out of 196
-comes from an earlier version. That set was not measured again on the final code.
-
-[How the filter was measured](docs/privacy-bench.md) · [Preview before sending](docs/summaries.md#read-it-before-it-is-sent)
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.png">
   <img src="docs/images/page-light.png" width="700" alt="The page: the question whether everyone has agreed, with no answer ticked and the start button switched off, and below it a list of recordings. One waits for consent, two have a transcript, one had its consent withdrawn.">
@@ -166,8 +151,17 @@ Call content stays local by default. A missing or changed destination holds the 
 | Microsoft | The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too. |
 | Optional scripts | Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models. |
 
-[How to turn off usage reports](docs/privacy-and-consent.md#what-leaves-this-machine).
-[Preview the filtered text](docs/summaries.md#read-it-before-it-is-sent) before allowing a summary. If filtering fails the summary is held.
+Earlier versions, up to 26 December 2026, also let a library, Microsoft's ONNX Runtime, send usage
+data to Microsoft when they transcribed. What was sent was not measured. An installation from
+before needs the update: [more, and how to switch off Claude's own usage
+data](docs/privacy-and-consent.md#what-leaves-this-machine).
+
+**The text for a summary is not anonymous.** First names, companies and places can stay, and the
+filter misses details: in 220 invented everyday calls that nobody working on the filter had read,
+103 of 334 surnames and contact details got through, among them 43 of 139 surnames
+([measured](docs/privacy-bench.md) on 27 December 2026). A real call can be better or worse. To
+read the text **before** it is sent, leave the summary off at first:
+[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, nothing is sent.
 
 The program doesn't encrypt its files. Use disk encryption.
 

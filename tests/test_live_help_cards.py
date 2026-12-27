@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ import pytest
 pytest.importorskip("numpy")  # the live text needs it
 
 from local_call_assistant.cli import build_pipeline
-from local_call_assistant.config import Config, LiveHelpConfig, _from_dict
+from local_call_assistant.config import Config, LiveConfig, LiveHelpConfig, _from_dict
 from local_call_assistant.consent import Consent, ConsentError, ConsentState, LiveHelp, confirmed_now
 from local_call_assistant.live_help import cards
 from local_call_assistant.live_help.package import Found
@@ -289,7 +290,10 @@ def test_no_live_text_no_card(service) -> None:
     s = service.service
     s.set_live_help(JOB, "asked", "")
     service.recorder.lines = []
-    with pytest.raises(RequestError, match="no live text"):
+    with pytest.raises(RequestError, match="switch on"):
+        s.live_help_ask(JOB, None, [])
+    s.config = replace(s.config, live=LiveConfig(enabled=True))
+    with pytest.raises(RequestError, match="after your latest yes"):  # not a wrong hint at the settings
         s.live_help_ask(JOB, None, [])
 
 

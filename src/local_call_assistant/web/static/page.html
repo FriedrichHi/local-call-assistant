@@ -14,7 +14,7 @@
 <body class="package-unknown">
 <header>
   <a href="#" class="home">Local Call Assistant</a>
-  <button id="sign-out" class="quiet">Sign out</button>
+  <button id="sign-out" class="quiet">Sign out this browser</button>
   <button id="app-settings" class="quiet" hidden>Settings</button>
   <button id="app-quit" class="quiet" hidden>Quit</button>
 </header>
@@ -131,14 +131,15 @@
       <label class="remark"><span>The others, as played by this computer</span><select id="device-computer"></select></label>
       <p class="hint">Everything this computer plays is recorded, not only the call. With headphones the two sides are kept apart better.</p>
     </details>
-    <button class="primary record" id="record-button" disabled>Start recording</button>
+    <button class="primary record" id="record-button" disabled aria-describedby="record-why">Start recording</button>
+    <p id="record-why" class="hint">Choose one of the two answers above first.</p>
     <p id="record-message" class="message" role="status"></p>
   </form>
 
   <form id="add" class="card">
-    <h2>Add a recording</h2>
+    <h2>Add a sound file you already have</h2>
     <label class="file">
-      <span id="file-name">Choose a recording</span>
+      <span id="file-name">Choose a file</span>
       <input id="file" type="file" accept="audio/*,.m4a,.mp3,.mp4,.wav,.ogg,.oga,.opus,.flac,.webm,.aac,.amr,.3gp">
     </label>
     <div id="add-rest" hidden>
@@ -154,7 +155,7 @@
     <h2 id="list-title">Recordings</h2>
     <p id="notice" class="banner" hidden></p>
     <ul id="jobs"></ul>
-    <p id="empty" class="hint" hidden>Nothing here yet. Add a recording above.</p>
+    <p id="empty" class="hint" hidden>Nothing here yet. Your recordings and the files you add appear here.</p>
   </section>
 </main>
 
