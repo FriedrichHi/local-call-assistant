@@ -328,6 +328,28 @@ def test_ending_for_an_update_never_cuts_a_recording(
     assert Running(tmp_path, user).run() == 0
 
 
+def test_ending_for_an_update_waits_for_a_transcript(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    services: list = []
+
+    class Kept(app_module.Service):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            services.append(self)
+
+    def user(running: Running) -> None:
+        worker = services[0].worker
+        real, worker.busy_with = worker.busy_with, lambda: ("a recording", [])
+        try:
+            assert starter.ask_to_end(running.config, anyway=False) == starter.STILL_WORKING
+        finally:
+            worker.busy_with = real
+        assert starter.ask_to_end(running.config, anyway=False) == starter.ENDED
+
+    monkeypatch.setattr(app_module, "Service", Kept)
+    assert Running(tmp_path, user).run() == 0
+
+
 def test_a_mistake_in_the_settings_file_is_said_in_a_window(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     told: list[str] = []

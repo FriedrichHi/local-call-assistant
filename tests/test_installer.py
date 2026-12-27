@@ -1,0 +1,267 @@
+"""What the program does for the Windows installer (packaging/windows).
+
+The installer itself is tried on GitHub's Windows machine (Test-Installer.ps1). Here:
+the parts of the program it relies on, and that both mean the same names and numbers.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+from local_call_assistant import cli
+from local_call_assistant.config import CONFIG_ENV, load_config
+from local_call_assistant.desktop import installed, starter
+from local_call_assistant.web import app as app_module
+from local_call_assistant.web.app import ALREADY_RUNNING, BEING_MAINTAINED
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+PACKAGING = REPOSITORY / "packaging" / "windows"
+
+
+def _bundle(name: str) -> str:
+    found = re.search(rf"^\s*{name}\s*=\s*'([^']+)'", (PACKAGING / "Bundle.psd1").read_text(encoding="utf-8"),
+                      re.MULTILINE)
+    assert found, name
+    return found.group(1)
+
+
+def test_installer_and_program_mean_the_same_lock_and_the_same_answers() -> None:
+    assert _bundle("MaintenanceMutex") == installed.MAINTENANCE_MUTEX
+    assert _bundle("AppId") in installed.MAINTENANCE_MUTEX
+    script = (PACKAGING / "installer.iss").read_text(encoding="utf-8")
+    assert f"StillRecording = {starter.STILL_RECORDING};" in script
+    assert f"StillWorking = {starter.STILL_WORKING};" in script
+    assert f"NotOpen = {starter.NOT_OPEN};" in script
+    # Windows must never close the program by itself: that could cut off a recording.
+    assert "CloseApplications=no" in script and "PrivilegesRequired=lowest" in script
+    sections = re.findall(r"^\[(\w+)\]$", script, re.MULTILINE)
+    assert sections == ["Setup", "Messages", "Tasks", "Files", "Icons", "Run", "UninstallDelete", "Code"]
+    # Nothing of the user's is deleted: only these folders of the program go.
+    # What desktop/starter.py takes. -B: Python writes nothing into the program folder.
+    assert "'-B -m local_call_assistant.desktop --quit --answer \"'" in script
+    removed = re.findall(r'^Type: filesandordirs; Name: "\{app\}\\([^"]+)"', script, re.MULTILINE)
+    assert sorted(removed) == ["cache", "parts", "parts.old", "parts.part", "program",
+                               "program.before", "program.old"]
+    assert re.findall(r'^Type: files; Name: "\{app\}\\([^"]+)"', script, re.MULTILINE) == [
+        "update-in-progress.txt"]
+    # The folders the program knows itself by are the ones the installer makes.
+    assert f'DestDir: "{{app}}\\{installed.PROGRAM_FOLDER}"' in script
+    build = (PACKAGING / "Build-Installer.ps1").read_text(encoding="utf-8")
+    assert f"$stage = Join-Path $stageRoot '{installed.PROGRAM_FOLDER}'" in build
+    assert f"'{installed.CODE_FOLDER}\\local_call_assistant'" in build
+    assert f"(Join-Path $stage '{installed.PYTHON_FOLDER}')" in build
+
+
+def test_the_path_file_of_the_bundled_python_matches_its_version() -> None:
+    major, minor = _bundle("Version").split(".")[:2]
+    assert _bundle("PathFile") == f"python{major}{minor}._pth"
+    assert f"/{_bundle('Version')}/python-{_bundle('Version')}-embed-amd64.zip" in _bundle("Url")
+
+
+def test_it_knows_when_the_installer_put_it_there(tmp_path: Path) -> None:
+    folder = tmp_path / "Programs" / "Local Call Assistant"
+    here = folder / "program" / "app" / "local_call_assistant" / "desktop" / "installed.py"
+    python = folder / "program" / "python" / "pythonw.exe"
+    assert installed.installed_into(here, python) == folder
+    assert installed.installed_into(here, tmp_path / "other" / "python.exe") is None
+    source = tmp_path / "checkout" / "src" / "local_call_assistant" / "desktop" / "installed.py"
+    assert installed.installed_into(source, python) is None
+    assert installed.installed_into(Path(here.anchor) / "installed.py", python) is None
+    assert installed.program_folder() is None  # the tests run from the source folder
+    assert installed.being_maintained() is False
+
+
+def test_it_does_not_start_while_the_installer_works(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[str] = []
+    monkeypatch.setattr(starter, "tell", told.append)
+    monkeypatch.setattr(installed, "being_maintained", lambda: True)
+    monkeypatch.setattr(starter, "serve", lambda *a, **k: pytest.fail("it started"))
+    assert starter.main(["--home", str(tmp_path)]) == 1
+    assert "installed, updated or removed right now" in told[0] and "Nothing was started" in told[0]
+
+
+def test_meanwhile_a_click_only_brings_up_a_program_that_runs(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Somebody has to get to a running recording to stop it. Nothing new starts, also
+    # when that program ends in this very moment.
+    brought: list[object] = []
+    monkeypatch.setattr(starter, "tell", lambda text: pytest.fail(text))
+    monkeypatch.setattr(installed, "being_maintained", lambda: True)
+    monkeypatch.setattr(starter, "_is_running", lambda config: True)
+    monkeypatch.setattr(starter, "serve", lambda *a, **k: pytest.fail("it started"))
+    monkeypatch.setattr(starter, "bring_up", lambda config: brought.append(config) or 0)
+    assert starter.main(["--home", str(tmp_path)]) == 0 and len(brought) == 1
+
+
+def test_no_page_comes_up_while_the_installer_works_whoever_starts_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(installed, "being_maintained", lambda: True)
+    config = load_config(tmp_path)
+    assert app_module.serve(config, None, open_browser=False) == BEING_MAINTAINED  # type: ignore[arg-type]
+    assert "being installed, updated or removed" in capsys.readouterr().err
+    assert BEING_MAINTAINED not in (0, ALREADY_RUNNING, starter.STILL_RECORDING,
+                                    starter.STILL_WORKING, starter.NO_ANSWER, starter.NOT_OPEN)
+    assert not (tmp_path / "locks").exists()  # nothing was touched
+
+
+def test_asked_to_end_it_never_shows_a_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The installer waits for the answer; a window would make it wait forever.
+    monkeypatch.setattr(starter, "tell", lambda text: pytest.fail(text))
+
+    def broken(config: object, anyway: bool, only: str | None = None) -> int:
+        raise OSError("the folder cannot be read")
+
+    monkeypatch.setattr(starter, "ask_to_end", broken)
+    assert starter.main(["--home", str(tmp_path), "--quit"]) == starter.NO_ANSWER
+    monkeypatch.setattr(starter, "_log", lambda root, text: (_ for _ in ()).throw(OSError("no log")))
+    assert starter.main(["--home", str(tmp_path), "--quit"]) == starter.NO_ANSWER
+
+
+def test_asked_to_end_it_answers_in_time_whatever_hangs(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gave_up: list[bool] = []
+    monkeypatch.setattr(starter, "QUIT_SECONDS", 0.05)
+    monkeypatch.setattr(starter, "_give_up", lambda: gave_up.append(True))
+
+    def hangs(config: object, anyway: bool, only: str | None = None) -> int:
+        deadline = time.monotonic() + 5
+        while not gave_up and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return starter.ENDED
+
+    monkeypatch.setattr(starter, "ask_to_end", hangs)
+    starter.main(["--home", str(tmp_path), "--quit"])
+    assert gave_up == [True]
+    # One that answers in time is not ended from outside afterwards.
+    gave_up.clear()
+    monkeypatch.setattr(starter, "ask_to_end", lambda config, anyway, only=None: starter.ENDED)
+    assert starter.main(["--home", str(tmp_path), "--quit"]) == starter.ENDED
+    time.sleep(0.2)
+    assert gave_up == []
+
+
+def test_recordings_and_settings_inside_the_program_folder_are_refused(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program = tmp_path / "Programs" / "Local Call Assistant"
+    inside, outside = program / "parts" / "calls", tmp_path / "calls"
+    for folder in (inside, outside):
+        folder.mkdir(parents=True)
+    assert starter._inside_the_program(load_config(inside)) is None  # not installed that way
+    monkeypatch.setattr(installed, "program_folder", lambda: program)
+    assert starter._inside_the_program(load_config(outside)) is None
+    said = starter._inside_the_program(load_config(inside))
+    assert said and str(inside) in said and "Nothing was started" in said and "outside" in said
+    told: list[str] = []
+    monkeypatch.setattr(starter, "tell", told.append)
+    monkeypatch.setattr(starter, "run", lambda config, home: pytest.fail("it started"))
+    assert starter.main(["--home", str(inside)]) == 2 and told == [said]
+    # The settings file alone, with the recordings somewhere else.
+    monkeypatch.setenv(CONFIG_ENV, str(program / "program" / "app" / "config.toml"))
+    said = starter._inside_the_program(load_config(outside))
+    assert said and said.startswith("Your settings file") and "config.toml" in said
+    assert starter.main(["--home", str(outside)]) == 2 and told[-1] == said
+
+
+def test_started_with_a_command_it_refuses_the_same(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    program = tmp_path / "Programs" / "Local Call Assistant"
+    outside = tmp_path / "calls"
+    outside.mkdir()
+    monkeypatch.setattr(installed, "program_folder", lambda: program)
+    assert cli.main(["--home", str(outside), "status"]) == 0
+    capsys.readouterr()
+    monkeypatch.setenv(CONFIG_ENV, str(program / "program" / "config.toml"))
+    assert cli.main(["--home", str(outside), "status"]) == 2
+    assert "Your settings file is set to a place inside the program folder" in capsys.readouterr().err
+    monkeypatch.delenv(CONFIG_ENV)
+    assert cli.main(["--home", str(program / "parts" / "calls"), "status"]) == 2
+    assert not (program / "parts").exists()  # nothing was made there
+
+
+def test_asked_to_end_it_can_leave_the_answer_in_a_file(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The installer does not wait for the process; it reads this file, for a limited time.
+    data, answer = tmp_path / "data", tmp_path / "answer.txt"
+    data.mkdir()
+    assert starter.main(["--home", str(data), "--quit", "--answer", str(answer)]) == starter.ENDED
+    assert answer.read_text(encoding="ascii") == str(starter.ENDED)
+    assert list(data.iterdir()) == []  # asking writes nothing into the folder with recordings
+    monkeypatch.setattr(starter, "ask_to_end", lambda config, anyway, only=None: starter.STILL_RECORDING)
+    assert starter.main(["--home", str(data), "--quit", "--answer", str(answer)]) == starter.STILL_RECORDING
+    assert answer.read_text(encoding="ascii") == str(starter.STILL_RECORDING)
+    assert [entry.name for entry in tmp_path.iterdir() if entry.name.endswith(".part")] == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the lock is a Windows mutex")
+def test_the_lock_of_the_installer_is_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = installed.MAINTENANCE_MUTEX + ".test"  # never the real one: an installer may be at work
+    assert installed.mutex_exists(name) is False
+    kernel = ctypes.windll.kernel32
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    held = kernel.CreateMutexW(None, False, name)
+    try:
+        assert held and installed.mutex_exists(name) is True
+        monkeypatch.setattr(installed, "MAINTENANCE_MUTEX", name)
+        assert installed.being_maintained() is False  # started from the source folder
+        monkeypatch.setattr(installed, "program_folder", lambda: Path("C:/somewhere"))
+        assert installed.being_maintained() is True
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(held))
+    assert installed.mutex_exists(name) is False
+
+
+def test_an_installer_ends_only_the_program_it_installed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Somebody runs the program from the source folder with the same recordings: an
+    # update of the installed one leaves that alone.
+    config = load_config(tmp_path)
+    asked: list[str] = []
+    monkeypatch.setattr(starter, "_is_running", lambda config: True)
+    monkeypatch.setattr(starter, "_sign_in", lambda config, port: "cookie")
+    monkeypatch.setattr(starter, "_post", lambda port, path, body, cookie: asked.append(path) or ({}, None))
+    here = str(tmp_path / "Programs" / "Local Call Assistant")
+    (tmp_path / starter.STATE_FILE).write_text(json.dumps({"pid": 1, "port": 8377, "program": None}))
+    assert starter.ask_to_end(config, False, here) == starter.NOT_OPEN and asked == []
+    (tmp_path / starter.STATE_FILE).write_text(json.dumps({"pid": 1, "port": 8377, "program": here}))
+    monkeypatch.setattr(starter, "END_SECONDS", 0.0)
+    assert starter.ask_to_end(config, False, here) == starter.NO_ANSWER and asked == ["/api/app/quit"]
+    # Nothing open at all: the installer learns that too, so it opens nothing afterwards.
+    monkeypatch.setattr(starter, "_is_running", lambda config: False)
+    assert starter.ask_to_end(config, False, here) == starter.NOT_OPEN
+    assert starter.ask_to_end(config, False) == starter.ENDED  # a script only wants it closed
+
+
+def test_a_version_counts_only_after_every_file_was_checked() -> None:
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    files = script.split("[Files]")[1].split("[Icons]")[0]
+    sources = re.findall(r'^Source: "([^"]+)"; (.*)$', files, re.MULTILINE)
+    # The list with the checksums is the last entry and is not copied; the mark is no
+    # file of the installer at all, so a version cannot have it before it was checked.
+    assert sources[-1] == (r"{#Stage}\{#Manifest}", "Flags: dontcopy")
+    assert "installation.txt" not in files
+    assert script.count("SaveStringToFile(ProgramDir() + Complete") == 1
+    assert "if Whole() and WriteMark() then" in script and "GetSHA256OfFile(Path)" in script
+    # Every write the installer makes itself is read back before it counts.
+    assert "and (Mark(ProgramDir()) = GoodMark);" in script and "and (Noted(Which) = Add);" in script
+    assert script.count("SaveStringToFile") == 2
+    # What is half written, and what has the name for waste, is cleared only if the
+    # installer's own note says that it made it. The note is never written over.
+    assert script.count("(Here = NoMark) and Noted(Filling) and (not Running())") == 2
+    assert "if (not Result) and Noted(Waste) then" in script
+    assert "if NoteInTheWay() then\n    Exit;" in script
+    # Removing deletes folders by name, so it asks the same question first.
+    assert script.count("What := Plan();") == 1 and "if (Result = '') and Installing then\n  begin\n    // Only now" in script
+    # Not one of the exit codes Inno Setup uses itself.
+    assert int(re.search(r"NotCompleted = (\d+);", script).group(1)) > 8
+    build = (PACKAGING / "Build-Installer.ps1").read_text(encoding="ascii")
+    assert "'files.txt'" in build and "'/DManifest=files-wrong.txt'" in build
+    test = (PACKAGING / "Test-Installer.ps1").read_text(encoding="ascii")
+    assert "'update-in-progress.txt'" in test

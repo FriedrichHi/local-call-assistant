@@ -13,6 +13,7 @@ from types import FrameType
 
 from local_call_assistant.capture import CaptureError, system_backend
 from local_call_assistant.config import Config
+from local_call_assistant.desktop import installed
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.auth import Gate, load_or_create_key
@@ -23,6 +24,7 @@ from local_call_assistant.web.worker import Worker
 
 PAGE_LOCK_NAME = "page.lock"
 ALREADY_RUNNING = 2
+BEING_MAINTAINED = 6
 # Windows reports a port that it keeps for something else as "access denied".
 PORT_TAKEN = frozenset({errno.EADDRINUSE, errno.EACCES, getattr(errno, "WSAEACCES", errno.EACCES)})
 # Starting again in place: how long the port of the round before may take to become
@@ -49,6 +51,11 @@ class Desktop:
 def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
           desktop: Desktop | None = None) -> int:
     """Run the page until it is interrupted. Only one per runtime folder."""
+    if installed.being_maintained():
+        # Whoever starts it: no page comes up while the installer replaces the program.
+        print("the program is being installed, updated or removed right now; start it "
+              "again when that is finished", file=sys.stderr)
+        return BEING_MAINTAINED
     lock = JobLock(pipeline.spool.locks / PAGE_LOCK_NAME)
     if not lock.acquire():
         print("the page is already running for this folder", file=sys.stderr)
