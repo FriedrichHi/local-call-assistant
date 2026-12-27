@@ -32,6 +32,7 @@ here has been proven on many real ones.
 | [Transcription](docs/transcription.md) with Whisper, on the processor or an NVIDIA graphics card | works |
 | **[Recording on Windows](docs/recording.md)**, microphone and computer sound together | **experimental**: tested with simulated devices only, not yet on real calls |
 | [Summaries](docs/summaries.md) by Claude, after a filter for surnames and contact details | works, off by default; the filter **misses some**, see below |
+| **Live help during a call** on Windows: a [rough live text](docs/live-transcript.md), a search in [your own notes](docs/live-help-package.md), and [short answers and a web search](docs/live-help-cards.md) by Claude at the press of a button | **experimental**, off by default: tested with invented calls and stand-ins, not yet on a real call |
 | [Use from a phone](docs/phone.md) over a private network | tested in a browser at phone size, not on a real phone |
 | [Transcription on a second computer](docs/homeserver.md) of yours, over SSH | works, off by default |
 | Draft notes in an [Obsidian](https://obsidian.md) folder | works, off by default |
@@ -126,8 +127,11 @@ German. Following the law, contracts and workplace rules stays your responsibili
 |---|---|---|
 | nothing about your calls | by default | |
 | the question whether the speech model is current, and downloads of models | when it transcribes; once more for a summary or its preview, for the model that finds names | huggingface.co |
-| usage data about the Claude program itself, without your text | only if you switch summaries by Claude on; [how to switch it off](docs/privacy-and-consent.md#what-leaves-this-machine) | Anthropic, the maker of Claude, and its service providers |
+| usage data about the Claude program itself, without your text | only if Claude writes summaries or live help for you; [how to switch it off](docs/privacy-and-consent.md#what-leaves-this-machine) | Anthropic, the maker of Claude, and its service providers |
 | the text, after a filter that takes out most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked; then right after the transcription | Claude, or your own Hermes server and the AI provider behind it |
+| the last 90 seconds of the live text and up to five passages of your notes, after the same filter | only if you switch live help on, everyone in that call has agreed to it, and you press **Ask** | Claude |
+| the search words that you see and confirm | the same, when you press **Web** | Claude, which searches the web with them |
+| the question for a project's tickets, with your key | only if you set up Plane for live help and pack a project | your Plane server; nothing of the call |
 | the whole recording file | only if you switch on transcription on a second computer | that computer, over SSH |
 | recordings with file names and remarks, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
 

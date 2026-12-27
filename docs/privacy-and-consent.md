@@ -87,6 +87,12 @@ Nothing about your calls, unless you switch it on:
 - **`[claude]` or `[hermes]`** sends the text right after the transcription, for recordings you
   allowed it for. Surnames and contact details are taken out first, but some can be missed
   ([summaries](summaries.md)).
+- **`[live_help]`** sends something only in a call for which you have said that everyone agreed to
+  live help, and only when you press a button. **Ask** sends the last 90 seconds of the live text
+  and up to five passages from the notes you packed, after the same filter; a client's passages only
+  if you allowed that for the client. **Web** sends the search words you see and confirm, nothing
+  else. If you set up Plane, packing a project fetches its tickets with your key; nothing about the
+  call goes there. What live help reads and never reads: [the rule](live-help-rule.md).
 - **`[homeserver]`** sends the whole recording file to a machine of yours, with everything in it,
   also a picture track of a video file, and its checksum.
 - **The page on your phone** ([phone](phone.md)) shows the recordings with their file names, your
@@ -113,7 +119,7 @@ are there, setting the environment variable `HF_HUB_OFFLINE=1` stops this.
     transcribes for you needs the update too.
   - What the library left behind is in a folder named `.onnxruntime`, on Linux in
     `~/.cache/Microsoft/DeveloperTools`. You can delete it.
-- **Claude**, if you switch summaries on, sends usage data about itself to Anthropic
+- **Claude**, if you use it for summaries or live help, sends usage data about itself to Anthropic
   ([its description](https://code.claude.com/docs/en/data-usage)). To switch that off, set
   `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` as environment variables where you start this
   program; `DO_NOT_TRACK` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` are passed on too. What you

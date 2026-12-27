@@ -4,6 +4,11 @@ There are no releases yet; everything here is on the `main` branch as version 0.
 
 ## Unreleased
 
+- **Live help during a call** (Windows, experimental, off by default). A rough live text while it
+  records; a search in the notes and tickets you packed for this call; and, with everyone's yes for
+  that call, **Ask** for a short answer by Claude and **Web** for a web search. Nothing starts by
+  itself, other clients' pages, passwords, health, finances and the journal are never read, and
+  everything ends with the call.
 - **Usage data to Microsoft is switched off.** ONNX Runtime, a library used for every transcription,
   sends it by default. What earlier versions sent was not measured. To update, run `git pull`, then
   `pip install` as in the introduction, and restart the page: the program now needs version 1.31 of that library, the first that can be switched off on Windows.
