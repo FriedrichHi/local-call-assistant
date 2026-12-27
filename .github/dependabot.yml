@@ -1,0 +1,15 @@
+# Security updates only, for the Python libraries together in one pull request. The limit of 0
+# switches off the ordinary version updates; it does not hold back security updates.
+# Not for the actions in checks.yml: GitHub sends no alerts for actions pinned to a commit, so
+# those are updated by hand.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]

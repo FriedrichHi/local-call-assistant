@@ -370,10 +370,9 @@ def _alive(pid: int) -> bool:
     if os.name == "nt":
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
         return str(pid) in out.stdout
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().split(") ")[1][0] != "Z"
-    except FileNotFoundError:
-        return False
+    # Not /proc, which macOS doesn't have. Z: ended, but not collected yet.
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 @pytest.mark.parametrize("action", ["withdraw", "delete"])
@@ -770,12 +769,13 @@ def test_terminating_the_page_stops_its_work_and_leaves_it_resumable(
     running = subprocess.Popen([sys.executable, "-m", "local_call_assistant", "--home",
                                 str(spool.root), "serve", "--no-browser"], stdout=subprocess.DEVNULL)
     try:
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60  # GitHub's Mac takes more than 20 s to start the page
         while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text():
             assert time.monotonic() < deadline
             time.sleep(0.05)
         running.terminate()
         assert running.wait(timeout=15) == 0
+        deadline = time.monotonic() + 20
         while _alive(int((tmp_path / "pid").read_text())):
             assert time.monotonic() < deadline
             time.sleep(0.05)

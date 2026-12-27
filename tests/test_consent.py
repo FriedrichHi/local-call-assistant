@@ -301,6 +301,7 @@ def test_files_in_use_on_windows_are_waited_for(
 
     monkeypatch.setattr(atomic_module.os, "replace", lambda a, b: (busy("replace"), real_replace(a, b)))
     monkeypatch.setattr(Path, "read_text", lambda self, **k: (busy("read"), real_read(self, **k))[1])
+    monkeypatch.setattr(atomic_module, "_is_windows", lambda: False)
     with pytest.raises(PermissionError):  # elsewhere it is a real refusal, reported at once
         spool.consent.withdraw(recorded.job_id)
     monkeypatch.setattr(atomic_module, "_is_windows", lambda: True)
