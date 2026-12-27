@@ -96,12 +96,12 @@ stays as it is. Withdrawing consent and deleting remove the same files.
 people could still recognise them from what is said. Do not send a conversation that
 must not be read by others; untick the box for it.
 
-- **It misses things.** On 2026-12-23, invented conversations that were made difficult on
-  purpose and not used to write the rules were run through it: 58 of 196 surnames and
-  contact details got through in part or whole (29.6 percent), among them 22 of 56
-  surnames, 16 of 44 phone numbers and 14 of 48 email addresses. The conversations and
-  the script are in [pull request 11](https://github.com/FriedrichHi/local-call-assistant/pull/11). They cannot say
-  how often a real call leaks, but do not expect a clean text.
+- **It misses things.** On 2026-12-26, invented conversations that were made difficult on
+  purpose and not used to write the rules were run through it: 18 of 196 surnames and
+  contact details got through in part or whole (9.2 percent). 17 of them were among the 56
+  surnames, mostly ones that stand alone in a sentence. The conversations, the script and the
+  known gaps are in [the measurement](privacy-bench.md). They cannot say how often a real call
+  leaks, but do not expect a clean text.
 - **An earlier, easier check** on 2026-12-12 used made-up sentences and
   conversations in German, English and Portuguese: each time a new text was tried for
   the first time, 9 of 164 surnames and contact details got through, about one in
