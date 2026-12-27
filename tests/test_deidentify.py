@@ -610,3 +610,45 @@ def test_a_name_known_only_while_the_street_stands_and_the_number_is_gone() -> N
         text = "Olá 0171 5551234.\nLigue para Correia no Bairro " + end
         assert deidentify(text, only_beside_a_street)[0] == (
             "Olá [Phone 1].\nLigue para [Person 1] no [Address 1]" + end[4:].replace("912345678", "[Phone 2]"))
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    # Sixth review.
+    ("The reception number for the rest of the year is 2028.", [], "The reception number for the rest of the year is [Phone 1]."),
+    ("Die Nummer für den Rest des Jahres ist 2028.", [], "Die Nummer für den Rest des Jahres ist [Phone 1]."),
+    ("I'll take care of Anna tomorrow. Tomorrow is fine.", [], "I'll take care of Anna tomorrow. Tomorrow is fine."),
+    ("Please take care of the invoice.", [], "Please take care of the invoice."),
+    ("Please pay attention to this.", [], "Please pay attention to this."),
+    ("my name is anna do you\nknow me", [], "my name is anna do you\nknow me"),
+    ("My name is Anna You can\ncall me. You have my number.", [], "My name is Anna You can\ncall me. You have my number."),
+    ("My name is Anna Smith I'm calling\ntomorrow. I'm busy.", ["Anna Smith"],
+     "My name is Anna I'm calling\ntomorrow. I'm busy."),
+    ("Ruf mich unter 5551234 um 8 an.", [], "Ruf mich unter [Phone 1] um 8 an."),
+    ("Ruf mich unter 5551234 um acht an. Ruf mich unter 5551234 um neun an.", [],
+     "Ruf mich unter [Phone 1] um acht an. Ruf mich unter [Phone 1] um neun an."),
+    ("Call me at 5551234 — 10 am sounds good.", [], "Call me at [Phone 1] — 10 am sounds good."),
+    ("Liga 912 345 um dois três.", [], "Liga [Phone 1]."),  # one, two, three
+    ("The surname is missing.", [], "The surname is missing."),
+])
+def test_what_the_sixth_review_found(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "o meu nome é ana da contabilidade. a contabilidade vai ligar.", "o meu nome é ana do porto. vou ao porto.",
+    "My name is Anna Marketing. Marketing will call.",
+])
+def test_what_only_a_rule_takes_for_a_surname_can_be_filled_in_again(text: str) -> None:
+    cleaned, replaced = deidentify(text, knows()())
+    assert replaced.restore(cleaned) == text
+
+
+def test_a_name_known_only_as_the_first_rules_leave_the_text() -> None:
+    def only_then(lines: list[str]) -> list[list[tuple[int, int]]]:
+        text = "\n".join(lines)
+        known = "Bairro Alto" in text and "912345678" not in text and "Rua Azul" not in text
+        return [[m.span() for m in re.finditer("Correia", line)] if known else [] for line in lines]
+
+    text = "Ligue para Correia no Bairro Alto. Telefone: 912345678.\nRua Azul 12."
+    assert deidentify(text, only_then)[0] == (
+        "Ligue para [Person 1] no [Address 1]. Telefone: [Phone 1].\n[Address 2].")

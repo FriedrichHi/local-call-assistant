@@ -73,10 +73,13 @@ _DIGIT_WORDS = (r"null|eins|ein|zwei|zwo|drei|vier|fünf|sechs|sieben|acht|neun|
 _SPOKEN_NUMBER = re.compile(rf"\b(?:plus\s+)?(?:(?:{_DIGIT_WORDS})\b[\s,.-]*){{3,}}(?:{_DIGIT_WORDS})\b",
                             re.IGNORECASE)
 # "null null null 444-1050", "000 444 zwei null fünf drei": both kinds in one number
-# "5551234 um 10 Uhr", "10 am": a time beside a number is no part of it. "am" can be German.
-_TIME = (rf"(?:um\s+)?(?:(?<!\d)\d{{1,2}}(?:[:.]\d\d)?\s*(?:uhr|horas?|o['’]?clock|[ap]\.m\.?|pm|"
-         rf"am(?=\s*(?:[,.;!?]|$|(?:is|on|or|and|today|tomorrow|please|works|would|if)\b)))"
-         rf"|(?:{_DIGIT_WORDS}|zehn|elf|zwölf|ten|eleven|twelve|dez|onze|doze)\s+(?:uhr|horas?|o['’]?clock|[ap]\.m\.?|pm))(?!\w)")
+# "5551234 um 10 Uhr", "um acht an", "10 am": a time beside a number is no part of it. "um" is
+# Portuguese for one, and "am" is also German: "12 am besten".
+_HOUR = r"(?:(?<!\d)\d{1,2}(?:[:.]\d\d)?(?!\d)|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)"
+_TIME = (rf"(?:um\s+{_HOUR}(?!\w)(?![\s,.-]*(?:\d|(?:{_DIGIT_WORDS})\b))"
+         rf"|(?:{_HOUR}|(?:{_DIGIT_WORDS}|ten|eleven|twelve|dez|onze|doze)(?=\s))\s*(?:uhr|horas?|o['’]?clock|[ap]\.m\.?|pm)(?!\w)"
+         rf"|(?<!\d)\d{{1,2}}(?:[:.]\d\d)?\s*am(?!\w)(?!\s+(?:besten|telefon|apparat|handy|stück|anfang|ende|wochenende|"
+         rf"\w*tag|\w*woch|\w*abend|\w*morgen|\w*mittag|\d)))")
 _DIGIT_PART = rf"(?!{_TIME})(?:(?:{_DIGIT_WORDS})\b|\d++(?![^\W\d_]|:\d))"
 _MIXED_NUMBER = re.compile(rf"\b(?:plus\s+)?{_DIGIT_PART}(?:[\s,.()/–—-]{{1,3}}{_DIGIT_PART}){{2,}}", re.IGNORECASE)
 # Digits left beside a phone number belong to it: "0171 5551234–42".
@@ -99,7 +102,7 @@ _OWN_NUMBER = re.compile(r"\b(?:his|her|their|your|work|sein|seine|ihr|ihre|dele
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # "das Jahr 2028", "O número do ano é 2028", but not "my number this year: 2028"
 _YEAR_WORD = re.compile(r"\b(?:(?:das|dem|im|the|o|no|do)\s+(?:jahre?|year|ano)"
-                        r"|(?:do|of the|des)\s+(?:ano|year|jahres)\s+(?:is|was|ist|war|é|era))\s+$", re.IGNORECASE)
+                        r"|n[uú]mero do ano (?:é|era))\s+$", re.IGNORECASE)
 TAKEN = "\0"  # stands for each character that a rule has taken, so that places stay the same
 TAKEN_BACK = 240
 LOOK_BACK = 60  # characters before something; the whole text each time would be slow
@@ -125,6 +128,21 @@ _HOUSE = (r"\s*(?:,\s*)?(?:(?:nr|nummer|number|n[uú]mero|no|n)\.?\s*º?\s*)?(?:
 # Anything that looks like a street and number right before a postal code
 _BEFORE_POSTAL_CODE = re.compile(rf"\b{_CAP}(?: {_CAP}){{0,3}}\s+[1-9]\d{{0,3}}[a-zA-Z]?(?=,?\s+(?:in\s+)?\d{{4,5}}\b)")
 _RUA = r"Rua|Avenida|Av\.|Travessa|Largo|Praça|Estrada|Caminho|Beco|Ladeira|Canada"
+# "Am Nebelhain 39", "An der Alten Mühle 4": Am and its kin, a name and a number. Not
+# "am Montag 15 Uhr" or "im Jahr 2030".
+_AM_STREET = re.compile(rf"\b(?:Am|An der|An den|Im|Zum|Zur|Auf dem|Auf der|Hinter dem|Unter den|Vor dem)\s+"
+           rf"(?!(?:Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonnabend|Sonntag|Wochenende|"
+           rf"Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|"
+           rf"Jahr|Ende|Anfang|Tag|Abend|Morgen|Mittag|Nachmittag|Vormittag|Moment|Telefon|Platz|"
+           rf"Stück|Prinzip|Schluss|Rand|Rande|Ganzen|Team|Durchschnitt|Schnitt|Kapitel|Abschnitt|"
+           rf"Punkt|Termin|Raum|Büro|Haus|Standort|Werk|Lager)\b)"
+           rf"(?:{_CAP}\s+){{0,2}}{_CAP}\s+[1-9]\d{{0,2}}[a-zA-Z]?\b(?!\s*(?:Uhr|%|Prozent|Euro|€|Minuten|Stunden|Tage|Leute|Personen|Stück|Mal)\b)")
+# Not on into the next street: "Vila Nova de Gaia Rua de São João"
+_PLACE_IN_PORTUGAL = re.compile(rf"\b(?:Alameda|Calçada|Rotunda|Quinta|Urbanização|Bairro|Viela|Escadinhas|Escadas|Azinhaga|Praceta|"
+           rf"Parque|Passeio|Cais|Terreiro|Rampa|Vila|Pátio|Jardim|Lugar|Recanto)\s+"
+           rf"(?:d[aeo]s?\s+)?(?!(?:{_RUA})(?!\w)){_CAP}"
+           rf"(?:\s+(?:d[aeo]s?\s+|e\s+)?(?!(?:{_RUA})(?!\w)){_CAP}){{0,4}}(?:{_HOUSE})?")
+_NEWER_STREETS = (_AM_STREET, _PLACE_IN_PORTUGAL)
 _STREETS = (
     # Lindenstraße 14, Goethestr. 5, Berliner Straße (with or without a number), but not
     # "die Straße" or "Straßenbahn"
@@ -142,15 +160,7 @@ _STREETS = (
                rf"deich|koppel|promenade|"
                rf"weiler|stiege)"
                rf"\s+(?:\d+[a-zA-Z]?|{_NUMBER_WORDS})\b"),
-    # "Am Nebelhain 39", "An der Alten Mühle 4": Am and its kin, a name and a number. Not
-    # "am Montag 15 Uhr" or "im Jahr 2030".
-    re.compile(rf"\b(?:Am|An der|An den|Im|Zum|Zur|Auf dem|Auf der|Hinter dem|Unter den|Vor dem)\s+"
-               rf"(?!(?:Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonnabend|Sonntag|Wochenende|"
-               rf"Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|"
-               rf"Jahr|Ende|Anfang|Tag|Abend|Morgen|Mittag|Nachmittag|Vormittag|Moment|Telefon|Platz|"
-               rf"Stück|Prinzip|Schluss|Rand|Rande|Ganzen|Team|Durchschnitt|Schnitt|Kapitel|Abschnitt|"
-               rf"Punkt|Termin|Raum|Büro|Haus|Standort|Werk|Lager)\b)"
-               rf"(?:{_CAP}\s+){{0,2}}{_CAP}\s+[1-9]\d{{0,2}}[a-zA-Z]?\b(?!\s*(?:Uhr|%|Prozent|Euro|€|Minuten|Stunden|Tage|Leute|Personen|Stück|Mal)\b)"),
+    _AM_STREET,
     re.compile(rf"\b(?:\d+[A-Za-z]?|{_NUMBER_WORDS})\s+(?:{_CAP}\s+){{1,4}}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|"
                rf"Drive|Court|Ct|Way|Place|Pl|Square|Sq|Boulevard|Blvd|Terrace|Close|Crescent|Gardens|Parkway|"
                # Not "Dr": "2028, Frau Dr. Seifert"
@@ -158,11 +168,7 @@ _STREETS = (
                rf"Hollow|Meadow|Meadows|Field|Fields|Heights|Approach|Chase|Croft|End|Lea|Path|Ridge|Wynd|"
                rf"Embankment|Crossing|Circle|Trail|Pike|Highway|Hwy|Alley)\b\.?"),
     re.compile(rf"\b(?:{_RUA})\s+(?:d[aeo]s?\s+)?{_CAP}(?:\s+(?:d[aeo]s?\s+|e\s+)?{_CAP}){{0,4}}(?:{_HOUSE})?"),
-    # Not on into the next street: "Vila Nova de Gaia Rua de São João"
-    re.compile(rf"\b(?:Alameda|Calçada|Rotunda|Quinta|Urbanização|Bairro|Viela|Escadinhas|Escadas|Azinhaga|Praceta|"
-               rf"Parque|Passeio|Cais|Terreiro|Rampa|Vila|Pátio|Jardim|Lugar|Recanto)\s+"
-               rf"(?:d[aeo]s?\s+)?(?!(?:{_RUA})(?!\w)){_CAP}"
-               rf"(?:\s+(?:d[aeo]s?\s+|e\s+)?(?!(?:{_RUA})(?!\w)){_CAP}){{0,4}}(?:{_HOUSE})?"),
+    _PLACE_IN_PORTUGAL,
     re.compile(r"\b(?:P\.?\s?O\.?\s?Box|Postfach|Apartado)\s+\d+", re.IGNORECASE),
 )
 _OTHER_ADDRESSES = (
@@ -251,7 +257,9 @@ _NAME_WORD = r"[^\W\d_][\w'’-]*"
 # Not the b of "my surname is b e c k", which is spelled.
 _NO_LETTER = r"(?!\w(?![\w'’]))"
 # "Anna und Peter", "Anna from Berlin": the name is Anna.
-_MORE_NAME = rf"(?:\s+(?!(?i:and|und|e|from|aus|here|hier|aqui|speaking|not|nicht|não|with|mit|com|at|bei|in|em)\b){_NAME_WORD})"
+_MORE_NAME = (rf"(?:\s+(?!(?i:and|und|e|from|aus|here|hier|aqui|speaking|not|nicht|não|with|mit|com|at|bei|in|em|"
+              rf"but|aber|mas|i|you|we|he|she|they|it|ich|du|sie|wir|er|es|eu|você|nós|ele|ela|"
+              rf"\w+['’](?:m|s|re|ll|ve|d))\b){_NAME_WORD})")
 
 # A surname right after a first name, as speech recognition may hear it: "Nora Sei fährt",
 # "Claire Fair facts", "Inês da unha". It ends where the sentence or clause does.
@@ -268,7 +276,7 @@ samstag sonntag segunda terça quarta quinta sexta sábado domingo
 
 # For whom something is: "aos cuidados de Pereira", "zu Händen von Frau Koch", "c/o Mason".
 _CARE_OF = re.compile(rf"(?i:\b(?:aos cuidados d[aeo]s?|ao cuidado d[aeo]s?|zu h(?:ä|ae)nden(?: von)?|z\.\s?hd\.?|"
-                      rf"care of|c/o|attn\.?|attention|à atenção d[aeo]s?)\s+)"
+                      rf"c/o|attn\.?|à atenção d[aeo]s?)\s+)"
                       rf"(?P<name>(?:{_SURNAME_START}\s+)?{_NAME_WORD}(?:\s+{_NAME_WORD})?)(?=\s*(?:[,.;!?]|$))")
 
 # Names that people give or correct: "my name is ...", "Close, it's Knight." And what was
@@ -342,6 +350,7 @@ class _Cleaned:
 
     original: str
     details: list[tuple[int, int, str]]  # start and end in the original, label
+    newer: frozenset[int] = frozenset()  # starts of the details that only newer rules find
     text: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -351,8 +360,8 @@ class _Cleaned:
             done = end
         object.__setattr__(self, "text", "".join(parts) + self.original[done:])
 
-    def with_streets(self) -> _Cleaned:
-        return _Cleaned(self.original, [d for d in self.details if not d[2].startswith("[Address")])
+    def by_first_rules(self) -> _Cleaned:
+        return _Cleaned(self.original, [d for d in self.details if d[0] not in self.newer])
 
     def before(self, places: list[tuple[int, int]]) -> list[tuple[int, int]]:
         """Places in the text, in order, as places in the original. Not those that touch a label."""
@@ -378,12 +387,13 @@ class _Cleaned:
 
 
 def _names_that_stay(without: _Cleaned, find_names: NameFinder) -> list[list[tuple[int, int]]]:
-    """Names found while the contact details, or only the streets, were still there: by line
-    and place in the text without them."""
+    """Names found while the contact details, or only those that newer rules find, were still
+    there: by line and place in the text without them. The model may know a name only by what
+    stands beside it, so no rule may take that away unseen."""
     names = _places_of_names(without.original, find_names)
-    streets = without.with_streets()
-    if len(streets.details) not in (0, len(without.details)):
-        names += streets.before(_places_of_names(streets.text, find_names))
+    fewer = without.by_first_rules()
+    if len(fewer.details) not in (0, len(without.details)):
+        names += fewer.before(_places_of_names(fewer.text, find_names))
     lines = without.text.split("\n")
     result: list[list[tuple[int, int]]] = [[] for _ in lines]
     row, begin = 0, 0
@@ -422,10 +432,17 @@ def _capitalized(text: str) -> str:
                    for i, c in enumerate(text))
 
 
+_finder_of: dict[re.Pattern[str], _Finder] = {}
+
+
 def _places(pattern: re.Pattern[str], accept: Callable[[str, str, re.Match[str]], bool] | None = None) -> _Finder:
     group = "address" if "address" in pattern.groupindex else 0  # what is around it stays
-    return lambda text, whole: [m.span(group) for m in pattern.finditer(text)
-                                if accept is None or accept(text, whole, m)]
+
+    def find(text: str, whole: str) -> list[tuple[int, int]]:
+        return [m.span(group) for m in pattern.finditer(text) if accept is None or accept(text, whole, m)]
+
+    _finder_of[pattern] = find
+    return find
 
 
 # Takes up to three words before the number, so only from what is left: "Ich wohne in der [Address 1]".
@@ -444,12 +461,20 @@ _OTHER_RULES = (("Email", _places(_LETTERS_EMAIL)), ("Email", _places(_LETTERS_D
                 ("Phone", _places(_SPOKEN_NUMBER, _is_spoken_phone)))
 
 
+_NEWER = [find for pattern in (_RARER_DOMAIN, _LETTERS_EMAIL, _LETTERS_DOMAIN, _MIXED_NUMBER, _NUMBER_IN_SENTENCE,
+                               *_NEWER_STREETS)
+          for find in (_finder_of[pattern],)]
+
+
 def _contacts(text: str, replacements: Replacements) -> _Cleaned:
     """Every rule only adds to what the ones before it took. One that ran first and cut a
     piece out of a phone number must not leave the rest of it standing."""
+    first: list[tuple[int, int]] = []  # what the rules that are not in _NEWER took
     rest, taken = text, []  # rest: the text with TAKEN for every character already taken
     for kind, find in _WRITTEN_RULES:
-        rest = _take(rest, kind, find(rest, text), taken)
+        found = find(rest, text)
+        first += [] if find in _NEWER else found
+        rest = _take(rest, kind, found, taken)
     whole, looked_at = text, ""
     for kind, find in _OTHER_RULES:
         # Streets and spelled names are known by their capitals. The length is the same, so
@@ -460,9 +485,13 @@ def _contacts(text: str, replacements: Replacements) -> _Cleaned:
         looked_at = rest
         cut = [] if find is _street_before_postal_code or not taken else [
             (start, end) for start, end in find(whole, whole) if _is_cut(rest[start:end])]
-        rest = _take(rest, kind, find(rest, whole) + cut, taken)
-    return _Cleaned(text, [(start, end, replacements.label(kind, text[start:end]))
-                           for start, end, kind in _with_digits_beside(rest, _joined(taken))])
+        found = find(rest, whole) + cut
+        first += [] if find in _NEWER else found
+        rest = _take(rest, kind, found, taken)
+    details = [(start, end, replacements.label(kind, text[start:end]))
+               for start, end, kind in _with_digits_beside(rest, _joined(taken))]
+    return _Cleaned(text, details, frozenset(start for start, end, _ in details
+                                             if not any(start < b and a < end for a, b in first)))
 
 
 def _take(rest: str, kind: str, found: list[tuple[int, int]], taken: list[_Detail]) -> str:
@@ -567,14 +596,19 @@ class _People:
         spans = list(model)
         cues = [m.span("name") for pattern in (_SURNAME_CUE, *((_MISHEARD,) if misheard else ()))
                 for m in pattern.finditer(line)]
+        if cues and _has_capitals(line):  # not "The surname is missing."
+            cues = [(a, b) for a, b in cues if any(w[0].isupper() for w in line[a:b].split())]
         cues += [correction.span("name")] if correction else []
         cues += [(a, b) for a, b in model if _AFTER_CUE.search(line, max(0, a - LOOK_BACK), a)]
         spans += cues
-        spans += [m.span("name") for pattern in (_ADDRESSED, _ADDRESSED_SMALL, _CARE_OF)
-                  for m in pattern.finditer(line)]
-        introduced = [m.span("name") for m in _INTRODUCED.finditer(line)]
-        capitals = bool(introduced) and _has_capitals(line)
-        spans += [_name_only(line, a, b, capitals) for a, b in introduced]
+        spans += [m.span("name") for pattern in (_ADDRESSED, _ADDRESSED_SMALL) for m in pattern.finditer(line)]
+        said = [m.span("name") for pattern in (_INTRODUCED, _CARE_OF) for m in pattern.finditer(line)]
+        capitals = bool(said) and _has_capitals(line)
+        for a, b in said:
+            first, more = self._beyond_first(line, *_name_only(line, a, b, capitals), model)
+            spans += first
+            spans += more
+            cues += more
         # "Ana da Cunha" that only this rule found can be "Ana da Contabilidade": a placeholder,
         # which can be filled in again, and Ana stays.
         guessed = [(a, b) for a, b in self._after_first(line) if not any(c < b and a < d for c, d in spans)]
@@ -582,6 +616,22 @@ class _People:
         cues += guessed
         merged = _merged([self._with_particle(line, a, b) for a, b in spans if not _inside_label(line, a, b)])
         return merged, [self._with_particle(line, a, b) for a, b in cues]
+
+    def _beyond_first(self, line: str, start: int, end: int, model: list[tuple[int, int]]
+                      ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+        """A name that a rule found, as the part to read as usual and the part that only the rule
+        takes for a surname. That one gets a placeholder, which can be filled in again, and
+        never becomes another word for the person: it may be "Anna Marketing"."""
+        known = [(a, b) for a, b in model if a < end and start < b]
+        if known:
+            begin = max(b for _, b in known)
+        else:
+            word = re.match(_NAME_WORD, line[start:end])
+            if word is None or word.group().casefold() not in FIRST_NAMES:
+                return [(start, end)], []
+            begin = start + word.end()
+        more = re.search(r"\S", line[begin:end])
+        return [] if known else [(start, begin)], [(begin + more.start(), end)] if more else []
 
     def _with_particle(self, line: str, start: int, end: int) -> tuple[int, int]:
         """"foi da Cunha" where the model found only "Cunha". In Portuguese a name after
@@ -725,7 +775,8 @@ def _name_only(line: str, start: int, end: int, capitals: bool) -> tuple[int, in
     model adds one."""
     words = list(re.finditer(r"\S+", line[start:end]))
     for word, after in zip(words, words[1:]):
-        if (not capitals or after.group()[0].islower()) and after.group() not in _PARTICLES and word.group() not in _PARTICLES:
+        if not capitals or (after.group()[0].islower() and after.group() not in _PARTICLES
+                            and word.group() not in _PARTICLES):
             return start, start + word.end()
     return start, end
 
