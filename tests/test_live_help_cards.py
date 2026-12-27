@@ -66,14 +66,14 @@ def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         path.write_text(text, encoding="utf-8")
     for name in ("kellerhof", "own", "loose"):
         (tmp_path / name).mkdir()
-    (tmp_path / "own" / "habits.md").write_text("# How I run calls\n\nAgenda first, then questions.")
+    (tmp_path / "own" / "habits.md").write_text("# How I run calls\n\nAgenda first, then questions.", encoding="utf-8")
     settings = tmp_path / "live-help.toml"
     allowed = SETTINGS.replace('names = ["Nordlicht", "Nordlicht Reisen"]',
                                'names = ["Nordlicht", "Nordlicht Reisen"]\nsend = true')
     settings.write_text(allowed.format(root=root.as_posix(),
                                         other=(tmp_path / "kellerhof").as_posix(),
                                         own=(tmp_path / "own").as_posix(),
-                                        loose=(tmp_path / "loose").as_posix()))
+                                        loose=(tmp_path / "loose").as_posix()), encoding="utf-8")
     runtime = tmp_path / "runtime"
     config = Config(runtime_root=runtime, live_help=LiveHelpConfig(enabled=True, rule_file=settings))
     made = Service(config, build_pipeline(config), Worker(runtime))
@@ -172,7 +172,7 @@ def test_ask_without_a_package_writes_from_the_call_alone(service) -> None:
 def test_passages_of_a_client_who_does_not_allow_it_are_never_sent(service) -> None:
     s = service.service
     text = service.tmp.joinpath("live-help.toml").read_text()
-    service.tmp.joinpath("live-help.toml").write_text(text.replace("send = true\n", ""))
+    service.tmp.joinpath("live-help.toml").write_text(text.replace("send = true\n", ""), encoding="utf-8")
     s.set_live_help(JOB, "asked", "")
     generation = _start_package(service)
     card = s.live_help_ask(JOB, generation, [])
@@ -431,7 +431,7 @@ def test_a_client_folder_inside_an_own_folder_keeps_its_no(service) -> None:
     path = service.tmp / "live-help.toml"
     text = path.read_text().replace("send = true\n", "")
     text += f'\n[[sources]]\nid = "all-mine"\nkind = "folder"\nclient = "mine"\npath = "{service.tmp.as_posix()}"\n'
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     s.set_live_help(JOB, "asked", "")
     desk = s.live_help
     generation = desk.pack("nordlicht", ["all-mine", "pkg"], desk.state()["generation"])["generation"]
@@ -466,7 +466,7 @@ def test_words_of_file_names_and_word_endings_count_as_private() -> None:
 def test_without_readable_settings_there_is_no_web_search(service) -> None:
     s = service.service
     s.set_live_help(JOB, "asked", "")
-    (service.tmp / "live-help.toml").write_text("not toml [")
+    (service.tmp / "live-help.toml").write_text("not toml [", encoding="utf-8")
     with pytest.raises(RequestError, match="no web search"):
         s.live_help_web(JOB, "Wetter")
     with pytest.raises(RequestError, match="no web search"):

@@ -91,14 +91,14 @@ def setup(tmp_path: Path):
         path.write_text(text, encoding="utf-8")
     for name in ("kellerhof", "own", "loose"):
         (tmp_path / name).mkdir()
-    (tmp_path / "kellerhof" / "notes.md").write_text("# Kellerhof\n\nKarten wie bei uns.")
-    (tmp_path / "own" / "habits.md").write_text("# How I run calls\n\nAgenda first, then questions.")
+    (tmp_path / "kellerhof" / "notes.md").write_text("# Kellerhof\n\nKarten wie bei uns.", encoding="utf-8")
+    (tmp_path / "own" / "habits.md").write_text("# How I run calls\n\nAgenda first, then questions.", encoding="utf-8")
     settings = tmp_path / "live-help.toml"
     # As / paths, which TOML reads the same on every system ("C:\\U..." would be an escape).
     settings.write_text(SETTINGS.format(root=root.as_posix(),
                                         other=(tmp_path / "kellerhof").as_posix(),
                                         own=(tmp_path / "own").as_posix(),
-                                        loose=(tmp_path / "loose").as_posix()))
+                                        loose=(tmp_path / "loose").as_posix()), encoding="utf-8")
     from local_call_assistant.live_help.rule import load_rule
     return SimpleNamespace(root=root, settings=settings, rule=load_rule(settings), tmp=tmp_path)
 
@@ -137,7 +137,7 @@ def test_documents_carry_their_source_title_and_date(setup) -> None:
 
 
 def test_a_page_without_a_heading_is_named_by_its_file(setup) -> None:
-    (setup.root / "project" / "plain.md").write_text("Nur ein Satz ohne Überschrift.")
+    (setup.root / "project" / "plain.md").write_text("Nur ein Satz ohne Überschrift.", encoding="utf-8")
     made = _package(setup)
     assert next(d for d in made.documents if d.where == "project/plain.md").title == "plain.md"
 
@@ -145,7 +145,7 @@ def test_a_page_without_a_heading_is_named_by_its_file(setup) -> None:
 def test_never_listed_folders_inside_a_source_stay_out_and_unnamed(setup) -> None:
     for folder in ("journal", "10-Gesundheit", "Finanzen", "_raw", ".ssh"):
         (setup.root / folder).mkdir()
-        (setup.root / folder / "page.md").write_text("# Nordlicht\n\nFotos und Termine.")
+        (setup.root / folder / "page.md").write_text("# Nordlicht\n\nFotos und Termine.", encoding="utf-8")
     made = _package(setup)
     assert {d.where.split("/")[0] for d in made.documents} == {"people", "project", "NOR-1",
                                                                "NOR-2", "NOR-3", "NOR-4",
@@ -638,7 +638,7 @@ def test_no_sources_are_listed_while_a_package_is_open(setup) -> None:
 
 def test_a_source_whose_name_says_too_much_is_shown_neutrally(setup) -> None:
     setup.settings.write_text(setup.settings.read_text().replace('id = "own-notes"',
-                                                                 'id = "kellerhof-old"'))
+                                                                 'id = "kellerhof-old"'), encoding="utf-8")
     desk, later = _desk(setup)
     listed = desk.sources("nordlicht")["sources"]
     named = {s["id"]: s["name"] for s in listed}
@@ -756,7 +756,7 @@ def test_ending_cancels_the_timer_which_holds_no_package(setup) -> None:
 
 
 def test_everything_keeps_the_rule_of_the_call(setup) -> None:
-    (setup.tmp / "own" / "comparison.md").write_text("# Vergleich\n\nBei Kellerhof lief es so.")
+    (setup.tmp / "own" / "comparison.md").write_text("# Vergleich\n\nBei Kellerhof lief es so.", encoding="utf-8")
     desk, later = _desk(setup)
     generation = _packed(desk, later)
     desk.start(generation, [])
@@ -764,7 +764,7 @@ def test_everything_keeps_the_rule_of_the_call(setup) -> None:
     text = setup.settings.read_text()
     text = text.replace('[[clients]]\nid = "kellerhof"\nnames = ["Kellerhof"]\n', "")
     text = text.replace('client = "kellerhof"', 'client = "nordlicht"')
-    setup.settings.write_text(text)
+    setup.settings.write_text(text, encoding="utf-8")
     desk.everything(generation)
     later.run_all()
     found = desk.search(generation, "Vergleich lief", everything=True)["found"]
@@ -873,7 +873,7 @@ def test_an_old_timer_never_ends_a_newer_package(setup) -> None:
 
 def test_broken_settings_stop_everything(setup) -> None:
     desk, _ = _desk(setup)
-    setup.settings.write_text(SETTINGS.replace('kind = "tracker"', 'kind = "web"', 1))
+    setup.settings.write_text(SETTINGS.replace('kind = "tracker"', 'kind = "web"', 1), encoding="utf-8")
     state = desk.state()
     assert state["stage"] == "settings" and "cannot be used" in state["problem"]
     with pytest.raises(DeskError):
@@ -902,7 +902,7 @@ def test_the_package_ends_with_the_recording_even_with_broken_settings(setup) ->
     import threading
     desk, later = _desk(setup)
     _packed(desk, later)
-    setup.settings.write_text("[[clients]]\nid = []\n")
+    setup.settings.write_text("[[clients]]\nid = []\n", encoding="utf-8")
     service = SimpleNamespace(live_help=desk, cards={"job": [{}]}, _cards_lock=threading.Lock(),
                               _web_confirm=("t", "job", "r", "w"))
     Service.recording_ended(service, "job")  # after every recording, saved or not
@@ -947,7 +947,7 @@ def test_live_help_settings(tmp_path: Path) -> None:
 def test_the_package_command(setup, capsys) -> None:
     home = setup.tmp / "home"
     home.mkdir()
-    (home / "live-help.toml").write_text(setup.settings.read_text())
+    (home / "live-help.toml").write_text(setup.settings.read_text(), encoding="utf-8")
     assert main(["--home", str(home), "package", "--client", "nordlicht", "--source", "pkg",
                  "--search", "Wann kommen die Fotos?", "--json"]) == 0
     answer = json.loads(capsys.readouterr().out)

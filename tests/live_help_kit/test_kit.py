@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import sys
+
 import pytest
 
 from . import measure, voices
@@ -333,13 +335,14 @@ def test_the_same_words_said_again_later_are_kept_twice():
 
 
 def test_measuring_refuses_to_run_online(monkeypatch):
-    from huggingface_hub import constants
+    constants = pytest.importorskip("huggingface_hub").constants
     monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
     with pytest.raises(measure.NotOffline):
         measure._offline()
 
 
 def test_measuring_sets_offline_mode_even_when_it_was_switched_off(monkeypatch):
+    pytest.importorskip("huggingface_hub")
     monkeypatch.setenv(measure.OFFLINE, "0")
     try:
         measure._offline()
@@ -348,6 +351,7 @@ def test_measuring_sets_offline_mode_even_when_it_was_switched_off(monkeypatch):
     assert measure.os.environ[measure.OFFLINE] == "1"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no such folder name")
 def test_flite_refuses_a_path_ffmpeg_would_misread(monkeypatch, tmp_path):
     odd = tmp_path / "a:b'c"
     odd.mkdir()
@@ -365,7 +369,7 @@ def test_an_older_copy_outside_the_window_does_not_hide_a_newer_one_inside():
 def test_a_local_model_folder_is_used_as_it_is(monkeypatch, tmp_path):
     (tmp_path / "tokenizer.json").write_text("{}")
     used = {}
-    import faster_whisper
+    faster_whisper = pytest.importorskip("faster_whisper")
     monkeypatch.setattr(faster_whisper, "WhisperModel",
                         lambda folder, **options: used.setdefault("folder", folder))
     measure.whisper_model(str(tmp_path))
@@ -373,6 +377,7 @@ def test_a_local_model_folder_is_used_as_it_is(monkeypatch, tmp_path):
 
 
 def test_a_local_model_folder_without_its_tokenizer_is_refused(tmp_path):
+    pytest.importorskip("huggingface_hub")
     with pytest.raises(measure.NotOffline, match="tokenizer"):
         measure.whisper_model(str(tmp_path))
 

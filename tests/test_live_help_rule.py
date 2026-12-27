@@ -191,7 +191,7 @@ def test_each_bad_passage_is_held_with_its_reason_and_the_rest_stays(
 def test_another_client_anywhere_in_a_page_holds_all_of_it(laptop, the_rule, scope) -> None:
     page = laptop / "wiki/20-projects/notes.md"
     for text in (f"Kellerhof\n\nBid is 8000.\n\n{GOOD}", f"{GOOD}\n\nKellerhofs Vertrag läuft."):
-        page.write_text(text)
+        page.write_text(text, encoding="utf-8")
         reading = read_file(the_rule, scope, Mode.EVERYTHING, str(page))
         assert reading.passages == () and reading.held_back[0].held is Held.OTHER_CLIENT
     reading = read_item(the_rule, scope, Mode.ASK,
@@ -319,11 +319,12 @@ def test_spelling_does_not_get_past_the_never_list(laptop, the_rule, scope, fold
 
 def test_windows_separators_and_odd_paths(laptop, the_rule, scope) -> None:
     wiki = str(laptop / "wiki")
-    cases = {  # on Linux a backslash is part of a name, so these are not inside the wiki
-        wiki + "\\10-journal\\x.md": Held.OUTSIDE_SOURCES,
-        wiki + "\\peer/plan.md": Held.OUTSIDE_SOURCES,
+    windows = os.name == "nt"
+    cases = {  # on Linux a backslash is part of a name, so the first ones are not inside the wiki
+        wiki + "\\10-journal\\x.md": Held.JOURNAL if windows else Held.OUTSIDE_SOURCES,
+        wiki + "\\peer/plan.md": None if windows else Held.OUTSIDE_SOURCES,
         "/\\" + wiki.lstrip("/") + "/page.md": Held.OUTSIDE_SOURCES,
-        wiki + "/20-projects/odd\\name.md": Held.UNSAFE_PATH,
+        wiki + "/20-projects/odd\\name.md": None if windows else Held.UNSAFE_PATH,
         wiki + "/20-projects/../10-journal/x.md": Held.OUTSIDE_SOURCES,
         wiki + "/20-projects/page.md:hidden": Held.UNSAFE_PATH,
         "relative/wiki/page.md": Held.OUTSIDE_SOURCES,
@@ -411,7 +412,7 @@ def test_windows_junctions_are_links_but_cloud_placeholders_are_not() -> None:
 
 def test_large_binary_and_unknown_files_are_held(laptop, the_rule, scope, monkeypatch) -> None:
     folder = laptop / "wiki/20-projects"
-    (folder / "big.md").write_text("a" * 200)
+    (folder / "big.md").write_text("a" * 200, encoding="utf-8")
     (folder / "photo.jpg").write_bytes(b"\xff\xd8\xff")
     (folder / "broken.md").write_bytes(b"\xff\xfe\x00bad")
     monkeypatch.setattr(reader, "MAX_FILE_BYTES", 100)
@@ -487,7 +488,7 @@ def test_a_missing_or_broken_settings_file_is_refused(tmp_path) -> None:
     with pytest.raises(RuleError):
         load_rule(tmp_path / "missing.toml")
     broken = tmp_path / "broken.toml"
-    broken.write_text("[[sources]\n")
+    broken.write_text("[[sources]\n", encoding="utf-8")
     with pytest.raises(RuleError):
         load_rule(broken)
 
@@ -495,7 +496,7 @@ def test_a_missing_or_broken_settings_file_is_refused(tmp_path) -> None:
 def test_the_settings_file_is_read(tmp_path) -> None:
     path = tmp_path / "live-help.toml"
     path.write_text('[[clients]]\nid = "acme"\nnames = ["Acme"]\n\n[[sources]]\nid = "wiki"\n'
-                    f'kind = "folder"\nclient = "mine"\npath = \'{tmp_path}\'\n')
+                    f'kind = "folder"\nclient = "mine"\npath = \'{tmp_path}\'\n', encoding="utf-8")
     loaded = load_rule(path)
     assert [s.id for s in loaded.sources] == ["wiki"] and loaded.clients[0].send is False
 
@@ -1065,9 +1066,9 @@ def test_round_ten_inputs_are_held_whole(laptop, the_rule, scope, text) -> None:
 
 def test_a_root_at_the_top_of_the_disk_still_works(tmp_path, monkeypatch) -> None:
     the_rule = parse_rule({"clients": [], "sources": [
-        {"id": "top", "kind": "folder", "client": MINE, "path": "/"}]})
+        {"id": "top", "kind": "folder", "client": MINE, "path": tmp_path.anchor}]})  # "/", or "C:\\"
     scope = call_scope(the_rule, MINE, {"top"})
     page = tmp_path / "plan.md"
-    page.write_text("Agenda")
+    page.write_text("Agenda", encoding="utf-8")
     verdict = reader._every_step_allowed(the_rule, scope, Mode.ASK, str(page))
     assert verdict.allowed, verdict
