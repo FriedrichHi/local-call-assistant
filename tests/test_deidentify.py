@@ -314,8 +314,8 @@ def test_people_in_companies_and_nicknames_are_replaced(text: str, names: list[s
 
 @pytest.mark.parametrize("text, expected", [
     # A surname with its particle after a first name, also as speech recognition splits it.
-    ("Foi a Marta da Silveira, acho.", "Foi a Marta, acho."),
-    ("foi a marta da silva, acho.", "foi a marta, acho."),
+    ("Foi a Marta da Silveira, acho.", "Foi a Marta [Person 1], acho."),
+    ("foi a marta da silva, acho.", "foi a marta [Person 1], acho."),
     # A cue says what comes next.
     ("Surname first, Okafor, Grace.", "Surname first, [Person 1], Grace."),
     ("Mein Name ist Wenzel.", "Mein Name ist [Person 1]."),
@@ -540,10 +540,11 @@ def test_what_the_third_review_found(text: str, names: list[str], expected: str)
     assert clean(text, *names) == expected
 
 
-def test_a_place_after_a_name_can_be_filled_in_again() -> None:
-    cleaned, replaced = deidentify("Ana da Madeira. Vou à Madeira.", knows()())
-    assert cleaned == "Ana. Vou à [Person 1]."
-    assert replaced.restore(cleaned) == "Ana. Vou à Madeira."
+def test_a_department_after_a_name_can_be_filled_in_again() -> None:
+    for text in ("eu sou a ana da contabilidade", "Ana da Contabilidade. A Contabilidade ajuda.", "Ana da Cruz Vermelha."):
+        cleaned, replaced = deidentify(text, knows()())
+        assert "ontabil" not in cleaned and "Cruz" not in cleaned
+        assert replaced.restore(cleaned) == text
 
 
 @pytest.mark.parametrize("text, names, expected", [
@@ -576,3 +577,36 @@ def test_a_name_known_only_by_the_address_beside_it() -> None:
     text = "Olá,\nrua azul 5 e 0171 5551234.\nLigue para Correia na Alameda das Flores 12, Correia!\nCorreia?"
     assert deidentify(text, only_with_the_street)[0] == (
         "Olá,\nrua azul 5 e [Phone 1].\nLigue para [Person 1] na [Address 1], [Person 1]!\n[Person 1]?")
+
+
+@pytest.mark.parametrize("text, names, expected", [
+    # Fifth review.
+    ("His work number for the rest of the year is 2028.", [], "His work number for the rest of the year is [Phone 1]."),
+    ("Ihre Nummer für den Rest des Jahres ist 2028.", [], "Ihre Nummer für den Rest des Jahres ist [Phone 1]."),
+    ("my name is anna but emma\nwill call. emma is here.", ["anna", "emma"],
+     "my name is anna but emma\nwill call. emma is here."),
+    ("my name is anna please call. please call tomorrow.", [], "my name is anna please call. please call tomorrow."),
+    ("my name is anna seifert please call", ["anna seifert"], "my name is anna please call"),
+    ("Ruf mich unter 5551234 um 10 Uhr an. Ruf mich unter 5551234 um 11 Uhr an.", [],
+     "Ruf mich unter [Phone 1] um 10 Uhr an. Ruf mich unter [Phone 1] um 11 Uhr an."),
+    ("Ruf mich unter 5551234 um acht Uhr an.", [], "Ruf mich unter [Phone 1] um acht Uhr an."),
+    ("Call me at 5551234 — 10 am is fine.", [], "Call me at [Phone 1] — 10 am is fine."),
+    ("Phone one two three four five six seven. 10 am is fine.", [], "Phone [Phone 1]. 10 am is fine."),
+    ("null acht neun 55 51 12 am besten abends", [], "[Phone 1] am besten abends"),
+    ("null acht neun sieben vier drei eins am Montag", [], "[Phone 1] am Montag"),
+    ("Phone 1234567. 42 euros.", [], "Phone [Phone 1]. 42 euros."),  # came through before, too
+])
+def test_what_the_fifth_review_found(text: str, names: list[str], expected: str) -> None:
+    assert clean(text, *names) == expected
+
+
+def test_a_name_known_only_while_the_street_stands_and_the_number_is_gone() -> None:
+    def only_beside_a_street(lines: list[str]) -> list[list[tuple[int, int]]]:
+        text = "\n".join(lines)
+        known = "Bairro Alto" in text and "912345678" not in text
+        return [[m.span() for m in re.finditer("Correia", line)] if known else [] for line in lines]
+
+    for end in ("Alto. Telefone 912345678.", "Alto.\n912345678."):
+        text = "Olá 0171 5551234.\nLigue para Correia no Bairro " + end
+        assert deidentify(text, only_beside_a_street)[0] == (
+            "Olá [Phone 1].\nLigue para [Person 1] no [Address 1]" + end[4:].replace("912345678", "[Phone 2]"))

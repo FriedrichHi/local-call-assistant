@@ -73,22 +73,28 @@ _DIGIT_WORDS = (r"null|eins|ein|zwei|zwo|drei|vier|fünf|sechs|sieben|acht|neun|
 _SPOKEN_NUMBER = re.compile(rf"\b(?:plus\s+)?(?:(?:{_DIGIT_WORDS})\b[\s,.-]*){{3,}}(?:{_DIGIT_WORDS})\b",
                             re.IGNORECASE)
 # "null null null 444-1050", "000 444 zwei null fünf drei": both kinds in one number
-_DIGIT_PART = rf"(?:(?:{_DIGIT_WORDS})\b|\d++(?![^\W\d_]|:\d))"
+# "5551234 um 10 Uhr", "10 am": a time beside a number is no part of it. "am" can be German.
+_TIME = (rf"(?:um\s+)?(?:(?<!\d)\d{{1,2}}(?:[:.]\d\d)?\s*(?:uhr|horas?|o['’]?clock|[ap]\.m\.?|pm|"
+         rf"am(?=\s*(?:[,.;!?]|$|(?:is|on|or|and|today|tomorrow|please|works|would|if)\b)))"
+         rf"|(?:{_DIGIT_WORDS}|zehn|elf|zwölf|ten|eleven|twelve|dez|onze|doze)\s+(?:uhr|horas?|o['’]?clock|[ap]\.m\.?|pm))(?!\w)")
+_DIGIT_PART = rf"(?!{_TIME})(?:(?:{_DIGIT_WORDS})\b|\d++(?![^\W\d_]|:\d))"
 _MIXED_NUMBER = re.compile(rf"\b(?:plus\s+)?{_DIGIT_PART}(?:[\s,.()/–—-]{{1,3}}{_DIGIT_PART}){{2,}}", re.IGNORECASE)
 # Digits left beside a phone number belong to it: "0171 5551234–42".
 _PHONE_GAP = r"[\s()/.–—-]"
 # Not over the end of a sentence, and not a part of "A42" or "10am".
-_DIGITS = re.compile(rf"(?<!\w)\d++(?!\w|:\d)(?:(?:(?!\.\s){_PHONE_GAP}){{1,3}}\d++(?!\w|:\d))*")
+_DIGITS = re.compile(rf"(?<!\w)(?!{_TIME})\d++(?!\w|:\d)(?:(?:(?!\.\s){_PHONE_GAP}){{1,3}}(?!{_TIME})\d++(?!\w|:\d))*", re.IGNORECASE)
 _ONLY_GAP = re.compile(rf"(?:(?!\.\s){_PHONE_GAP}){{0,3}}")
 _DIGIT_WORD = re.compile(rf"\b(?:{_DIGIT_WORDS})\b", re.IGNORECASE)
 _NUMBER = re.compile(r"(?<![\w.,])\+?\(?\d(?:[\s()/.–-]{0,3}\d)+(?![\w])")
+# The same within a sentence: "Phone 1234567. 42 euros."
+_NUMBER_IN_SENTENCE = re.compile(r"(?<![\w.,])\+?\(?\d(?:(?:(?!\.\s)[\s()/.–-]){0,3}\d)+(?![\w])")
 _DATE = re.compile(r"\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})|\d{4}-\d{2}-\d{2}")
 _AMOUNT = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
 _CURRENCY = re.compile(r"\s*(?:euros?|eur|€|dollars?|usd|\$|pfund|pounds?|gbp|£|franken|chf)\b", re.IGNORECASE)
 _PHONE_CUE = re.compile(r"(?:telefon|handy|mobil|contact|conta[c]?to|durchwahl|nummer|phone|mobile|cell|extension|number|call me|"
                         r"reach me|telem[oó]vel|n[uú]mero|ligue)\D{0,30}$", re.IGNORECASE)
 # These say plainly that a phone number follows, even in "my extension last year was 2028".
-_OWN_NUMBER = re.compile(r"\bmy\b|\bour\b|\bmeine?\b|\bunsere?\b|\bmeu\b|\bminha\b|\bnosso\b|office|büro|telefon|contact|kontakt|direct|rufnummer|handy|mobil|durchwahl|phone|mobile|\bcell|extension|telem[oó]vel|call me|reach me|ligue",
+_OWN_NUMBER = re.compile(r"\b(?:his|her|their|your|work|sein|seine|ihr|ihre|dele|dela|seu|sua)\b|\bmy\b|\bour\b|\bmeine?\b|\bunsere?\b|\bmeu\b|\bminha\b|\bnosso\b|office|büro|telefon|contact|kontakt|direct|rufnummer|handy|mobil|durchwahl|phone|mobile|\bcell|extension|telem[oó]vel|call me|reach me|ligue",
                          re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # "das Jahr 2028", "O número do ano é 2028", but not "my number this year: 2028"
@@ -322,7 +328,7 @@ def deidentify(text: str, find_names: NameFinder) -> tuple[str, Replacements]:
     for _ in range(MAX_ROUNDS):
         without = _contacts(text, replacements)
         # The model may know a name only by what stood beside it: "Correia na Alameda das Flores 12".
-        known = _names_that_stay(text, without, find_names) if without.text != text else None
+        known = _names_that_stay(without, find_names) if without.text != text else None
         cleaned = "\n".join(people.shorten(without.text.split("\n"), find_names, replacements, known))
         if cleaned == text:
             return text, replacements
@@ -332,32 +338,70 @@ def deidentify(text: str, find_names: NameFinder) -> tuple[str, Replacements]:
 
 @dataclass(frozen=True)
 class _Cleaned:
-    text: str
-    details: list[tuple[int, int, int]]  # start and end before, length of the label
+    """A text with labels in place of its details, and the way between the two."""
+
+    original: str
+    details: list[tuple[int, int, str]]  # start and end in the original, label
+    text: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        parts, done = [], 0
+        for start, end, label in self.details:
+            parts += [self.original[done:start], label]
+            done = end
+        object.__setattr__(self, "text", "".join(parts) + self.original[done:])
+
+    def with_streets(self) -> _Cleaned:
+        return _Cleaned(self.original, [d for d in self.details if not d[2].startswith("[Address")])
+
+    def before(self, places: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        """Places in the text, in order, as places in the original. Not those that touch a label."""
+        result, i, moved = [], 0, 0  # moved: how much longer the original is up to here
+        for start, end in places:
+            while i < len(self.details) and self.details[i][0] - moved + len(self.details[i][2]) <= start:
+                moved += self.details[i][1] - self.details[i][0] - len(self.details[i][2])
+                i += 1
+            if i == len(self.details) or end <= self.details[i][0] - moved:
+                result.append((start + moved, end + moved))
+        return result
+
+    def after(self, places: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        """The other way round. Not those that touch a detail: it goes anyway."""
+        result, i, moved = [], 0, 0
+        for start, end in places:
+            while i < len(self.details) and self.details[i][1] <= start:
+                moved += len(self.details[i][2]) - (self.details[i][1] - self.details[i][0])
+                i += 1
+            if i == len(self.details) or end <= self.details[i][0]:
+                result.append((start + moved, end + moved))
+        return result
 
 
-def _names_that_stay(text: str, without: _Cleaned, find_names: NameFinder) -> list[list[tuple[int, int]]]:
-    """Names found in the text as it was, by line and place in the one without contact details."""
-    lines = text.split("\n")
-    names, begin = [], 0
-    for line, spans in zip(lines, find_names(lines), strict=True):
-        names += [(begin + start, begin + end) for start, end in spans if not _inside_label(line, start, end)]
-        begin += len(line) + 1
-    result: list[list[tuple[int, int]]] = [[] for _ in without.text.split("\n")]
-    details = [*without.details, (len(text), len(text), 0)]
-    i, moved, row, row_begin = 0, 0, 0, 0
-    row_lengths = [len(line) for line in without.text.split("\n")]
-    for start, end in sorted(names):
-        while details[i][1] <= start and i < len(details) - 1:
-            moved += details[i][2] - (details[i][1] - details[i][0])
-            i += 1
-        if end > details[i][0]:
-            continue  # it is in a contact detail, which goes anyway
-        while start + moved > row_begin + row_lengths[row]:
-            row_begin += row_lengths[row] + 1
+def _names_that_stay(without: _Cleaned, find_names: NameFinder) -> list[list[tuple[int, int]]]:
+    """Names found while the contact details, or only the streets, were still there: by line
+    and place in the text without them."""
+    names = _places_of_names(without.original, find_names)
+    streets = without.with_streets()
+    if len(streets.details) not in (0, len(without.details)):
+        names += streets.before(_places_of_names(streets.text, find_names))
+    lines = without.text.split("\n")
+    result: list[list[tuple[int, int]]] = [[] for _ in lines]
+    row, begin = 0, 0
+    for start, end in without.after(sorted(set(names))):
+        while start > begin + len(lines[row]):
+            begin += len(lines[row]) + 1
             row += 1
-        result[row].append((start + moved - row_begin, end + moved - row_begin))
+        result[row].append((start - begin, end - begin))
     return result
+
+
+def _places_of_names(text: str, find_names: NameFinder) -> list[tuple[int, int]]:
+    names, begin = [], 0
+    lines = text.split("\n")
+    for line, spans in zip(lines, find_names(lines), strict=True):
+        names += [(begin + start, begin + end) for start, end in sorted(spans) if not _inside_label(line, start, end)]
+        begin += len(line) + 1
+    return names
 
 
 def _has_capitals(text: str) -> bool:
@@ -395,7 +439,7 @@ _WRITTEN_RULES = (("Email", _places(_WRITTEN_EMAIL)), ("Link", _places(_WEB_ADDR
 _OTHER_RULES = (("Email", _places(_LETTERS_EMAIL)), ("Email", _places(_LETTERS_DOMAIN)),
                 *(("Address", _places(p)) for p in _STREETS), ("Address", _street_before_postal_code),
                 *(("Address", _places(p)) for p in _OTHER_ADDRESSES),
-                ("Phone", _places(_NUMBER, _is_phone)), ("Phone", _places(_MIXED_NUMBER, _is_mixed_phone)),
+                ("Phone", _places(_NUMBER, _is_phone)), ("Phone", _places(_NUMBER_IN_SENTENCE, _is_phone)), ("Phone", _places(_MIXED_NUMBER, _is_mixed_phone)),
                 *(("Spelling", _places(p)) for p in _SPELLED),
                 ("Phone", _places(_SPOKEN_NUMBER, _is_spoken_phone)))
 
@@ -406,23 +450,19 @@ def _contacts(text: str, replacements: Replacements) -> _Cleaned:
     rest, taken = text, []  # rest: the text with TAKEN for every character already taken
     for kind, find in _WRITTEN_RULES:
         rest = _take(rest, kind, find(rest, text), taken)
-    whole = text
+    whole, looked_at = text, ""
     for kind, find in _OTHER_RULES:
         # Streets and spelled names are known by their capitals. The length is the same, so
         # places in the one text are places in the other.
-        if whole is text and not _has_capitals(rest.replace(TAKEN, "")):
+        if whole is text and rest != looked_at and not _has_capitals(rest.replace(TAKEN, "")):
             whole = _capitalized(text)
             rest = _take(whole, "", [(start, end) for start, end, _ in taken], [])
+        looked_at = rest
         cut = [] if find is _street_before_postal_code or not taken else [
             (start, end) for start, end in find(whole, whole) if _is_cut(rest[start:end])]
         rest = _take(rest, kind, find(rest, whole) + cut, taken)
-    parts, details, done = [], [], 0
-    for start, end, kind in _with_digits_beside(rest, _joined(taken)):
-        label = replacements.label(kind, text[start:end])
-        parts += [text[done:start], label]
-        details.append((start, end, len(label)))
-        done = end
-    return _Cleaned("".join(parts) + text[done:], details)
+    return _Cleaned(text, [(start, end, replacements.label(kind, text[start:end]))
+                           for start, end, kind in _with_digits_beside(rest, _joined(taken))])
 
 
 def _take(rest: str, kind: str, found: list[tuple[int, int]], taken: list[_Detail]) -> str:
@@ -501,14 +541,9 @@ class _People:
             before = line
             found.append(spans)
             forced.append(_containing(spans, cues))
-        for line, spans, sure, model in zip(lines, found, forced, by_model, strict=True):
-            guessed = set(self._after_first(line)) - _containing(spans, [
-                (start, end) for start, end in model if len(line[start:end].split()) > 1])
+        for line, spans, sure in zip(lines, found, forced, strict=True):
             for start, end in spans:
-                first, last = self._split(line, start, end, (start, end) in sure)
-                # Only the rule for "Ana da Cunha" found it: it may be "Ana da Madeira", so Madeira
-                # gets a placeholder elsewhere, which can be filled in again, and not "Ana".
-                self._learn("" if (start, end) in guessed else first, last)
+                self._learn(*self._split(line, start, end, (start, end) in sure))
         elsewhere = self._elsewhere()
         cleaned = []
         for line, spans, sure in zip(lines, found, forced, strict=True):
@@ -538,8 +573,13 @@ class _People:
         spans += [m.span("name") for pattern in (_ADDRESSED, _ADDRESSED_SMALL, _CARE_OF)
                   for m in pattern.finditer(line)]
         introduced = [m.span("name") for m in _INTRODUCED.finditer(line)]
-        spans += [_name_only(line, a, b) for a, b in introduced] if introduced and _has_capitals(line) else introduced
-        spans += self._after_first(line)
+        capitals = bool(introduced) and _has_capitals(line)
+        spans += [_name_only(line, a, b, capitals) for a, b in introduced]
+        # "Ana da Cunha" that only this rule found can be "Ana da Contabilidade": a placeholder,
+        # which can be filled in again, and Ana stays.
+        guessed = [(a, b) for a, b in self._after_first(line) if not any(c < b and a < d for c, d in spans)]
+        spans += guessed
+        cues += guessed
         merged = _merged([self._with_particle(line, a, b) for a, b in spans if not _inside_label(line, a, b)])
         return merged, [self._with_particle(line, a, b) for a, b in cues]
 
@@ -559,7 +599,7 @@ class _People:
         return start, end
 
     def _after_first(self, line: str) -> list[tuple[int, int]]:
-        """A surname with its particle after a first name, also as speech recognition splits
+        """The surname with its particle after a first name, also as speech recognition splits
         it: "Inês da Cunha", "inês da unha". In text with capitals the word after the
         particle has one: not "Ana do trabalho". (A capitalised word and a small one, "Nora
         Sei fährt", is not taken: it is as often "Anna Hilfe holen.")"""
@@ -576,7 +616,7 @@ class _People:
                 continue  # "Anna Maria", "Maya today"
             if (rest[0].casefold() in _AFTER_FIRST_NAME and rest[0].islower() and len(rest) > 1
                     and (not mixed or rest[1][0].isupper())):
-                spans.append(match.span())
+                spans.append(match.span("rest"))
         return spans
 
     def _learn(self, first: str, last: str) -> None:
@@ -679,12 +719,13 @@ def _correction(line: str, after_heard: bool) -> re.Match[str] | None:
     return match if after_heard else None
 
 
-def _name_only(line: str, start: int, end: int) -> tuple[int, int]:
-    """Without the words after it that are none: "My name is Anna calling again". For
-    a line with capitals."""
+def _name_only(line: str, start: int, end: int, capitals: bool) -> tuple[int, int]:
+    """Without the words after it that are none: "My name is Anna calling again". In small
+    letters nothing tells a surname from "my name is anna please call", so there only the
+    model adds one."""
     words = list(re.finditer(r"\S+", line[start:end]))
     for word, after in zip(words, words[1:]):
-        if after.group()[0].islower() and after.group() not in _PARTICLES and word.group() not in _PARTICLES:
+        if (not capitals or after.group()[0].islower()) and after.group() not in _PARTICLES and word.group() not in _PARTICLES:
             return start, start + word.end()
     return start, end
 
