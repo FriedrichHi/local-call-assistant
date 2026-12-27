@@ -591,7 +591,7 @@ ROUTES = (
     _route("POST", "/api/sign-in", Handler.post_sign_in, public=True),
     _route("POST", "/api/sign-out", Handler.post_sign_out),
     _route("GET", "/", Handler.get_page),
-    _route("GET", r"/static/(page\.js)", Handler.get_static),
+    _route("GET", r"/static/(page\.js|live-help\.css)", Handler.get_static),
     _route("GET", "/api/jobs", Handler.get_jobs),
     _route("GET", JOB, Handler.get_job),
     _route("GET", f"{JOB}/audio", Handler.get_audio),

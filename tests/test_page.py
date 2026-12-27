@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -211,6 +212,16 @@ def test_unknown_paths_do_not_reveal_themselves_without_a_session(page: Page) ->
     for path in ("/nothing", "/static/server.py", "/static/..%2fauth.py", "/api/jobs/../../page-key",
                  f"/api/jobs/{NO_JOB}", f"/api/jobs/{NO_JOB}/audio"):
         assert page.call("GET", path)[0] == 404, path
+
+
+def test_every_file_that_the_page_asks_for_is_delivered(page: Page) -> None:
+    _, _, body = page.call("GET", "/")
+    files = re.findall(r'(?:href|src)="(/static/[^"]+)"', body.decode())
+    assert len(files) >= 3
+    for path in files:
+        status, headers, _ = page.call("GET", path)
+        assert status == 200, path
+        assert headers["content-type"].startswith("text/css") == path.endswith(".css")
 
 
 def test_every_answer_has_the_protective_headers(page: Page) -> None:
