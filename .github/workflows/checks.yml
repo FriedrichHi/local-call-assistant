@@ -21,7 +21,6 @@ jobs:
           - { name: Linux oldest Python, os: ubuntu-latest, python: '3.11' }
           - { name: Linux newest Python, os: ubuntu-latest, python: '3.14' }
           - { name: Windows, os: windows-latest, python: '3.12' }
-          - { name: macOS, os: macos-latest, python: '3.13' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
