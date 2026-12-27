@@ -363,10 +363,9 @@ function showList(data) {
       el("span", { class: "meta", text: `${when(job)} · ` }),
       stateLine(job)))));
   byId("empty").hidden = data.jobs.length > 0;
+  // Not a mistake, so it is said quietly, with the way to the switch (controls.js).
+  byId("stored-only").hidden = data.transcription_enabled;
   const notices = [];
-  if (!data.transcription_enabled) {
-    notices.push("Transcription is switched off in the configuration file. Recordings are only stored.");
-  }
   if (data.damaged.length) {
     notices.push(`${data.damaged.length} recording(s) have a damaged record. "lca status" names them.`);
   }

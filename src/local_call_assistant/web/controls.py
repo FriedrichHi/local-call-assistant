@@ -19,12 +19,13 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from local_call_assistant import settings
 from local_call_assistant.config import Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
-from local_call_assistant.desktop import shortcuts
+from local_call_assistant.desktop import first_start, shortcuts
 from local_call_assistant.web.auth import Gate
 from local_call_assistant.web.service import RequestError, Service
 
@@ -41,6 +42,9 @@ CLOSED_SECONDS = 20.0
 FIRST_PAGE_SECONDS = 120.0
 ANSWER_FIRST_SECONDS = 0.3
 CLOSING = "Call Assistant is closing. Start it again to record."
+SETTING_UP = "setup"
+SETUP_RUNNING = ("The speech parts are being downloaded and set up. If you go on, that stops. "
+                 "What is already downloaded is kept, and the setup goes on the next time.")
 CUT_OFF = ("that work is cut off. It is tried again the next time, unless it was tried too "
            "often before")
 
@@ -58,8 +62,11 @@ class Busy(RequestError):
 class Controls:
     def __init__(self, server: PageServer, service: Service, gate: Gate, *,
                  desktop: bool = False, notice: str = "",
+                 setup: first_start.FirstStart | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self.server, self.service, self.gate = server, service, gate
+        # The first start of the installed program (desktop/first_start.py), if this is it.
+        self.setup = setup
         # Started from the desktop icon: it can start itself again, and it ends with its window.
         self.desktop = desktop
         self.notice = notice
@@ -87,8 +94,10 @@ class Controls:
     def _unless_closing(self, add: Callable[[str], None]) -> Callable[[str], None]:
         def add_unless_closing(job_id: str) -> None:
             with self._lock:
-                if self.outcome is None:
-                    add(job_id)  # otherwise the next start takes it up (Service.prepare)
+                # Not while the program closes, and not before its speech parts are set
+                # up: the next start takes the recording up (Service.prepare).
+                if self.outcome is None and not (self.setup is not None and self.setup.held):
+                    add(job_id)
 
         return add_unless_closing
 
@@ -100,6 +109,8 @@ class Controls:
     def busy(self) -> str | None:
         if self.service.recorder_status()["state"] in RECORDING_STATES:
             return RECORDING
+        if self.setup is not None and self.setup.running():
+            return SETTING_UP
         working_on, waiting = self.service.worker.busy_with()
         return WORKING if working_on or waiting else None
 
@@ -107,6 +118,8 @@ class Controls:
         busy = self.busy()
         if busy == RECORDING:
             raise Busy(RECORDING, recording)  # never, whatever the request says
+        if busy == SETTING_UP and not anyway:
+            raise Busy(WORKING, SETUP_RUNNING)  # asked and answered like other work
         if busy == WORKING and not anyway:
             raise Busy(WORKING, working)
 
@@ -153,7 +166,13 @@ class Controls:
 
     # ----- settings --------------------------------------------------------------
     def settings(self) -> dict[str, Any]:
-        return {**settings.describe(self._settings_now()), "shortcuts": shortcuts.state()}
+        now = self._settings_now()
+        return {**settings.describe(now), "shortcuts": shortcuts.state(),
+                "setup": self.setup is not None, "ends_with_window": self.ends_with_window,
+                "where": {"recordings": str(now.runtime_root),
+                          "settings": str(config_path(now.runtime_root)),
+                          "models": str(settings.model_cache()),
+                          "parts": str(self.setup.parts) if self.setup is not None else None}}
 
     def _settings_now(self) -> Config:
         """The settings file as it is now, not as it was when the program started.
@@ -233,8 +252,70 @@ class Controls:
                 logger.warning("the settings file could not be opened: %s", error.strerror)
         return {"file": str(path), "opened": opened}
 
+    def open_folder(self) -> dict[str, Any]:
+        """Show the folder with the recordings in Windows' own file window."""
+        folder = self.service.config.runtime_root
+        opened = False
+        if os.name == "nt" and folder.is_dir():
+            try:
+                os.startfile(folder)  # noqa: S606 - the program's own folder, never a path from a request
+                opened = True
+            except OSError as error:
+                logger.warning("the folder could not be opened: %s", error.strerror)
+        return {"folder": str(folder), "opened": opened}
+
+    # ----- the first start -------------------------------------------------------------
+    def _first_start(self) -> first_start.FirstStart:
+        if self.setup is None:
+            raise RequestError("there is no such page", 404)
+        return self.setup
+
+    def setup_state(self) -> dict[str, Any]:
+        return {**self._first_start().state(), "ends_with_window": self.ends_with_window}
+
+    def start_setup(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Start what the summary showed, or (again) once more what was confirmed before."""
+        setup = self._first_start()
+        again = body.get("again") is True
+        model, card, megabytes = body.get("model"), body.get("graphics_card"), body.get("megabytes")
+        # The download the page showed comes with the yes; without it nothing starts.
+        if not again and (not isinstance(model, str) or not isinstance(card, bool)
+                          or not _is_number(megabytes)):
+            raise RequestError("the request is malformed")
+        # Again means one run: the one this window showed when it failed.
+        if again and not _is_number(body.get("run")):
+            raise RequestError("the request is malformed")
+        with self._lock:  # not once the end is decided
+            if self.outcome is not None:
+                raise RequestError(CLOSING, 409)
+            run = setup.again(body["run"]) if again else setup.begin(model, card, megabytes)
+        return {"run": run}
+
+    def stop_setup(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Stop the run this window shows. Another run is not this window's to stop."""
+        if not _is_number(body.get("run")):
+            raise RequestError("the request is malformed")
+        return {"stopped": self._first_start().stop(body["run"])}
+
+    def finish_setup(self) -> dict[str, Any]:
+        """Start again with the new parts, once everything is there."""
+        setup = self._first_start()
+        with self._lock:
+            if setup.running() or setup.reason() is not None:
+                raise RequestError("the setup is not finished yet", 409)
+            if not setup.held:
+                return {"restart": None}  # nothing was held back, so nothing has to start again
+            if not self.desktop:
+                return {"restart": "by hand"}
+            self._end(RESTART)
+            return {"restart": "now"}
+
 
 # ----- routes ------------------------------------------------------------------
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
 
 def _controls(handler: Handler) -> Controls:
     controls = handler.server.controls
@@ -294,13 +375,45 @@ def post_open_settings_file(handler: Handler) -> None:
     handler._json(_controls(handler).open_settings_file())
 
 
+def _setup_answer(handler: Handler, act: Callable[[], dict[str, Any]]) -> None:
+    """Answer with the result, or with what went wrong in the shape the page shows."""
+    try:
+        handler._json(act())
+    except first_start.SetupError as error:
+        handler._json({"error": error.problem.what, "problem": asdict(error.problem)}, 409)
+
+
+def get_setup(handler: Handler) -> None:
+    handler._json(_controls(handler).setup_state())
+
+
+def post_setup_start(handler: Handler) -> None:
+    body, controls = handler._body(), _controls(handler)
+    _setup_answer(handler, lambda: controls.start_setup(body))
+
+
+def post_setup_stop(handler: Handler) -> None:
+    body, controls = handler._body(), _controls(handler)
+    _setup_answer(handler, lambda: controls.stop_setup(body))
+
+
+def post_setup_finish(handler: Handler) -> None:
+    handler._body()
+    handler._json(_controls(handler).finish_setup())
+
+
+def post_open_folder(handler: Handler) -> None:
+    handler._body()
+    handler._json(_controls(handler).open_folder())
+
+
 def get_file(handler: Handler, name: str) -> None:
     handler._static(name)
 
 
 # (method, pattern, handler, only on this computer). All of them need a session.
 ROUTE_SPECS = (
-    ("GET", r"/static/(controls\.js|controls\.css)", get_file, False),
+    ("GET", r"/static/(controls\.js|controls\.css|setup\.js|setup\.css)", get_file, False),
     ("GET", "/api/app", get_state, True),
     ("POST", "/api/app/quit", post_quit, True),
     ("POST", "/api/app/code", post_code, True),
@@ -308,4 +421,9 @@ ROUTE_SPECS = (
     ("POST", "/api/app/settings", post_settings, True),
     ("POST", "/api/app/settings/open-file", post_open_settings_file, True),
     ("POST", "/api/app/shortcuts", post_shortcuts, True),
+    ("POST", "/api/app/open-folder", post_open_folder, True),
+    ("GET", "/api/app/setup", get_setup, True),
+    ("POST", "/api/app/setup/start", post_setup_start, True),
+    ("POST", "/api/app/setup/stop", post_setup_stop, True),
+    ("POST", "/api/app/setup/finish", post_setup_finish, True),
 )

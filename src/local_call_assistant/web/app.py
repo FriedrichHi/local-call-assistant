@@ -13,7 +13,7 @@ from types import FrameType
 
 from local_call_assistant.capture import CaptureError, system_backend
 from local_call_assistant.config import Config
-from local_call_assistant.desktop import installed
+from local_call_assistant.desktop import first_start, installed
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.auth import Gate, load_or_create_key
@@ -62,6 +62,9 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         return ALREADY_RUNNING
     worker = Worker(config.runtime_root)
     service = Service(config, pipeline, worker)
+    # The installed program before its speech parts are there (desktop/first_start.py):
+    # the page asks first, and until then nothing is recorded or transcribed.
+    setup = first_start.FirstStart.here(config)
     # A service manager stops programs with SIGTERM. Treated like Ctrl+C, so that
     # the work in progress is ended too and not left running on its own.
     signal.signal(signal.SIGTERM, _interrupt)
@@ -72,9 +75,13 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
             open_url = webbrowser.open if desktop is None else desktop.open_url
             server.controls = controls = Controls(server, service, gate,
                                                   desktop=desktop is not None,
-                                                  notice=_port_notice(config, port))
+                                                  notice=_port_notice(config, port),
+                                                  setup=setup)
             service.prepare()
-            _add_recorder(service, lambda: _open_page(gate, port, open_url))
+            if setup is not None and setup.held:
+                service.no_recorder_reason = first_start.NOT_SET_UP
+            else:
+                _add_recorder(service, lambda: _open_page(gate, port, open_url))
             worker.start()
             _announce(config, port)
             if desktop is not None:
@@ -100,6 +107,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         print("stopped")
         return 0
     finally:
+        if setup is not None:
+            setup.stop()  # a download in progress ends with the program
         if service.recorder is not None:
             service.recorder.close()
         worker.close()

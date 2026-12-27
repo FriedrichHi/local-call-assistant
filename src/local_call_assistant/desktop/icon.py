@@ -1,7 +1,8 @@
 """Draws the program's icon as a Windows .ico file.
 
-The same picture as web/static/icon.svg, in the colours of hirler.works: a dark green
-tile with a sound wave of five bars, white with a gold one in the middle and teal ends.
+The same picture as web/static/icon.svg, the icon these programs share, in the colours
+of hirler.works: a dark green tile with a sound wave of five bars with round ends, white
+with a gold one in the middle and teal ones outside.
 launcher/windows/call-assistant.ico is the output of this file, so the binary in the
 repository can be made again: ``python -m local_call_assistant.desktop.icon <file.ico>``.
 """
@@ -14,15 +15,15 @@ import zlib
 from pathlib import Path
 
 UNITS = 32.0  # the drawing is 32 units wide, as in the SVG
-CORNER = 2.5
-PAPER = (0x17, 0x1E, 0x1B)
-INK = (0xE6, 0xEA, 0xE5)
-GOLD = (0xE0, 0xAC, 0x4A)
-TEAL = (0x5F, 0xB8, 0xA8)
-HALF_STROKE = 1.5
-# x, top, bottom of the line in the SVG (its square ends reach half a stroke further), colour.
-BARS = ((6.0, 15.5, 16.5, TEAL), (11.0, 11.0, 21.0, INK), (16.0, 7.0, 25.0, GOLD),
-        (21.0, 12.0, 20.0, INK), (26.0, 15.5, 16.5, TEAL))
+CORNER = 7.0
+PAPER = (0x05, 0x2F, 0x2C)
+INK = (0xF3, 0xF8, 0xF5)
+GOLD = (0xFF, 0xCA, 0x50)
+TEAL = (0x52, 0xAE, 0x98)
+HALF_STROKE = 1.3
+# x, top, bottom of the line in the SVG (its round ends reach half a stroke further), colour.
+BARS = ((6.0, 15.0, 17.0, TEAL), (11.0, 11.0, 21.0, INK), (16.0, 7.0, 25.0, GOLD),
+        (21.0, 11.0, 21.0, INK), (26.0, 15.0, 17.0, TEAL))
 SIZES = (16, 20, 24, 32, 40, 48, 64, 256)
 PNG_FROM = 256  # Windows wants plain bitmaps for the small sizes
 
@@ -57,11 +58,9 @@ def _to_square(x: float, y: float) -> float:
 
 
 def _to_bar(x: float, y: float, bar_x: float, top: float, bottom: float) -> float:
-    """Distance to an upright bar with square ends; negative inside."""
-    dx = abs(x - bar_x) - HALF_STROKE
-    dy = abs(y - (top + bottom) / 2) - ((bottom - top) / 2 + HALF_STROKE)
-    outside = (max(dx, 0.0) ** 2 + max(dy, 0.0) ** 2) ** 0.5
-    return outside + min(max(dx, dy), 0.0)
+    """Distance to an upright bar with round ends; negative inside."""
+    nearest = min(max(y, top), bottom)
+    return ((x - bar_x) ** 2 + (y - nearest) ** 2) ** 0.5 - HALF_STROKE
 
 
 def png(size: int) -> bytes:

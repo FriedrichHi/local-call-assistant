@@ -1,13 +1,17 @@
 """Quit and Settings on the page: only on this computer, and never through a recording."""
 
+import os
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from test_first_start import Bench, bench  # noqa: F401
 from test_page import NO_JOB, PUBLIC, Page, StandInRecorder, _example, page  # noqa: F401
 
-from local_call_assistant.config import load_config
+from local_call_assistant import settings
+from local_call_assistant.config import config_path, load_config
+from local_call_assistant.desktop import first_start
 from local_call_assistant.web import auth, controls as controls_module
 from local_call_assistant.web.controls import CLOSED, QUIT, RESTART, Controls
 from local_call_assistant.web.server import CONTROL_ROUTES, ROUTES
@@ -36,14 +40,14 @@ def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tup
 
 
 def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
-    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 8
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 13
     page.server.controls = Controls(page.server, page.service, page.server.gate)
     host = PUBLIC.removeprefix("https://")
     _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
                               cookie="", host=host, origin=PUBLIC)
     elsewhere = headers["set-cookie"].split(";")[0]
     for route in CONTROL_ROUTES:
-        path = _example(route).replace("controls.js|controls.css", "controls.js")
+        path = _example(route).replace("controls.js|controls.css|setup.js|setup.css", "setup.js")
         assert not route.public
         assert page.call(route.method, path, host="evil.example")[0] == 421
         assert page.call(route.method, path, cookie="x=y")[0] == 401
@@ -54,8 +58,174 @@ def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page
         status = page.call(route.method, path, host=host, origin=PUBLIC, cookie=elsewhere)[0]
         assert status == (403 if route.local else 200), path
     assert [r.pattern.pattern for r in CONTROL_ROUTES if not r.local] == [
-        r"/static/(controls\.js|controls\.css)"]
+        r"/static/(controls\.js|controls\.css|setup\.js|setup\.css)"]
     assert page.server.controls.outcome is None
+
+
+def test_settings_say_what_the_default_is_and_where_things_are_kept(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    with_controls(page, monkeypatch)
+    shown = page.json("GET", "/api/app/settings")
+    assert set(shown["defaults"]) == set(shown["values"])
+    assert shown["where"] == {"recordings": str(page.root),
+                              "settings": str(config_path(page.root)),
+                              "models": str(settings.model_cache()), "parts": None}
+    assert shown["setup"] is False and shown["ends_with_window"] is False
+    # Started any other way than by the installer, there is no first start to show.
+    page.json("GET", "/api/app/setup", expect=404)
+    page.json("POST", "/api/app/setup/start",
+              {"model": "tiny", "graphics_card": False, "megabytes": 0}, expect=404)
+
+
+def test_every_setting_has_its_explanation_and_a_place_for_its_default(page: Page) -> None:
+    status, _, body = page.call("GET", "/")
+    text = body.decode() if isinstance(body, bytes) else body
+    assert status == 200
+    for name in settings.DEFAULTS:
+        assert f'id="default-{name}"' in text, name
+        assert f'aria-controls="more-{name}"' in text, name
+    assert text.count('class="info"') == text.count('id="default-') == len(settings.DEFAULTS)
+    assert ">?</button>" not in text  # the explanation button is an i, as in the shared look
+    assert 'id="setup-stages"' in text
+
+
+def test_only_the_folder_with_the_recordings_is_opened(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    with_controls(page, monkeypatch)
+    opened: list[Path] = []
+    monkeypatch.setattr(controls_module.os, "startfile", opened.append, raising=False)
+    # Whatever the request names: the folder is the program's own.
+    answer = page.json("POST", "/api/app/open-folder", {"folder": "C:/", "path": "C:/"})
+    assert answer == {"folder": str(page.root), "opened": os.name == "nt"}
+    assert opened == ([page.root] if os.name == "nt" else [])
+
+
+# What the summary shows for the smallest model without a graphics card, on a fresh bench.
+START_TINY = {"model": "tiny", "graphics_card": False, "megabytes": 92 + 75}
+
+
+def _until_done(setup: first_start.FirstStart) -> None:
+    deadline = time.monotonic() + 30
+    while setup.running() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not setup.running()
+
+
+def test_the_first_start_holds_back_until_everything_is_there(
+        page: Page, bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr(page.service.worker, "add", sent.append)
+    setup = bench.setup(card=None)
+    made, ends = with_controls(page, monkeypatch, desktop=True, setup=setup)
+    first = page.json("GET", "/api/app/setup")
+    assert first["needed"] and first["held"] and first["reason"] == first_start.MISSING
+    assert first["ends_with_window"] is False and first["card"] is None
+    assert page.json("GET", "/api/app/settings")["where"]["parts"] == str(setup.parts)
+    # No recording is sent to be transcribed before the speech parts are there.
+    page.service.worker.add(NO_JOB)
+    assert sent == []
+    page.json("POST", "/api/app/setup/finish", expect=409)
+    page.json("POST", "/api/app/setup/start", {"model": "tiny"}, expect=400)
+    # A yes counts for the download the page showed: without that number nothing starts,
+    # and with another number than the program works out, nothing starts either.
+    page.json("POST", "/api/app/setup/start", {"model": "tiny", "graphics_card": False}, expect=400)
+    page.json("POST", "/api/app/setup/start",
+              {"model": "tiny", "graphics_card": False, "megabytes": True}, expect=400)
+    shown = first["plans"]["tiny"]["no_card"]
+    assert shown == {"parts": True, "gpu": False, "model": True, "megabytes": 92 + 75,
+                     "disk": 330 + 75, "program_disk": 330}
+    refused = page.json("POST", "/api/app/setup/start",
+                        {"model": "tiny", "graphics_card": False, "megabytes": 75}, expect=409)
+    assert "changed since this page showed it" in refused["problem"]["what"]
+    refused = page.json("POST", "/api/app/setup/start",
+                        {"model": "enormous", "graphics_card": False, "megabytes": 0}, expect=409)
+    assert refused["error"] == refused["problem"]["what"] and refused["problem"]["kept"]
+    page.json("POST", "/api/app/setup/start", {"again": True}, expect=400)  # again of which run?
+    page.json("POST", "/api/app/setup/start", {"again": True, "run": True}, expect=400)
+    again = page.json("POST", "/api/app/setup/start", {"again": True, "run": first["run"]}, expect=409)
+    assert again["problem"]["what"] == "There is nothing to try again."
+    assert not setup.running() and not bench.calls()
+    assert page.json("POST", "/api/app/setup/start",
+                     {"model": "tiny", "graphics_card": False, "megabytes": shown["megabytes"]}) == {"run": 1}
+    _until_done(setup)
+    done = page.json("GET", "/api/app/setup")
+    assert not done["needed"] and done["problem"] is None and done["result"]["model"] == "tiny"
+    assert done["held"]  # decided when the program started; it starts again to use the parts
+    assert made.outcome is None
+    assert page.json("POST", "/api/app/setup/finish") == {"restart": "now"}
+    assert ends.happened.wait(5) and made.outcome == RESTART
+
+
+def test_started_from_a_command_the_first_start_says_to_start_again_by_hand(
+        page: Page, bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = bench.setup(card=None)
+    made, _ = with_controls(page, monkeypatch, setup=setup)
+    page.json("POST", "/api/app/setup/start", START_TINY)
+    _until_done(setup)
+    assert page.json("POST", "/api/app/setup/finish") == {"restart": "by hand"}
+    assert made.outcome is None
+
+
+def test_a_program_that_worked_before_has_nothing_to_start_again(
+        page: Page, bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = bench.setup(card=None)
+    first.begin("tiny", False)
+    _until_done(first)
+    setup = bench.setup(card=None)  # the next start of the program: nothing is held back
+    made, _ = with_controls(page, monkeypatch, desktop=True, setup=setup)
+    shown = page.json("GET", "/api/app/setup")
+    assert not shown["held"] and not shown["needed"]
+    assert shown["plans"]["tiny"]["no_card"]["megabytes"] == 75  # only the model, from the stand-in's view
+    page.json("POST", "/api/app/setup/start", {"model": "tiny", "graphics_card": False, "megabytes": 75})
+    _until_done(setup)
+    assert page.json("POST", "/api/app/setup/finish") == {"restart": None}
+    assert made.outcome is None
+
+
+def test_trying_again_from_any_window_takes_the_choice_that_was_confirmed(
+        page: Page, bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench.say({"parts": "error sending request"})
+    setup = bench.setup()  # with a graphics card, which this choice leaves out
+    with_controls(page, monkeypatch, setup=setup)
+    page.json("POST", "/api/app/setup/start", START_TINY)
+    _until_done(setup)
+    failed = page.json("GET", "/api/app/setup")
+    assert failed["problem"]["action"] == "retry"
+    assert failed["choice"] == {"model": "tiny", "graphics_card": False}
+    assert failed["suggested"] == "large-v3"  # what another window would have ticked
+    bench.say({})
+    stale = page.json("POST", "/api/app/setup/start", {"again": True, "run": failed["run"] - 1}, expect=409)
+    assert "started again since this window showed it" in stale["problem"]["what"]
+    assert page.json("POST", "/api/app/setup/start",
+                     {"again": True, "run": failed["run"]}) == {"run": failed["run"] + 1}
+    _until_done(setup)
+    done = page.json("GET", "/api/app/setup")
+    assert done["problem"] is None and done["result"]["model"] == "tiny"
+    assert [step["id"] for step in done["steps"]] == ["parts", "model", "check"]
+    assert not any("gpu" in " ".join(call) for call in bench.calls() if call[:1] == ["pip"])
+    assert "--no-graphics-card" in bench.calls()[-1]
+
+
+def test_the_setup_is_only_cut_off_after_asking(
+        page: Page, bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench.say({"parts": "slow"})
+    setup = bench.setup(card=None)
+    made, _ = with_controls(page, monkeypatch, desktop=True, setup=setup)
+    page.json("POST", "/api/app/setup/start", START_TINY)
+    assert page.json("GET", "/api/app")["busy"] == controls_module.SETTING_UP
+    refused = page.json("POST", "/api/app/quit", expect=409)
+    assert refused["reason"] == controls_module.WORKING and "downloaded" in refused["error"]
+    assert made.outcome is None and setup.running()
+    again = page.json("POST", "/api/app/setup/start", START_TINY, expect=409)
+    assert again["problem"]["what"] == "The setup is running already."
+    page.json("POST", "/api/app/setup/stop", expect=400)  # stop which run?
+    stale = page.json("POST", "/api/app/setup/stop", {"run": 7}, expect=409)
+    assert "started again since this window showed it" in stale["problem"]["what"] and setup.running()
+    assert page.json("POST", "/api/app/setup/stop", {"run": 1}) == {"stopped": True}
+    assert not setup.running()
+    stopped = page.json("GET", "/api/app/setup")
+    assert stopped["problem"]["what"] == "The setup was stopped." and stopped["needed"]
+    assert page.json("GET", "/api/app")["busy"] is None
 
 
 def test_a_page_started_without_them_has_no_such_routes(page: Page) -> None:

@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from local_call_assistant.config import (
-    LANGUAGE_PATTERN, WHISPER_MODEL_PATTERN, Config, _from_dict, config_path,
+    LANGUAGE_PATTERN, WHISPER_MODEL_PATTERN, ClaudeConfig, Config, TranscriptionConfig,
+    _from_dict, config_path,
 )
 from local_call_assistant.storage.atomic import atomic_write_text, create_new_text
 
@@ -59,6 +60,12 @@ ONLY_IN_FILE = (
 )
 
 
+# What the program does when the file says nothing, for the "Default" marks of the page.
+DEFAULTS = {"transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
+            "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
+            "summaries": ClaudeConfig().enabled, "inbox": ""}
+
+
 class SettingsError(ValueError):
     """A change that cannot be made; the text is shown to the user."""
 
@@ -84,6 +91,7 @@ def describe(config: Config) -> dict[str, Any]:
         },
         "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
                     "here": model_is_here(m.name)} for m in MODELS],
+        "defaults": dict(DEFAULTS),
         "devices": list(DEVICES),
         # With [homeserver] switched on, the sound goes there: the other computer uses the
         # model and the language from here, and its processor.
