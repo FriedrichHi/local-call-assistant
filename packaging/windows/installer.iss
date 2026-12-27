@@ -43,10 +43,10 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableWelcomePage=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-; Windows' own controls, light or dark as Windows is set. Larger than usual (120), so
-; that the whole summary shows without scrolling.
+; Windows' own controls, light or dark as Windows is set. Wider and taller than usual
+; (120), so that the whole summary shows without scrolling (CurPageChanged).
 WizardStyle=modern dynamic
-WizardSizePercent=140
+WizardSizePercent=130,150
 SetupIconFile={#Stage}\program\call-assistant.ico
 ; The dark green panel with the bars of the icon on the first and the last page, and the
 ; icon at the top right of the others (desktop/icon.py draws both).
@@ -72,6 +72,9 @@ OutputBaseFilename=LocalCallAssistant-{#PlainVersion}-Setup
 ; SIGNING: once there is a certificate, SignTool= belongs here, and SignedUninstaller=yes.
 
 [Messages]
+; A message of the installer has the name of the program, not "Setup" or "Uninstall".
+SetupAppTitle={#AppName}
+UninstallAppTitle={#AppName}
 SetupWindowTitle=Install %1
 UninstallAppFullTitle=Remove %1
 WelcomeLabel1=Calls become transcripts, on your own computer
@@ -1175,6 +1178,16 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if CurPageID = wpReady then
+  begin
+    // The summary is read, not scrolled: lines wrap, and there is a bar only before an
+    // update, whose summary is four lines longer.
+    WizardForm.ReadyMemo.WordWrap := True;
+    if FileExists(Part('\python\python.exe')) then
+      WizardForm.ReadyMemo.ScrollBars := ssVertical
+    else
+      WizardForm.ReadyMemo.ScrollBars := ssNone;
+  end;
   if (CurPageID = wpFinished) and (ExitCode <> 0) then
   begin
     // It has just been told why. This page must not say that all went well.
@@ -1359,13 +1372,13 @@ begin
     if not UninstallSilent then
     begin
       Why := '';
-      if DirExists(ExpandConstant('{app}')) then
-        Why := '{#AppName} is removed, but some of its files could not be deleted. Delete this folder yourself after a restart:' + Gap + ExpandConstant('{app}');
       if DirExists(DataFolder()) then
+        Why := DataFolder() + Gap + 'Keep the folder if you want to install {#AppName} again. Otherwise delete it yourself.';
+      if DirExists(ExpandConstant('{app}')) then
       begin
         if Why <> '' then
           Why := Why + Gap;
-        Why := Why + 'Your recordings, transcripts and settings are still here:' + Gap + DataFolder() + Gap + 'Keep the folder if you want to install {#AppName} again. Otherwise delete it yourself.';
+        Why := Why + '{#AppName} is removed, but some of its files could not be deleted. Delete this folder yourself after a restart:' + Gap + ExpandConstant('{app}');
       end;
       if ModelsFolder() <> '' then
       begin
@@ -1375,7 +1388,8 @@ begin
       end;
       if DirExists(DataFolder()) then
       begin
-        if MsgBox(Why + Gap + 'Open the folder with your recordings now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        // The buttons say what they do.
+        if TaskDialogMsgBox('Your recordings, transcripts and settings are still here', Why, mbInformation, MB_YESNO, ['Open the folder', 'Leave it there'], 0) = IDYES then
           ShellExec('open', DataFolder(), '', '', SW_SHOW, ewNoWait, Code);
       end
       else if Why <> '' then

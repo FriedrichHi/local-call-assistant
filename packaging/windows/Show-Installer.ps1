@@ -27,8 +27,8 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $Bundle = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'Bundle.psd1')
 $Title = "Install $($Bundle.Name)"
 $RemoveTitle = "Remove $($Bundle.Name)"
-# Inno Setup's own name for a message of the installer.
-$MessageTitle = 'Setup'
+# A message of the installer or of the removal has the name of the program.
+$MessageTitle = $Bundle.Name
 $App = Join-Path $env:LOCALAPPDATA "Programs\$($Bundle.Name)"
 $Program = Join-Path $App 'program'
 $Python = Join-Path $Program 'python\python.exe'
@@ -160,7 +160,7 @@ Start-Sleep -Seconds 6
 Save-Picture 'dark-9-removed'
 Press $RemoveTitle '{ENTER}' 3
 Save-Picture 'dark-10-what-stays'
-Press $RemoveTitle '{ENTER}' 3  # the answer that is already chosen: do not open the folder
+Press @($MessageTitle, $RemoveTitle) '{TAB}{ENTER}' 3  # the second button: leave the folder there
 Wait-Until { -not (Test-Path -LiteralPath $App) } 'the end of the removal'
 if (-not (Test-Path -LiteralPath $env:LCA_HOME)) { throw 'FAILED: the folder for recordings is gone.' }
 "All pictures are in $Pictures."

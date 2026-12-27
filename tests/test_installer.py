@@ -441,3 +441,17 @@ def test_the_stand_in_for_the_open_program_uses_names_that_exist() -> None:
                         (starter, "_remove_own"), (starter, "STATE_FILE"),
                         (first_start.FirstStart, "here")):
         assert hasattr(owner, name) and f".{name}" in source, name
+
+
+def test_the_installer_pages_follow_the_shared_guide() -> None:
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    # The summary is read without scrolling sideways.
+    assert "WizardSizePercent=130,150" in script
+    assert "WizardForm.ReadyMemo.WordWrap := True;" in script
+    # A message has the name of the program, not "Setup" or "Uninstall".
+    assert "SetupAppTitle={#AppName}" in script and "UninstallAppTitle={#AppName}" in script
+    # Buttons say what they do.
+    assert "['Open the folder', 'Leave it there']" in script
+    assert "Open the folder with your recordings now?" not in script
+    pictures = (PACKAGING / "Show-Installer.ps1").read_text(encoding="ascii")
+    assert "$MessageTitle = $Bundle.Name" in pictures
