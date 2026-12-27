@@ -158,6 +158,7 @@ const
   // What "pythonw -m local_call_assistant.desktop --quit" answers (desktop/starter.py).
   StillRecording = 3;
   StillWorking = 4;
+  StillEnding = 9;
   // Nothing of this installation was open, so nothing was ended.
   NotOpen = 8;
   NoAnswer = -1;
@@ -601,7 +602,8 @@ var
   Code, Tries: Integer;
 begin
   // Ask the program of this installation to end. It refuses while it records. 0: it was
-  // open and has ended. NotOpen: it was not open, or what is open was started from
+  // open and has ended. StillEnding: it took the request and needs longer than the
+  // program waits for. NotOpen: it was not open, or what is open was started from
   // somewhere else and is left alone. Any other answer is not trusted; then only the
   // look at the files counts (Unused). The answer comes in a file, so that this never
   // waits longer than AnswerTries for a program that hangs.
@@ -854,14 +856,25 @@ begin
   if Unused(Part(''), 1) then
     Exit;
   Code := AskToEnd();
-  // Only a program that this closed is opened again afterwards.
-  WasOpen := (Code = 0);
+  // Only a program that this closed is opened again afterwards. One that took the
+  // request and is gone a little later was closed by this too.
+  WasOpen := (Code = 0) or (Code = StillEnding);
   if Code = StillRecording then
     Result := 'A recording is running.' + Gap + 'Nothing was changed, and the recording goes on.' + Gap + 'Stop and save the recording in {#AppName}, then ' + Again + '.'
   else if Code = StillWorking then
     Result := '{#AppName} is at work: it writes a transcript or a summary, or it downloads its speech parts.' + Gap + 'Nothing was changed, and the work goes on.' + Gap + 'Wait until it is done, then ' + Again + '.'
   else if not Unused(Part(''), ClosingTries) then
-    Result := Told(HeldOpen, Again);
+  begin
+    if Code = StillEnding then
+    begin
+      // It ends by itself. Nothing is opened beside the one that is on its way out, and
+      // nobody is told to close a window that is closing.
+      WasOpen := False;
+      Result := '{#AppName} was asked to close and is still finishing something.' + Gap + 'Nothing was changed.' + Gap + 'Wait a minute, then ' + Again + '.';
+    end
+    else
+      Result := Told(HeldOpen, Again);
+  end;
 end;
 
 function WhyNotNow(Again: String; Installing: Boolean): String;

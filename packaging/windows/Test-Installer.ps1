@@ -53,6 +53,11 @@ $RemovalLog = Join-Path $env:RUNNER_TEMP 'removal.log'
 $NotCompleted = 20  # installer.iss: every file was copied, but not all are as they were built
 $Notepad = Join-Path $env:WINDIR 'System32\notepad.exe'
 $WaitSeconds = 600
+# A program that was asked to end is waited for 30 seconds by the program that asks
+# (desktop/starter.py, END_SECONDS) and then about 10 more by the installer
+# (installer.iss, ClosingTries). One stand-in ends between the two, the other after both.
+$EndsInTime = 34
+$EndsTooLate = 75
 
 function Get-Icon([string]$Place) {
     # Looked up when needed: a fresh machine may not have these folders yet.
@@ -305,14 +310,17 @@ function Get-Said {
     }
     ''
 }
-function Start-Open([string]$DataName) {
+function Start-Open([string]$DataName, [int]$SecondsToEnd = 0) {
     # The stand-in, open without a recording, with a data folder of its own. Whoever
     # calls this sets $env:LCA_HOME back and sees to it that the program has ended.
+    # With seconds: asked to end, it says yes and then takes that long.
     $env:LCA_HOME = Join-Path $env:RUNNER_TEMP $DataName
     New-Item -ItemType Directory -Path $env:LCA_HOME | Out-Null
     [IO.File]::WriteAllText((Join-Path $env:LCA_HOME 'keep.txt'), 'must stay')
     if (Test-Path -LiteralPath $says) { Remove-Item -LiteralPath $says -Force }
-    $standIn = Start-Process -FilePath $Python -ArgumentList '-B', ('"{0}"' -f (Join-Path $PSScriptRoot 'trial_program.py')), ('"{0}"' -f $says), 'open' -PassThru -WindowStyle Hidden
+    $slowly = @()
+    if ($SecondsToEnd) { $slowly = @("$SecondsToEnd") }
+    $standIn = Start-Process -FilePath $Python -ArgumentList (@('-B', ('"{0}"' -f (Join-Path $PSScriptRoot 'trial_program.py')), ('"{0}"' -f $says), 'open') + $slowly) -PassThru -WindowStyle Hidden
     $null = $standIn.Handle
     $deadline = (Get-Date).AddSeconds(90)
     while ((Get-Said) -ne 'open' -and (Get-Date) -lt $deadline -and -not $standIn.HasExited) { Start-Sleep -Milliseconds 500 }
@@ -327,6 +335,32 @@ function Start-Open([string]$DataName) {
 function Get-Started {
     # What runs from the folder of the installation.
     @(Get-Process -Name python, pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($App, [StringComparison]::OrdinalIgnoreCase) })
+}
+$script:Reopened = @()
+function Assert-OpenedAgain([string]$Log, [string]$AnswerFile) {
+    # The installer opened the program again: it runs, it comes up, and asked to end the
+    # way the installer asks, it ends. $script:Reopened holds what it found, also when
+    # this stops halfway, for whoever cleans up.
+    $script:Reopened = @()
+    $state = Join-Path $env:LCA_HOME 'app.json'
+    Assert-Said $Log 'so it is opened again' 'the installer opened it again'
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not $script:Reopened -and (Get-Date) -lt $deadline) {
+        $script:Reopened = @(Get-Started | Where-Object { $_.ProcessName -eq 'pythonw' })
+        if (-not $script:Reopened) { Start-Sleep -Milliseconds 250 }
+    }
+    foreach ($one in $script:Reopened) { $null = $one.Handle }
+    Assert ($script:Reopened.Count -gt 0) 'and the program of the version from before runs again'
+    # It has come up when it has written down where its page is.
+    $deadline = (Get-Date).AddSeconds(120)
+    while (-not (Test-Path -LiteralPath $state) -and -not ($script:Reopened | Where-Object { $_.HasExited }) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    Assert ((Test-Path -LiteralPath $state) -and -not ($script:Reopened | Where-Object { $_.HasExited })) 'it came up: it wrote down where its page is'
+    # Asked to end the way the installer asks, it says that it ends, and ends.
+    $asked = Wait-Ended (Start-Process -FilePath (Join-Path $Program 'python\pythonw.exe') -ArgumentList '-B', '-m', 'local_call_assistant.desktop', '--quit', '--answer', ('"{0}"' -f $AnswerFile) -PassThru)
+    Assert ($asked -eq 0 -and (Get-Content -LiteralPath $AnswerFile -Raw).Trim() -eq '0') "asked to end, it answers that it ends (exit code $asked)"
+    foreach ($one in $script:Reopened) {
+        Assert ($one.WaitForExit(60000) -and $one.ExitCode -eq 0) 'and it ended by itself, without an error'
+    }
 }
 $ownData = $env:LCA_HOME
 $env:LCA_HOME = Join-Path $env:RUNNER_TEMP 'lca-recording'
@@ -673,34 +707,15 @@ Assert-DataUntouched 'after that run'
 # program writes into its speech parts while it works is not looked at here: this one
 # has not finished its first start, so it does not load them.)
 $open = Start-Open 'lca-reopened'
-$state = Join-Path $env:LCA_HOME 'app.json'
-$answer = Join-Path $env:RUNNER_TEMP 'reopened-answer.txt'
-$reopened = @()
 try {
     $code = Invoke-Setup 'reopened.log' @() $FailingAtTheEndSetup
     Assert ($code -eq $NotCompleted) "an update that fails at the end, with the program open, says that it did not take its place (exit code $code)"
     Assert ($open.WaitForExit(30000) -and $open.ExitCode -eq 0) 'the program was asked to end, and ended by itself'
-    Assert-Said (Join-Path $env:RUNNER_TEMP 'reopened.log') 'so it is opened again' 'the installer opened it again'
-    $deadline = (Get-Date).AddSeconds(30)
-    while (-not $reopened -and (Get-Date) -lt $deadline) {
-        $reopened = @(Get-Started | Where-Object { $_.ProcessName -eq 'pythonw' })
-        if (-not $reopened) { Start-Sleep -Milliseconds 250 }
-    }
-    foreach ($one in $reopened) { $null = $one.Handle }
-    Assert ($reopened.Count -gt 0) 'and the program of the version from before runs again'
-    # It has come up when it has written down where its page is.
-    $deadline = (Get-Date).AddSeconds(120)
-    while (-not (Test-Path -LiteralPath $state) -and -not ($reopened | Where-Object { $_.HasExited }) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
-    Assert ((Test-Path -LiteralPath $state) -and -not ($reopened | Where-Object { $_.HasExited })) 'it came up: it wrote down where its page is'
-    # Asked to end the way the installer asks, it says that it ends, and ends.
-    $asked = Wait-Ended (Start-Process -FilePath (Join-Path $Program 'python\pythonw.exe') -ArgumentList '-B', '-m', 'local_call_assistant.desktop', '--quit', '--answer', ('"{0}"' -f $answer) -PassThru)
-    Assert ($asked -eq 0 -and (Get-Content -LiteralPath $answer -Raw).Trim() -eq '0') "asked to end, it answers that it ends (exit code $asked)"
-    foreach ($one in $reopened) {
-        Assert ($one.WaitForExit(60000) -and $one.ExitCode -eq 0) 'and it ended by itself, without an error'
-    }
+    Assert-OpenedAgain (Join-Path $env:RUNNER_TEMP 'reopened.log') (Join-Path $env:RUNNER_TEMP 'reopened-answer.txt')
     Assert ((Get-Content -LiteralPath (Join-Path $env:LCA_HOME 'keep.txt') -Raw) -eq 'must stay') 'what was in its data folder is still there'
 } finally {
-    foreach ($left in @($open) + $reopened) {
+    # Also what was opened and not yet found when a check above stopped this.
+    foreach ($left in @($open) + $script:Reopened + @(Get-Started | Where-Object { $_.ProcessName -eq 'pythonw' })) {
         if (-not $left.HasExited) { Stop-Process -Id $left.Id -Force }
         $left.WaitForExit()
     }
@@ -709,6 +724,53 @@ try {
 Assert ((Get-Digest $Program) -eq $wholeBefore) 'the program folder is the same as before, byte for byte'
 Assert-Whole 'after the program was opened again'
 Assert-DataUntouched 'after the program was opened again'
+
+# A program that says yes to closing and then needs longer than it is waited for
+# (desktop/starter.py, END_SECONDS). The installer goes on looking for a while. This one
+# is gone in that time: it is a program the installer closed, so the update goes on and
+# the program is opened again afterwards.
+$script:Reopened = @()
+$open = Start-Open 'lca-slow-in-time' $EndsInTime
+try {
+    $code = Invoke-Setup 'slow-in-time.log' @() $FailingAtTheEndSetup
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'slow-in-time.log') 'Its answer: 9' 'a program that takes long to end says that it is on its way out'
+    Assert ($code -eq $NotCompleted) "it was gone in time, so the update went on to its end (exit code $code)"
+    Assert ($open.WaitForExit(30000) -and $open.ExitCode -eq 0) 'it ended by itself'
+    Assert-OpenedAgain (Join-Path $env:RUNNER_TEMP 'slow-in-time.log') (Join-Path $env:RUNNER_TEMP 'slow-in-time-answer.txt')
+    Assert ((Get-Content -LiteralPath (Join-Path $env:LCA_HOME 'keep.txt') -Raw) -eq 'must stay') 'what was in its data folder is still there'
+} finally {
+    # Also what was opened and not yet found when a check above stopped this.
+    foreach ($left in @($open) + $script:Reopened + @(Get-Started | Where-Object { $_.ProcessName -eq 'pythonw' })) {
+        if (-not $left.HasExited) { Stop-Process -Id $left.Id -Force }
+        $left.WaitForExit()
+    }
+    $env:LCA_HOME = $ownData
+}
+Assert ((Get-Digest $Program) -eq $wholeBefore) 'the program folder is the same as before, byte for byte'
+Assert-DataUntouched 'after a program that took long to end'
+
+# This one is not gone in that time. Nothing is changed, the person is told to wait and
+# not to close a window that is closing, and nothing is opened beside the one that is
+# still on its way out.
+$open = Start-Open 'lca-slow' $EndsTooLate
+try {
+    $code = Invoke-Setup 'slow.log'
+    Assert ($code -eq $Refused) "an update stops while the program is still on its way out (exit code $code)"
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'slow.log') 'Its answer: 9' 'the program had said that it is on its way out'
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'slow.log') 'was asked to close and is still finishing something' 'and the installer says that, not that it does not answer'
+    Assert (-not $open.HasExited) 'the program was not ended from outside'
+    Assert (-not (Get-Started | Where-Object { $_.Id -ne $open.Id })) 'and nothing was opened beside it'
+    Assert (-not ((Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'slow.log') -Raw) -match 'The program was open before')) 'the installer did not try to open it again either'
+    Assert ((Get-Digest $Program) -eq $wholeBefore) 'the program folder is the same as before, byte for byte'
+    Assert ($open.WaitForExit(120000) -and $open.ExitCode -eq 0) 'afterwards it ended by itself'
+    Assert ((Get-Content -LiteralPath (Join-Path $env:LCA_HOME 'keep.txt') -Raw) -eq 'must stay') 'what was in its data folder is still there'
+} finally {
+    if (-not $open.HasExited) { Stop-Process -Id $open.Id -Force }
+    $open.WaitForExit()
+    $env:LCA_HOME = $ownData
+}
+Assert-Whole 'after a program that was too slow to end'
+Assert-DataUntouched 'after a program that was too slow to end'
 
 # An icon that cannot be written is no reason to fail: a folder has its name.
 $start = Get-Icon 'Programs'

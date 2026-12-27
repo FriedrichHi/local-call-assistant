@@ -43,6 +43,9 @@ RETRY_SECONDS = 0.4
 REQUEST_SECONDS = 5.0
 # Exit codes of --quit, for the scripts that update and remove the program.
 ENDED, STILL_RECORDING, STILL_WORKING, NO_ANSWER = 0, 3, 4, 5
+# It took the request to end and has not ended within END_SECONDS: it is on its way out.
+# For whoever asked, that is a program they closed, not one that does not answer.
+STILL_ENDING = 9
 # For an installer only: nothing it installed was open, so nothing was ended. It opens
 # the program again afterwards only if this ended it.
 NOT_OPEN = 8
@@ -275,7 +278,7 @@ def ask_to_end(config: Config, anyway: bool, only: str | None = None) -> int:
     deadline = time.monotonic() + END_SECONDS
     while _is_running(config):
         if time.monotonic() >= deadline:
-            return NO_ANSWER
+            return STILL_ENDING  # it said yes; only a request it did not take is NO_ANSWER
         time.sleep(RETRY_SECONDS)
     return ENDED
 

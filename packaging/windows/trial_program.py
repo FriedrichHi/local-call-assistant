@@ -7,9 +7,11 @@ of sound delivered and the bytes in its data folder, so the test sees that sound
 and is written. If anything in it fails, the file says "failed" and why.
 Started with the Python of the installation, after the speech parts are there:
 
-    python trial_program.py <file that says how it stands> [open]
+    python trial_program.py <file that says how it stands> [open [seconds]]
 
 With "open" it records nothing: the program is only open, and ends when it is asked to.
+With a number after that, it says yes when it is asked to end and then takes that many
+seconds, like a program that still finishes something.
 
 It keeps its recording in the folder LCA_HOME names, like the program does, so the test
 gives it a folder of its own. For GitHub's machine; it has no use anywhere else.
@@ -33,6 +35,7 @@ from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, load_config
 from local_call_assistant.desktop import first_start, starter
 from local_call_assistant.web import app
+from local_call_assistant.web.controls import Controls
 from local_call_assistant.web.server import LOOPBACK
 
 RATE, FREQUENCY, CHANNELS = 48_000, 440, 1
@@ -152,8 +155,20 @@ def record(config: Config, port: int, kept: dict[str, Any], says: Path, only_ope
         says.write_text(f"failed: {type(error).__name__}: {error}", encoding="utf-8")
 
 
-def main(says: Path, only_open: bool) -> int:
+def _take_long_to_end(seconds: float) -> None:
+    shut_down = Controls._shut_down
+
+    def later(self: Controls) -> None:
+        time.sleep(seconds)
+        shut_down(self)
+
+    Controls._shut_down = later  # type: ignore[method-assign]
+
+
+def main(says: Path, only_open: bool, seconds_to_end: float = 0.0) -> int:
     try:
+        if seconds_to_end:
+            _take_long_to_end(seconds_to_end)
         return _run(says, only_open)
     except Exception as error:  # noqa: BLE001 - the test reads this file, there is no console
         says.write_text(f"failed: before it was open: {type(error).__name__}: {error}",
@@ -191,4 +206,5 @@ def _run(says: Path, only_open: bool) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]), sys.argv[2:] == ["open"]))
+    raise SystemExit(main(Path(sys.argv[1]), sys.argv[2:3] == ["open"],
+                          float(sys.argv[3]) if len(sys.argv) > 3 else 0.0))

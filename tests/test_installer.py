@@ -40,6 +40,13 @@ def test_installer_and_program_mean_the_same_lock_and_the_same_answers() -> None
     script = (PACKAGING / "installer.iss").read_text(encoding="utf-8")
     assert f"StillRecording = {starter.STILL_RECORDING};" in script
     assert f"StillWorking = {starter.STILL_WORKING};" in script
+    assert f"StillEnding = {starter.STILL_ENDING};" in script
+    # The start from the source folder asks the same way (launcher/windows/Common.ps1).
+    common = (REPOSITORY / "launcher" / "windows" / "Common.ps1").read_text(encoding="ascii")
+    for name, code in (("Ended", starter.ENDED), ("Recording", starter.STILL_RECORDING),
+                       ("Working", starter.STILL_WORKING), ("NoAnswer", starter.NO_ANSWER),
+                       ("Ending", starter.STILL_ENDING)):
+        assert f"$script:Quit{name} = {code}\n" in common
     assert f"NotOpen = {starter.NOT_OPEN};" in script
     # Windows must never close the program by itself: that could cut off a recording.
     assert "CloseApplications=no" in script and "PrivilegesRequired=lowest" in script
@@ -117,7 +124,8 @@ def test_no_page_comes_up_while_the_installer_works_whoever_starts_it(
     assert app_module.serve(config, None, open_browser=False) == BEING_MAINTAINED  # type: ignore[arg-type]
     assert "being installed, updated or removed" in capsys.readouterr().err
     assert BEING_MAINTAINED not in (0, ALREADY_RUNNING, starter.STILL_RECORDING,
-                                    starter.STILL_WORKING, starter.NO_ANSWER, starter.NOT_OPEN)
+                                    starter.STILL_WORKING, starter.NO_ANSWER, starter.NOT_OPEN,
+                                    starter.STILL_ENDING)
     assert not (tmp_path / "locks").exists()  # nothing was touched
 
 
@@ -227,6 +235,43 @@ def test_the_lock_of_the_installer_is_seen(monkeypatch: pytest.MonkeyPatch) -> N
     assert installed.mutex_exists(name) is False
 
 
+def test_a_program_that_said_yes_and_needs_longer_is_not_one_that_does_not_answer(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = load_config(tmp_path)
+    monkeypatch.setattr(starter, "_is_running", lambda config: True)
+    monkeypatch.setattr(starter, "_sign_in", lambda config, port: "cookie")
+    # The two stand-ins of the test on GitHub's machine end 34 and 75 seconds after they
+    # were asked: between this wait and the installer's own, and after both.
+    assert starter.END_SECONDS == 30.0
+    monkeypatch.setattr(starter, "END_SECONDS", 0.0)
+    codes = {starter.ENDED, starter.STILL_RECORDING, starter.STILL_WORKING, starter.NO_ANSWER,
+             starter.NOT_OPEN, starter.STILL_ENDING}
+    assert len(codes) == 6 and not codes & {1, 2}  # 1 and 2: the program itself failed
+
+    def answers(what: BaseException | None):
+        def post(port: int, path: str, body: dict, cookie: str | None) -> tuple[dict, None]:
+            if what is not None:
+                raise what
+            return {}, None
+        return post
+
+    # It took the request: whoever asked closed it, and it is on its way out.
+    monkeypatch.setattr(starter, "_post", answers(None))
+    assert starter.ask_to_end(config, False) == starter.STILL_ENDING
+    # It never took the request: nothing says that it will end.
+    for failure in (OSError("refused"), starter.Refused(500, {}), starter.Refused(403, {})):
+        monkeypatch.setattr(starter, "_post", answers(failure))
+        assert starter.ask_to_end(config, False) == starter.NO_ANSWER
+    # The installer opens such a program again once it is gone, and never beside it.
+    script = (PACKAGING / "installer.iss").read_text(encoding="utf-8")
+    assert "WasOpen := (Code = 0) or (Code = StillEnding);" in script
+    slow = script[script.index("if Code = StillEnding then"):]
+    assert slow.index("WasOpen := False;") < slow.index("was asked to close and is still finishing something")
+    tried = (PACKAGING / "Test-Installer.ps1").read_text(encoding="ascii")
+    assert "$EndsInTime = 34" in tried and "$EndsTooLate = 75" in tried
+    assert "ClosingTries = 20;" in script  # about 10 seconds more, with 500 ms between two looks
+
+
 def test_an_installer_ends_only_the_program_it_installed(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Somebody runs the program from the source folder with the same recordings: an
@@ -241,7 +286,7 @@ def test_an_installer_ends_only_the_program_it_installed(
     assert starter.ask_to_end(config, False, here) == starter.NOT_OPEN and asked == []
     (tmp_path / starter.STATE_FILE).write_text(json.dumps({"pid": 1, "port": 8377, "program": here}))
     monkeypatch.setattr(starter, "END_SECONDS", 0.0)
-    assert starter.ask_to_end(config, False, here) == starter.NO_ANSWER and asked == ["/api/app/quit"]
+    assert starter.ask_to_end(config, False, here) == starter.STILL_ENDING and asked == ["/api/app/quit"]
     # Nothing open at all: the installer learns that too, so it opens nothing afterwards.
     monkeypatch.setattr(starter, "_is_running", lambda config: False)
     assert starter.ask_to_end(config, False, here) == starter.NOT_OPEN
