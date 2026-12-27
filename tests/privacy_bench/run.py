@@ -1,4 +1,4 @@
-"""Run from the checkout with python -m tests.privacy_bench.run [--unseen]."""
+"""Run from the checkout with python -m tests.privacy_bench.run [--unseen | --fresh]."""
 
 import argparse
 from collections import Counter
@@ -140,31 +140,37 @@ def worst(leaks: list[Leak]) -> Iterator[str]:
         yield row.replace("\n", " ↵ ")
 
 
-def evaluate(finder: NameFinder, unseen: bool) -> Report:
-    if not unseen:
+def evaluate(finder: NameFinder, unseen: bool, *, fresh: bool = False) -> Report:
+    if not (unseen or fresh):
         return measure(open_calls.calls(), finder, examples=True)
     # No per-call diagnostics, even if a future filter logs input or throws.
     try:
         with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
-            from . import _unseen
+            if fresh:
+                from ._fresh import calls
+            else:
+                from ._unseen import calls
 
-            return measure(_unseen.calls(), finder)
+            return measure(calls(), finder)
     except Exception:
-        raise SystemExit("Unseen evaluation failed. No rates reported.") from None
+        title = "Fresh" if fresh else "Unseen"
+        raise SystemExit(f"{title} evaluation failed. No rates reported.") from None
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--unseen", action="store_true", help="evaluate only the holdout, totals only")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--unseen", action="store_true", help="evaluate the unseen holdout, totals only")
+    group.add_argument("--fresh", action="store_true", help="evaluate the fresh holdout, totals only")
     args = parser.parse_args()
     os.environ["HF_HUB_OFFLINE"] = "1"
-    report = evaluate(LocalNameFinder(), args.unseen)
-    title = "Unseen" if args.unseen else "Open"
+    report = evaluate(LocalNameFinder(), args.unseen, fresh=args.fresh)
+    title = "Fresh" if args.fresh else "Unseen" if args.unseen else "Open"
     print(f"## {title} ({report.calls.total()} conversations)")
     for remove, heading in ((True, "Leaks"), (False, "Wrongly removed")):
         print(f"\n### {heading}\n")
         print(*table(report, remove), sep="\n")
-    if not args.unseen:
+    if not (args.unseen or args.fresh):
         print(f"\n### Worst open leaks ({min(TOP, len(report.leaks))})\n")
         print(*worst(report.leaks), sep="\n")
 

@@ -4,7 +4,7 @@ from collections import Counter
 
 import pytest
 
-from . import _unseen, open_calls, run
+from . import _fresh, _unseen, open_calls, run
 from .corpus import LANGUAGES, REMOVE, Call, render
 
 
@@ -29,6 +29,43 @@ def test_corpus_invariants() -> None:
         assert set(REMOVE.values()) <= kinds
         assert {"nickname", "company", "place", "compound"} <= kinds
     assert len(seen) >= 300
+
+
+def test_fresh_corpus() -> None:
+    counts = Counter()
+    removed = Counter()
+    kept = Counter()
+    seen = set()
+    keys = set()
+    for call in _fresh.calls():
+        counts[call.language] += 1
+        lines = call.text.splitlines()
+        if not 2 <= len(lines) <= 6 or not all(line.strip() for line in lines):
+            pytest.fail("invalid segment count or empty segment")
+        if call.key in keys or call.text.casefold() in seen:
+            pytest.fail("duplicate fresh fixture")
+        keys.add(call.key)
+        seen.add(call.text.casefold())
+
+        # Identity scoring verifies complete word coverage, including split details.
+        end = 0
+        for span, left, size in run.score(call, call.text):
+            if not end <= span.start < span.end <= len(call.text) or left != size or size == 0:
+                pytest.fail("invalid fresh span")
+            end = span.end
+            if span.remove != (span.kind in REMOVE.values()):
+                pytest.fail("incorrect fresh span classification")
+            if span.remove:
+                removed[span.kind] += 1
+            elif span.kind != "ordinary":
+                kept[span.kind] += 1
+
+    assert counts == {"de": 60, "en": 60, "pt": 60, "mixed": 40}
+    assert removed.total() >= 300
+    assert kept.total() >= 300
+    assert set(REMOVE.values()) <= removed.keys()
+    assert {"first", "company", "department", "place", "date", "year", "time",
+            "amount", "role", "product", "order"} <= kept.keys()
 
 
 def sample() -> Call:
