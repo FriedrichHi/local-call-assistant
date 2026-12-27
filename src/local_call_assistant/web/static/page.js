@@ -870,7 +870,7 @@ function pickPackage(state) {
     const answer = await api("/api/live-help/sources", { client: client.value })
       .catch((error) => { byId("package-message").textContent = error.message; });
     if (!answer || client.value !== answer.client) return;
-    list.replaceChildren(...answer.sources.map((source) => el("label", { class: "choice" },
+    list.replaceChildren(...[...answer.sources.map((source) => el("label", { class: "choice" },
       el("input", { type: "checkbox", value: source.id }),
       el("span", { text: `${source.name} (${source.kind === "tracker" ? "tickets" : "folder"}${source.mine ? ", yours" : ""})` }))),
     answer.sources.length ? null : el("p", { class: "hint", text: "No source belongs to this client yet." }),
@@ -878,10 +878,10 @@ function pickPackage(state) {
     el("button", { type: "button", class: "primary", text: "Pack", on: { click: () => {
       const picked = [...list.querySelectorAll("input:checked")].map((box) => box.value);
       packageAction("/api/live-help/pack", { client: client.value, sources: picked, generation: state.generation }).catch(() => {});
-    } } }));
+    } } })].filter(Boolean));
   });
   return [state.ended ? el("p", { class: "hint", text: state.ended }) : null,
-    el("label", { class: "remark" }, el("span", { text: "Who is the call with?" }), client), list];
+    el("label", { class: "remark" }, el("span", { text: "Who is the call with?" }), client), list].filter(Boolean);
 }
 
 const REASONS = (counts) => Object.entries(counts).map(([reason, count]) => `${count} ${reason}`).join(", ");

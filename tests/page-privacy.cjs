@@ -85,3 +85,26 @@ test("Quit targets the recording shown before the confirmation", async () => {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(run("stopped"), "a");
 });
+
+test("the package box never shows the word null for a line it leaves out", async () => {
+  // A browser writes a null given to replaceChildren as the word "null".
+  const {find, run} = page();
+  run(`
+    el = (tag, attributes, ...children) => ({
+      tag, ...attributes, children, value: "", handlers: {},
+      addEventListener(event, handler) { this.handlers[event] = handler; },
+      replaceChildren(...given) { this.children = given; },
+      querySelectorAll: () => [],
+    });
+    api = async () => ({ client: "nordlicht", sources: [{ id: "a", name: "Notes", kind: "folder" }], unlabelled: 0 });
+  `);
+  run('showPackage({ stage: "pick", clients: ["nordlicht"], ended: "", generation: 1 })');
+  const box = find("package-body").children;
+  assert.ok(box.length && box.every(Boolean));
+  const list = box.at(-1);
+  const client = box.at(-2).children.at(-1);
+  client.value = "nordlicht";
+  await client.handlers.change();
+  assert.equal(list.children.length, 2); // the source and the button
+  assert.ok(list.children.every(Boolean));
+});
