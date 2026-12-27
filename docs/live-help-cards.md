@@ -10,7 +10,7 @@ Every recording has a live-help answer, saved in its consent file next to the an
 summary:
 
 - **Off**, for every new call.
-- **Everyone agreed just now**: the sentence on the page was read out and nobody objected.
+- **Everyone agreed just now**: everyone explicitly agreed.
 - **I already have everyone's consent**: for example by email, or said before the recording.
   One tap, nothing is read out, nothing is blocked.
 
@@ -19,8 +19,7 @@ the recording panel at any moment of the call, with an optional short note ("by 
 Dec"). The time of each change is saved. An uploaded recording has no such answer: live help
 belongs to a call recorded here.
 
-The answer only decides whether Ask and Web may send anything. The package and its search
-never send anything and work with any answer.
+The answer only decides whether Ask and Web may send anything. Reading sources can contact Plane and cloud storage even with live help off.
 
 The words to read out, in English and German, are on the page under "Ask everyone before you
 record". They name Anthropic and that it is a US company, because the GDPR asks that people are
@@ -30,8 +29,8 @@ told when their words go to a company outside the EU. Not legal advice.
 
 Pressed by the user, during a recording, with a yes for this call. It sends:
 
-- the last 90 seconds of the live text, labelled "You" and "Them" by microphone channel;
-- at most five passages: the package's best for those words, or the ones ticked in "Search
+- whole lines starting within the last 90 seconds and after the most recent yes, labelled "You" and "Them" by microphone channel;
+- at most five passages with titles (including ticket IDs): the package's best for those words, or the ones ticked in "Search
   everything" results. A client whose settings do not say `send = true` keeps its passages on the
   laptop; the card says how many were held back.
 

@@ -87,7 +87,7 @@ def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     recorder = SimpleNamespace(state="recording", lines=lines, started=[],
                                status=lambda: {"state": recorder.state, "job_id": JOB},
                                recent_lines=lambda job_id, seconds: (list(recorder.lines), 12.0),
-                               start=lambda consent, chosen: recorder.started.append(consent) or JOB)
+                               start=lambda consent, chosen, sequence: recorder.started.append(consent) or JOB)
     made.recorder = recorder
     made.spool.consent.confirm(JOB, confirmed_now(ConsentState.EVERYONE_AGREED))
     sent = []
@@ -499,3 +499,60 @@ def test_odd_citation_lists_do_not_break_a_card() -> None:
     _, points = cards.parse_card(json.dumps({"points": [
         {"text": "x", "sources": [{"a": 1}, [1], True, 1]}]}), found)
     assert len(points[0]["sources"]) == 1
+
+
+@pytest.mark.parametrize("moment", ["clean", "reply", "end", "expire"])
+def test_package_ends_during_ask(service, moment):
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    generation = _start_package(service)
+    desk = s.live_help
+
+    def clean(lines):
+        desk.end(generation)
+        return [[] for _ in lines]
+
+    def reply(*args):
+        desk.end(generation)
+        return '{"asked":"Q","points":[]}'
+
+    if moment in ("clean", "reply"):
+        s._names = clean if moment == "clean" else no_names
+        if moment == "reply":
+            s.answer = reply
+        with pytest.raises(RequestError):
+            s.live_help_ask(JOB, generation, [])
+        assert len(service.sent) == int(moment == "reply")
+    else:
+        s.live_help_ask(JOB, generation, [])
+        if moment == "expire":
+            desk.clock = lambda: desk._built_at + 100000
+            desk.state()
+        else:
+            desk.end(generation)
+    assert not s.recorder_status().get("cards")
+
+
+def test_off_removes_cards_and_web_confirmation(service):
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    s.live_help_ask(JOB, None, [])
+    s.set_live_help(JOB, "off", "")
+    assert not s.recorder_status().get("cards")
+    assert not s.cards
+
+
+def test_a_segment_starting_before_the_window_is_held():
+    from local_call_assistant.live_help.transcript import RATE, LiveTranscript
+    live = LiveTranscript(lambda samples: [])
+    live._received = 100 * RATE
+    live._lines = [Line("computer", 0, 11, "old"), Line("computer", 10, 20, "allowed")]
+    assert [line.text for line in live.recent(90)[0]] == ["allowed"]
+
+
+def test_new_yes_starts_a_new_window(service):
+    s = service.service
+    service.recorder.status = lambda: {"state": "recording", "job_id": JOB, "seconds": 6}
+    s.set_live_help(JOB, "asked", "")
+    s.live_help_ask(JOB, None, [])
+    assert "Hallo" not in service.sent[0][1] and "Fotos" in service.sent[0][1]

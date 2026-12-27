@@ -49,6 +49,8 @@ MODELS = (
 
 # What only the file can change, in the words the page shows.
 ONLY_IN_FILE = (
+    "live draft text during recording ([live]), independent of the final transcript",
+    "packages, Ask and Web ([live_help])",
     "the port of the page, and its address for a phone ([page])",
     "transcription on another computer ([homeserver])",
     "summaries through a Hermes server ([hermes])",
@@ -75,6 +77,7 @@ class Change:
 def describe(config: Config) -> dict[str, Any]:
     transcription = config.transcription
     return {
+        "live_enabled": config.live.enabled,
         "file": str(config_path(config.runtime_root)),
         "values": {
             "transcription": transcription.enabled, "model": str(transcription.model),

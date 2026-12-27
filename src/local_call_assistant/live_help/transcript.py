@@ -116,7 +116,7 @@ class LiveTranscript:
         audio has come, in seconds since the start."""
         with self._lock:
             heard = self._received / RATE
-            return [line for line in self._lines if line.end >= heard - seconds], heard
+            return [line for line in self._lines if line.start >= heard - seconds], heard
 
     def snapshot(self) -> dict[str, object]:
         """What the page shows: the draft lines, and how far behind the audio they are."""

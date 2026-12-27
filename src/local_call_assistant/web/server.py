@@ -371,7 +371,7 @@ class Handler(BaseHTTPRequestHandler):
         chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
         self._json({"job_id": self.server.service.start_recording(
             _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen,
-            _text(body, "live_help") or "off", _text(body, "live_help_note"))})
+            _text(body, "live_help") or "off", _text(body, "live_help_note"), _text(body, "sequence"))})
 
     def post_live_help_choice(self) -> None:
         body = self._body()
@@ -379,18 +379,15 @@ class Handler(BaseHTTPRequestHandler):
                                                      _text(body, "choice"), _text(body, "note")))
 
     def post_pause(self) -> None:
-        self._body()
-        self.server.service.pause_recording()
+        self.server.service.pause_recording(_text(self._body(), "job_id"))
         self._json({})
 
     def post_resume(self) -> None:
-        self._body()
-        self.server.service.resume_recording()
+        self.server.service.resume_recording(_text(self._body(), "job_id"))
         self._json({})
 
     def post_stop(self) -> None:
-        self._body()
-        self.server.service.stop_recording()
+        self.server.service.stop_recording(_text(self._body(), "job_id"))
         self._json({})
 
     # ----- routes: live help, the package for a call ---------------------------

@@ -1,5 +1,35 @@
 # Privacy bench for call summaries
 
+## Fresh everyday calls, 27 December 2026
+
+**The filter still missed 103 of 334 surnames and contact details** in 220 fresh,
+invented everyday calls that nobody working on the filter had read. On the same calls,
+`main` missed 124. Misses fell from 33 to 19 for addresses, 26 to 20 for phone numbers
+and 6 to 5 for email. Surnames stayed at 43 of 139, links at 9 and spelled names at 7.
+No protected detail did worse in this comparison.
+
+The filter also replaced more text that should stay. It removed 70 of 131 first names
+(up from 56) and 38 of 3,805 ordinary words (up from 25). The next step is a stronger
+name model. These results cannot predict the risk on a real call.
+
+The older open set had 24 misses out of 445. The old held-out result of 18 out of 196
+comes from an earlier version. That set was not measured again on the final code.
+
+| Details still visible in part or whole | Main | Final | Total |
+|---|---:|---:|---:|
+| Addresses | 33 | 19 | 52 |
+| Phone numbers | 26 | 20 | 61 |
+| Email | 6 | 5 | 42 |
+| Surnames | 43 | 43 | 139 |
+| Links | 9 | 9 | 28 |
+| Spelled names | 7 | 7 | 12 |
+| All | 124 | 103 | 334 |
+
+Across all 4,153 items meant to stay, mistaken removals rose from 95 to 124.
+This includes six times of day out of 25, up from four. No fresh call was refused.
+
+## Earlier baseline
+
 Baseline for OPS-103, 2026-12-23, commit `06e74d8`. All 596 conversations are
 invented. The rates describe these deliberately difficult cases. They cannot
 predict how often a real call will leak information.
@@ -25,7 +55,7 @@ python -m tests.privacy_bench.run
 ```
 
 Use only this open run while changing the filter. Inspect the cases in
-`tests/privacy_bench/open_calls.py`. Keep `tests/privacy_bench/_unseen.py` out of
+`tests/privacy_bench/open_calls.py`. Keep both held-out generators out of
 searches, review prompts and debugging. Freeze the fix before running the
 following command for the final comparison.
 
@@ -160,11 +190,11 @@ column. Across both sets 102 calls contain only text that should stay.
 | Named controls | 3/40 (7.5%) | 5/40 (12.5%) | 0/32 (0.0%) | 6/24 (25.0%) | 14/136 (10.3%) |
 | Total | 3/392 (0.8%) | 6/432 (1.4%) | 2/392 (0.5%) | 11/284 (3.9%) | 22/1500 (1.5%) |
 
-## After the fix
+## Earlier results after the 26 December fixes
 
 Measured 2026-12-26 on branch `fix/privacy-bench`, after five more review rounds that compared
 it with `main` (Codex, `gpt-6.3-astra`, high effort). The unseen set was run four times in all:
-twice on 23 December, and on 26 December once before these rounds and once on the final code.
+twice on 23 December, and on 26 December once before these rounds and once on the version measured that day, before the final fixes.
 Only totals were seen; no run led to a change aimed at it.
 
 | | Before | After |
@@ -175,7 +205,8 @@ Only totals were seen; no run led to a change aimed at it.
 | Open, details left | 116/445 (26.1%) | 24/445 (5.4%) |
 | Open, named controls removed | 64/345 (18.6%) | 54/345 (15.7%) |
 
-In both sets no detail that `main` removes is left. Outside them there are some; see "Known".
+On those two sets, the 26 December version caught every detail that `main` caught.
+The [known limitations](#known-limitations-after-the-sixth-review) include other examples.
 
 The goal, under 5% on the unseen set, is **not reached**. Phone numbers and email addresses
 are all caught there and addresses all but one; what remains is surnames, 17 of 56, mostly
@@ -207,15 +238,28 @@ meaning: keeping company names whole, keeping nicknames, keeping rarer first nam
 alone, a split-surname rule ("Anna Hilfe holen."), "das", "den" and "do" as the start of a
 surname ("Anna das Geld geschickt", "Ana do Porto"), and family plurals ("die Details").
 
-Known, found by the last review and not fixed:
+### Known limitations after the sixth review
 
-- `main` removes these and this branch does not: a surname that the model knows only while a
-  street stands beside it and a phone number is already gone ("Ligue para Correia no Bairro
-  Alto. Telefone 912345678."), and "his work number for the rest of the year is 2028".
-- The meaning can change, and it does not come back: "my name is anna but emma" in small
-  letters makes one person of two, "Ana da Contabilidade" loses her department, and
-  "5551234 um 10 Uhr" loses the time in the text that is sent.
-- Also on `main`: "Phone 1234567. 42 euros." and "Thomas Müller Siemens AG" stay as they are.
+The fifth and sixth review cases in `tests/test_deidentify.py` cover the two-address
+example, year-shaped extensions, English requests, pronouns, callback times without
+“Uhr”, and a phone followed by a price. Those examples now pass. The lowercase
+department and location examples also restore correctly. These checks use stand-ins
+for name detection.
+
+An offline check with the installed name model confirmed that the second street
+example now hides the surname. Several other invented cases still fail.
+
+- A surname beside a street and a spelled email can survive. For example, “Ligue para
+  Correia na Alameda das Flores 12. m a y e r at example dot org.” still exposes Correia.
+  “Family Pedro, surname first” can expose Family.
+- “Thomas Müller Siemens AG”, a lowercase street before a capitalized reply, and
+  a spelled surname before a capitalized reply can pass through unchanged.
+  An extension joined with `x` can leave the preceding phone number visible.
+- In “O meu nome é Ana da Contabilidade. A Contabilidade vai ligar.” the model can
+  turn the department into Ana. Restoration does not undo that change. Literal
+  placeholder text can also be restored to the wrong value.
+- A synthetic input with 1,000 different mixed spoken and written numbers still
+  triggers a refusal with an empty name finder. The summary is held.
 
 ### Open (420 conversations)
 

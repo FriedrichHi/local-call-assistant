@@ -15,8 +15,8 @@ may read). Off by default.
 - It is shown only on the page of this computer (the recorder's status, which only this
   computer can reach), as "You" and "Them". **Hide** empties the panel at once, for example
   before sharing the screen.
-- Nothing is stored and nothing leaves the computer. The recording is transcribed properly
-  afterwards, as before.
+- The draft lives in memory. Loading a model may contact Hugging Face. With a separate
+  yes, Ask can send recent text to Claude. Final transcription is independent.
 - The recording never waits for it. The model is loaded on the live text's own thread, and
   stopping a recording never waits for a pass. If the model fails, the draft stops with a
   message and the recording goes on. If it cannot start, the recording starts without it.
@@ -48,8 +48,11 @@ loaded the panel says "starting", and the first seconds of that recording may be
 ## Measuring it
 
 ```
-lca replay-live recording.wav
+lca replay-live --consent-confirmed recording.wav
 ```
+
+Use that flag only for an external file you have permission to transcribe. Files in
+the recording store require their own current consent even with the flag.
 
 plays a recording, as the recorder saves it, through the same path in real time, and reports
 how long after the words the text appeared, and how long a pass took. It loads the model
@@ -89,7 +92,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Measure-LiveText.ps1 -From <s
 ```
 
 It copies the two invented calls (German and English, about 4 MB each) with scp from the
-machine that made them (`-From`; not needed when they are already in the folder `-Calls`), plays each through `lca replay-live --device cuda`, so the result can only come from
+machine that made them (`-From`; not needed when they are already in the folder `-Calls`), plays each through
+`lca replay-live --consent-confirmed --device cuda`, so the result can only come from
 the graphics card, and writes the results to a file whose path it prints. The model must be on
 the laptop already; the download is off unless `-AllowDownload` is given. `replay-live` now
 also takes `--model` and names the device that ran. The script has not been run yet: there is

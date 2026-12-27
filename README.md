@@ -4,6 +4,21 @@ Turns a call into a transcript on your own computer, and into a short summary if
 want one. It records nothing and processes nothing until you have confirmed that
 everyone agreed.
 
+**The filter still missed 103 of 334 surnames and contact details** in 220 fresh,
+invented everyday calls that nobody working on the filter had read. On the same calls,
+`main` missed 124. Misses fell from 33 to 19 for addresses, 26 to 20 for phone numbers
+and 6 to 5 for email. Surnames stayed at 43 of 139, links at 9 and spelled names at 7.
+No protected detail did worse in this comparison.
+
+The filter also replaced more text that should stay. It removed 70 of 131 first names
+(up from 56) and 38 of 3,805 ordinary words (up from 25). The next step is a stronger
+name model. These results cannot predict the risk on a real call.
+
+The older open set had 24 misses out of 445. The old held-out result of 18 out of 196
+comes from an earlier version. That set was not measured again on the final code.
+
+[How the filter was measured](docs/privacy-bench.md) · [Preview before sending](docs/summaries.md#read-it-before-it-is-sent)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.png">
   <img src="docs/images/page-light.png" width="700" alt="The page: the question whether everyone has agreed, with no answer ticked and the start button switched off, and below it a list of recordings. One waits for consent, two have a transcript, one had its consent withdrawn.">
@@ -122,9 +137,8 @@ know whether they really agreed, so it does what a program can do:
 - It asks for every recording, with nothing ticked beforehand. No setting turns that off.
 - Without a yes, no recording starts, and an added file is only stored.
 - Consent can be withdrawn. The program then removes its transcript and summary and doesn't
-  process the recording any more. You can still play it until you delete it.
-- A summary by an AI service is a separate choice for each recording. Once you have switched such
-  a service on, that choice starts as yes; untick it, or add `--no-summary`.
+  process the recording any more. The file stays. Playback requires renewed consent.
+- Summaries start off. Tick the box for this recording or use `--summary`. For a second computer, include `--send-audio-to HOST` on the command line.
 - The answer, its time and your remark are kept with the recording.
 
 What it can't undo: a finished note in Obsidian (it holds the whole transcript), the original
@@ -134,27 +148,26 @@ German. Following the law, contracts and workplace rules stays your responsibili
 
 ## What leaves your computer
 
-| What | When | Where to |
-|---|---|---|
-| nothing about your calls | by default | |
-| the question whether the speech model is current, and downloads of models | when it transcribes; once more for a summary or its preview, for the model that finds names | huggingface.co |
-| usage data about the Claude program itself, without your text | only if Claude writes summaries or live help for you; [how to switch it off](docs/privacy-and-consent.md#what-leaves-this-machine) | Anthropic, the maker of Claude, and its service providers |
-| the text, after a filter that takes out most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked; then right after the transcription | Claude, or your own Hermes server and the AI provider behind it |
-| the last 90 seconds of the live text and up to five passages of your notes, after the same filter | only if you switch live help on, everyone in that call has agreed to it, and you press **Ask** | Claude |
-| the search words that you see and confirm | the same, when you press **Web** | Claude, which searches the web with them |
-| the question for a project's tickets, with your key | only if you set up Plane for live help and pack a project | your Plane server; nothing of the call |
-| the whole recording file | only if you switch on transcription on a second computer | that computer, over SSH |
-| recordings with file names and remarks, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
+Call content stays local by default. A missing or changed destination holds the affected transfer until you confirm again. Check the settings and restart after changing them.
 
-Earlier versions, up to 26 December 2026, also let a library, Microsoft's ONNX Runtime, send usage
-data to Microsoft when they transcribed. That is its default. What was sent was not measured. It
-is switched off now; an installation from before needs the update:
-[more](docs/privacy-and-consent.md#what-leaves-this-machine).
+| Destination or feature | What can leave and when |
+|---|---|
+| Claude summaries | With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery. |
+| Hermes summaries | On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text. |
+| Ask | With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings. |
+| Web | Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website. |
+| Claude usage data | Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC. |
+| Second computer | With remote transcription enabled and approved, SSH carries the complete audio or video file, checksum, model, language and processing options to the configured host. |
+| Plane | Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text. |
+| Cloud storage | Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw. |
+| Signed-in devices | Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete. |
+| Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, preview, Ask, Web suggestions and searches can fetch the name model, even before search confirmation. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
+| Windows setup and updates | Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP. |
+| Microsoft | The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too. |
+| Optional scripts | Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models. |
 
-**The text for a summary is not anonymous.** First names, companies and places stay, and the
-filter misses details: on invented calls made difficult on purpose, 18 of 196 surnames and
-contact details got through ([measured](docs/privacy-bench.md) on 26 December 2026). To read the text **before** it is sent, leave the summary off at first:
-[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, nothing is sent.
+[How to turn off usage reports](docs/privacy-and-consent.md#what-leaves-this-machine).
+[Preview the filtered text](docs/summaries.md#read-it-before-it-is-sent) before allowing a summary. If filtering fails the summary is held.
 
 The program doesn't encrypt its files. Use disk encryption.
 

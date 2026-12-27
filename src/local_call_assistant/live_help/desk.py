@@ -7,7 +7,7 @@ never choose, start, search or end the new one. Ending a package also stops its 
 no file is read and no request is made after that.
 
 The rule's settings are read again for every package, so a change counts from the next one.
-Nothing here sends anything anywhere. Search results are shown on the user's own screen.
+Reading sources can contact Plane or cloud storage. Search results are shown on the user's own screen.
 """
 
 from __future__ import annotations
@@ -73,11 +73,13 @@ class Desk:
     def __init__(self, rule_file: Path, tickets: Tickets | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  run: Callable[[Callable[[], None]], None] | None = None,
-                 later: Later | None = None) -> None:
+                 later: Later | None = None, *, inbox: Path | None = None) -> None:
+        self.inbox = inbox
         self.rule_file, self.tickets, self.clock = rule_file, tickets, clock
         self._run = run or _thread
         self._later = later or _timer
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self.on_drop: Callable[[], None] = _nothing
         self._generation = 0
         self._packing: _Packing | None = None
         self._package: Package | None = None
@@ -280,6 +282,11 @@ class Desk:
             self._drop(ENDED_BY_USER)
         return self.state()
 
+    def current(self, generation: int) -> bool:
+        with self._lock:
+            self._expire()
+            return self._index is not None and generation == self._generation
+
     def passages_for_ask(self, generation: int | None, words: str,
                          ticked: list[tuple[str, int]]) -> tuple[list[Any], int]:
         """What an Ask card may send: the package's best five for these words, or the passages
@@ -328,7 +335,7 @@ class Desk:
     # ----- inside ------------------------------------------------------------------
     def _rule(self) -> Rule:
         try:
-            return load_rule(self.rule_file)
+            return load_rule(self.rule_file, self.inbox)
         except RuleError as error:
             raise DeskError(f"the live-help settings cannot be used: {error}") from None
 
@@ -363,6 +370,9 @@ class Desk:
         self._package = self._index = self._packing = self._everything = None
         self._rule_used = None
         self._ended = reason if had else self._ended
+        if had:
+            self._generation += 1
+            self.on_drop()
 
 
 def _sendable(rule: Rule, document: Any) -> bool:

@@ -42,13 +42,14 @@
       <input id="live-help-note" type="text" maxlength="200" autocomplete="off"></label>
   </div>
   <div id="cards" class="for-live-help cards">
+    <p class="small">Ask uses up to 90 seconds of speech after your latest yes and up to five passages with titles. Web can download a name model before you confirm any words.</p>
     <div class="actions">
       <button type="button" id="live-help-ask">Ask</button>
       <button type="button" id="web-start">Web</button>
       <button type="button" id="cards-hide" class="quiet">Hide cards</button>
     </div>
     <form id="web-form" hidden>
-      <label class="remark small"><span>Search words (only these go out; change them freely)</span>
+      <label class="remark small"><span>Words for Claude. Edit before sending. Claude chooses the actual search.</span>
         <input id="web-words" type="text" maxlength="200" autocomplete="off"></label>
       <div class="actions">
         <button id="web-search">Search the web</button>
@@ -61,7 +62,7 @@
   <div id="live" class="live" hidden>
     <p class="now"><strong>Live text</strong> <span id="live-behind" class="small"></span>
       <button id="live-hide" type="button" class="quiet">Hide</button></p>
-    <p class="small">A rough draft, only on this computer and not saved. The recording is transcribed properly afterwards.</p>
+    <p class="small">A rough draft, only on this computer and not saved. Final transcription after saving has a separate switch.</p>
     <div id="live-lines" aria-live="off"></div>
   </div>
 </section>
@@ -71,10 +72,10 @@
   <details class="card ask" id="ask">
     <summary>Ask everyone before you record</summary>
     <p>Everyone who can be heard has to agree, every time. You can read this out:</p>
-    <blockquote lang="en">I would like to record this conversation for my notes. The recording stays with me. Is that all right with everyone?</blockquote>
-    <blockquote lang="de">Ich würde das Gespräch gern für meine Notizen aufnehmen. Die Aufnahme bleibt bei mir. Sind alle einverstanden?</blockquote>
+    <blockquote lang="en">I would like to record this conversation for my notes. <span id="audio-en"></span> Is that all right with everyone?</blockquote>
+    <blockquote lang="de">Ich würde das Gespräch gern für meine Notizen aufnehmen. <span id="audio-de"></span> Sind alle einverstanden?</blockquote>
     <div class="for-summaries">
-      <p>An AI service writes the summaries, so say that too, or untick the summary for that recording:</p>
+      <p>Only tick the summary box if everyone agrees to this too.</p>
       <blockquote lang="en">An AI service gets the text of our conversation to write me a summary. My computer takes out surnames and contact details first, but it can miss some.</blockquote>
       <blockquote lang="de">Ein KI-Dienst bekommt den Text unseres Gesprächs und schreibt mir eine Zusammenfassung. Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen.</blockquote>
     </div>
@@ -86,9 +87,27 @@
     <p>Ask again when someone joins later. If anyone says no, do not record.</p>
   </details>
 
+  <details class="card">
+    <summary>What leaves your computer</summary>
+    <p>Call content stays here by default. A missing or changed destination holds the transfer until you confirm again.</p>
+    <p><strong>Claude summaries</strong> With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery.</p>
+    <p><strong>Hermes summaries</strong> On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text.</p>
+    <p><strong>Ask</strong> With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings.</p>
+    <p><strong>Web</strong> Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website.</p>
+    <p><strong>Claude usage data</strong> Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.</p>
+    <p><strong>Second computer</strong> With remote transcription enabled and approved, SSH carries the complete audio or video file, checksum, model, language and processing options to the configured host.</p>
+    <p><strong>Plane</strong> Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text.</p>
+    <p><strong>Cloud storage</strong> Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw.</p>
+    <p><strong>Signed-in devices</strong> Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete.</p>
+    <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, preview, Ask, Web suggestions and searches can fetch the name model, even before search confirmation. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
+    <p><strong>Windows setup and updates</strong> Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP.</p>
+    <p><strong>Microsoft</strong> The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too.</p>
+    <p><strong>Optional scripts</strong> Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models.</p>
+  </details>
+
   <section id="package" class="card package" aria-labelledby="package-title" hidden>
     <h2 id="package-title">Package for the call</h2>
-    <p class="hint">Pages and tickets you can search during the call. Searching stays on this computer; the never-list and other clients stay out. When live help is on for the call, pressing Ask sends the best passages. Surnames and contact details are taken out first, but some can be missed.</p>
+    <p class="hint">Pages and tickets you can search during the call. Search runs here. Reading sources can contact Plane and cloud storage. When live help is on for the call, pressing Ask sends the best passages. Surnames and contact details are taken out first, but some can be missed.</p>
     <div id="package-body"></div>
     <form id="package-search" hidden>
       <div id="package-everything"></div>
@@ -146,7 +165,8 @@
     <h2 id="settings-title">Settings</h2>
     <fieldset>
       <legend>Transcript</legend>
-      <label class="choice"><input id="set-transcription" type="checkbox"> <span>Write a transcript of every recording</span></label>
+      <label class="choice"><input id="set-transcription" type="checkbox"> <span>Write a final transcript after saving a recording</span></label>
+      <p id="set-live-state" class="hint"></p>
       <p id="set-transcription-where" class="hint"></p>
       <label class="remark"><span>Speech model</span><select id="set-model"></select></label>
       <p id="set-model-note" class="hint"></p>
@@ -173,7 +193,7 @@
     <fieldset>
       <legend>Summaries</legend>
       <label class="choice"><input id="set-summaries" type="checkbox"> <span>Let Claude write a summary of a recording</span></label>
-      <p id="set-summaries-note" class="hint">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and each recording can still be left out.</p>
+      <p id="set-summaries-note" class="hint">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and you must opt in for each recording.</p>
     </fieldset>
     <fieldset>
       <legend>Notes</legend>
@@ -193,7 +213,7 @@
     </div>
     <details id="settings-more">
       <summary>Everything else</summary>
-      <p class="hint">These are changed in the settings file. Work on a recording reads the file each time, so there a change counts for the next recording; the rest counts from the next start:</p>
+      <p class="hint">These are changed in the settings file. Restart after editing. A change of destination requires fresh confirmation.</p>
       <ul id="settings-rest" class="hint"></ul>
       <p id="settings-file" class="hint"></p>
       <button type="button" id="settings-open-file">Open the settings file</button>

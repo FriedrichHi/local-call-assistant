@@ -576,13 +576,15 @@ def test_a_damaged_recording_is_not_imported_again_after_deletion(
     assert ingest_file(spool, source).outcome == "deleted"
 
 
-def test_an_unreadable_consent_file_does_not_cut_off_a_running_recording(
+def test_an_unreadable_consent_file_stops_new_audio_and_preserves_previous_audio(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("local_call_assistant.storage.spool.FSYNC_INTERVAL_SECONDS", 0.0)
     spool = RecordingSpool(tmp_path)
     job_id = spool.start(sample_rate=16_000, channels=1, consent=AGREED).job_id
-    spool.consent.path(job_id).write_text("{", encoding="utf-8")
     spool.append(job_id, b"\x01\x00" * 10)
+    spool.consent.path(job_id).write_text("{", encoding="utf-8")
+    with pytest.raises(ConsentError):
+        spool.append(job_id, b"\x01\x00" * 10)
     assert spool.finalize(job_id).audio_bytes == 20
     transcriber = FakeTranscriber()
     _pipeline(spool, transcriber).process(job_id)

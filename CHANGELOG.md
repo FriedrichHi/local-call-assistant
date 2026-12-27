@@ -1,9 +1,25 @@
 # Changelog
 
-There are no releases yet; everything here is on the `main` branch as version 0.1.0.
+There are no releases yet.
 
 ## Unreleased
 
+**The filter still missed 103 of 334 surnames and contact details** in 220 fresh,
+invented everyday calls that nobody working on the filter had read. On the same calls,
+`main` missed 124. Misses fell from 33 to 19 for addresses, 26 to 20 for phone numbers
+and 6 to 5 for email. Surnames stayed at 43 of 139, links at 9 and spelled names at 7.
+No protected detail did worse in this comparison.
+
+The filter also replaced more text that should stay. It removed 70 of 131 first names
+(up from 56) and 38 of 3,805 ordinary words (up from 25). The next step is a stronger
+name model. These results cannot predict the risk on a real call.
+
+The older open set had 24 misses out of 445. The old held-out result of 18 out of 196
+comes from an earlier version. That set was not measured again on the final code.
+
+- Recording consent now follows the approved destinations. Check settings and confirm
+  again for old recordings waiting to send. Summaries require a tick or `--summary`.
+  Remote transcription from the command line requires `--send-audio-to HOST`.
 - **Live help during a call** (Windows, experimental, off by default). A rough live text while it
   records; a search in the notes and tickets you packed for this call; and, with everyone's yes for
   that call, **Ask** for a short answer by Claude and **Web** for a web search. Nothing starts by
@@ -14,8 +30,6 @@ There are no releases yet; everything here is on the `main` branch as version 0.
   `pip install` as in the introduction, and restart the page: the program now needs version 1.31 of that library, the first that can be switched off on Windows.
 - The environment variables that switch off Claude's own usage data, such as `DISABLE_TELEMETRY`,
   are passed on when this program calls Claude.
-- **The filter before a summary misses less.** In the hard test 18 of 196 surnames and contact
-  details got through instead of 58. [What it still misses](docs/privacy-bench.md#after-the-fix).
 - `lca process` says what to do when transcription is switched off. Before, the recording stayed
   "skipped" without a word.
 - The page, the command line and the sentences to read out no longer promise that all surnames and

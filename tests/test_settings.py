@@ -133,3 +133,17 @@ def test_it_knows_which_speech_models_are_on_this_computer(
     monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))
     assert settings.model_folder("tiny") == (
         tmp_path / "home" / "hub" / "models--Systran--faster-whisper-tiny")
+
+
+def test_live_text_and_final_text_are_independent(tmp_path):
+    (tmp_path / "config.toml").write_text("[live]\nenabled = true\n")
+    shown = settings.describe(load_config(tmp_path))
+    assert not shown["values"]["transcription"] and shown["live_enabled"]
+    for section in ["[live]", "[live_help]"]:
+        assert any(section in line for line in shown["only_in_file"])
+
+
+def test_documented_rule_file_uses_the_application_folder():
+    from local_call_assistant.config import APP_DIR_NAME
+    doc = (Path(__file__).parents[1] / "docs/live-help-package.md").read_text(encoding="utf-8")
+    assert f"Local/{APP_DIR_NAME}/live-help.toml" in doc

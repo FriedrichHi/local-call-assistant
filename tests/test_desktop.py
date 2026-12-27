@@ -714,3 +714,18 @@ def test_the_first_start_offers_the_speech_models_of_the_settings() -> None:
     offered = re.findall(r"@\{ Name = '([^']+)';\s+Megabytes = (\d+);\s+About = '([^']+)' \}", parts)
     assert [(name, int(megabytes), about) for name, megabytes, about in offered] == [
         (model.name, model.megabytes, model.about) for model in MODELS]
+
+
+def test_shutdown_disposes_idle_package(tmp_path, monkeypatch):
+    from local_call_assistant.config import LiveHelpConfig
+    config = Config(tmp_path, live_help=LiveHelpConfig(enabled=True, rule_file=tmp_path / "rule"))
+    disposed = []
+
+    def interrupted(config, service, gate, desktop):
+        service.live_help.dispose = disposed.append
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(app_module, "_page_server", interrupted)
+    monkeypatch.setattr(app_module.signal, "signal", lambda *args: None)
+    app_module.serve(config, build_pipeline(config), open_browser=False)
+    assert disposed

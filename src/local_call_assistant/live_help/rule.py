@@ -22,7 +22,7 @@ import os
 import re
 import tomllib
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -94,6 +94,7 @@ class Rule:
     clients: tuple[Client, ...]
     sources: tuple[Source, ...]
     never_trackers: frozenset[str]
+    inbox: Path | None = None
 
     def client(self, client_id: str) -> Client | None:
         return next((c for c in self.clients if c.id == client_id), None)
@@ -124,13 +125,13 @@ ALLOWED = Verdict(None)
 
 # ----- the settings file ----------------------------------------------------------
 
-def load_rule(path: Path) -> Rule:
+def load_rule(path: Path, inbox: Path | None = None) -> Rule:
     """Read the settings. Anything missing, unknown or malformed raises RuleError."""
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise RuleError(f"cannot read the live-help settings: {type(error).__name__}") from None
-    return parse_rule(data)
+    return replace(parse_rule(data), inbox=inbox.resolve() if inbox else None)
 
 
 def parse_rule(data: dict[str, Any]) -> Rule:
@@ -489,6 +490,8 @@ def path_verdict(rule: Rule, scope: CallScope, mode: Mode, path: str) -> Verdict
     narrow what the outer one allows.
     """
     try:
+        if rule.inbox is not None and Path(path).is_relative_to(rule.inbox):
+            return Verdict(Held.INBOX)
         matches = containing_sources(rule, path)
         if not matches:
             return Verdict(Held.OUTSIDE_SOURCES)

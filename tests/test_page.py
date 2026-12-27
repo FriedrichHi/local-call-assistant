@@ -396,8 +396,12 @@ def _alive(pid: int) -> bool:
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
         return str(pid) in out.stdout
     # Not /proc, which macOS doesn't have. Z: ended, but not collected yet.
-    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-    return bool(state) and not state.startswith("Z")
+    result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
+        return False  # no matching PID
+    result.check_returncode()
+    assert result.stdout.strip(), "ps returned no process state"
+    return not result.stdout.strip().startswith("Z")
 
 
 @pytest.mark.parametrize("action", ["withdraw", "delete"])
@@ -555,7 +559,10 @@ def test_failed_stage_can_be_retried(page: Page) -> None:
 
 
 def test_parts_of_the_audio_for_the_player(page: Page) -> None:
-    path = f"/api/jobs/{page.upload(consent='')['job_id']}/audio"
+    job = page.upload(consent="")["job_id"]
+    path = f"/api/jobs/{job}/audio"
+    assert page.call("GET", path)[0] == 409
+    page.json("POST", f"/api/jobs/{job}/consent", {"state": "only-me"})
     size = len(AUDIO)
     for asked, start, end in (("bytes=0-9", 0, 9), ("bytes=100-", 100, size - 1),
                               ("bytes=-5", size - 5, size - 1), (f"bytes=5-{size * 2}", 5, size - 1)):
@@ -614,7 +621,7 @@ class StandInRecorder:
     def devices(self) -> dict:
         return {"microphone": [Device("m", "Mic", True)], "computer": []}
 
-    def start(self, consent, chosen) -> str:
+    def start(self, consent, chosen, sequence) -> str:
         self.calls.append((str(consent.state), consent.remark, consent.summary, chosen))
         return NO_JOB
 
@@ -817,3 +824,11 @@ def test_page_key_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert key == auth.load_or_create_key(tmp_path)
     assert main(["--home", str(tmp_path), "page-key", "--replace"]) == 0
     assert key not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="ps is used on Unix")
+def test_failed_ps_does_not_count_as_exit(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, 1, "", "ps failed"))
+    with pytest.raises(subprocess.CalledProcessError):
+        _alive(1)

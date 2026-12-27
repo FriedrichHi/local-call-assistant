@@ -10,11 +10,11 @@
   1. Copies the two invented calls (German and English, about 4 MB each) with scp from the
      machine that made them (-From, the ssh host and folder), unless they are already in -Calls.
      No real recording is used.
-  2. Plays each through `lca replay-live --device cuda`, as during a call: the graphics card
+  2. Plays each through `lca replay-live --consent-confirmed --device cuda` on the graphics card
      only, so a result can never come from the processor by mistake.
   3. Writes the results to a text file next to the calls and prints its path.
 
-  Nothing is installed or sent anywhere. The Whisper model must already be on the laptop: the
+  SCP contacts the source host. Optional model downloads contact Hugging Face. The Whisper model must already be on the laptop: the
   Hugging Face download is switched off unless -AllowDownload is given (the small model is
   about 460 MB). Pass: text under 4 s behind the words in the median.
 #>
@@ -52,7 +52,7 @@ foreach ($name in $names) {
   Write-Host "`n$name"
   # Warnings on stderr must not stop the run: Windows PowerShell turns them into errors.
   $ErrorActionPreference = "Continue"
-  $output = & $Python -m local_call_assistant.cli replay-live --device cuda --model $Model (Join-Path $Calls $name) 2>&1
+  $output = & $Python -m local_call_assistant.cli replay-live --consent-confirmed --device cuda --model $Model (Join-Path $Calls $name) 2>&1
   $exit = $LASTEXITCODE
   $ErrorActionPreference = "Stop"
   if ($exit -ne 0) { $failed += 1 }

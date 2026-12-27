@@ -163,8 +163,10 @@ def test_placeholders_are_not_taken_for_names() -> None:
 
 @pytest.mark.parametrize("piece", ["Meine Nummer ist 12 34, ", "a.b-c", "Anna Berta ", "1.2.3.", "x"])
 def test_a_very_long_text_is_cleaned_in_reasonable_time(piece: str) -> None:
+    wall_start = time.monotonic()
     begun = time.process_time()
     clean(piece * (200_000 // len(piece)))
+    assert time.monotonic() - wall_start < 120  # allow shared CI hosts, still catch stalls
     assert time.process_time() - begun < 20  # it took minutes when patterns looked back without bounds
 
 

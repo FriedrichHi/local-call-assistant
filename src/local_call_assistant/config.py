@@ -7,6 +7,7 @@ environment variable the file names.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
@@ -127,6 +128,28 @@ class Config:
     page: PageConfig = field(default_factory=PageConfig)
     live: LiveConfig = field(default_factory=LiveConfig)
     live_help: LiveHelpConfig = field(default_factory=LiveHelpConfig)
+
+    @property
+    def audio_destination(self) -> str:
+        return f"SSH {self.homeserver.host}" if self.homeserver.enabled else "local"
+
+    @property
+    def summary_destination(self) -> str:
+        if self.hermes.enabled:
+            return f"Hermes at {urlsplit(self.hermes.base_url).hostname}"
+        return self.summaries_by or ""
+
+    @property
+    def summary_recipient(self) -> str:
+        # Bind the endpoint or command without copying private arguments into consent files.
+        if not self.summaries_by:
+            return ""
+        target = self.hermes.base_url if self.hermes.enabled else repr(self.claude.command)
+        return self.summaries_by + ":" + hashlib.sha256(target.encode()).hexdigest()
+
+    @property
+    def note_destination(self) -> str:
+        return str(self.obsidian.inbox.resolve()) if self.obsidian.inbox else ""
 
     @property
     def summaries_by(self) -> str | None:

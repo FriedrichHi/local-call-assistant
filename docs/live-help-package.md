@@ -3,10 +3,12 @@
 Before a call you pick who it is with and which of your sources to bring. The page reads
 them through the never-list (see `live-help-rule.md`), shows you everything it found with its
 size and date, and lets you untick what should stay out. After Start you can search the
-package during the call. This is the local half of pull request 2 in the live-help plan: no
-card is written and nothing goes to Claude yet; that part waits for its decisions.
+package during the call. Packing, Search everything and `lca package` may request tickets
+and comments from Plane with your key, workspace and project IDs. Cloud storage may
+fetch files. These requests contain no call text. [Ask](live-help-cards.md) can send
+filtered passages and titles to Claude with permission.
 
-Nothing is stored or sent. The package and its search index live in the page server's
+The package and its search index live in the page server's
 memory only, so there is no folder to delete afterwards. A package ends when you press "End
 and forget the package", when a recording is saved, when you make a new one, when the page
 server stops, or 12 hours after it was made.
@@ -18,7 +20,7 @@ In `config.toml` on the laptop:
 ```toml
 [live_help]
 enabled = true
-# rule_file = "C:/Users/you/AppData/Local/LocalCallAssistant/live-help.toml"   # the default
+# rule_file = "C:/Users/you/AppData/Local/local-call-assistant/live-help.toml"   # the default
 # For tickets from Plane (read only), both of these, and the key in an environment variable:
 # plane_origin = "https://api.plane.so"
 # plane_workspace = "my-workspace"
@@ -73,8 +75,7 @@ Once the package is started, "Also read everything of mine and this client's" re
 source that is your own or this call's client's, through the same rule, without picking or
 ticks: the never-list, the private to-dos and every other client stay out exactly as for a
 package. When it is ready, the search box can search "the package" or "everything". Results
-are shown only on your screen and nothing is sent; ticking passages to send them to Claude is
-part of the cards, which wait for decision 3.
+stay on your screen until you tick passages and press Ask with live help enabled.
 
 It ends with the package. The plan had this index kept on the laptop between calls; it is in
 memory only instead, read again for each call (the technical wiki above took 8 s), so there is no copy of your
@@ -182,4 +183,4 @@ and 8 only partly, plus new problems. All are fixed with tests, not reviewed a t
 - Cards from Claude, and live help as its own consent question: they wait for decisions 3 and
   4.
 - Meaning search across German and English: decision 2.
-- Ticking "Search everything" results to send them, and the web button: later pull requests.
+- See [cards and web search](live-help-cards.md) for what leaves the computer.

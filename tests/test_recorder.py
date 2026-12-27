@@ -545,3 +545,41 @@ def test_a_failing_end_of_call_handler_never_stops_the_saving(tmp_path: Path) ->
         desk.recorder.close()
         for capture in desk.backend.captures:
             capture.close()
+
+
+def test_stale_tab_cannot_start_or_control_a_later_recording(desk):
+    recorder = desk.recorder
+    first = recorder.status()["sequence"]
+    a = recorder.start(AGREED, {}, first)
+    recorder.stop(job_id=a)
+    with pytest.raises(RecorderError):
+        recorder.start(AGREED, {}, first)
+    b = recorder.start(AGREED, {}, recorder.status()["sequence"])
+    for command in [recorder.pause, recorder.stop]:
+        with pytest.raises(RecorderError):
+            command(job_id=a)
+    recorder.pause(job_id=b)
+    with pytest.raises(RecorderError):
+        recorder.resume(job_id=a)
+    assert recorder.status()["state"] == "paused"
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_paused_recording_loses_consent(desk, missing):
+    from types import SimpleNamespace
+    closed = []
+    recorder = desk.recorder
+    recorder._live = lambda: SimpleNamespace(start=lambda: None, close=lambda: closed.append(True),
+                                              feed=lambda data: None, snapshot=lambda: {"text": "old"})
+    job = recorder.start(AGREED, {})
+    recorder.pause()
+    with recorder._lock:
+        if missing:
+            desk.spool.consent.path(job).write_text("{")
+        else:
+            desk.spool.consent.withdraw(job)
+        assert recorder.status()["live"] is None
+        with pytest.raises((ConsentError, RecorderError)):
+            recorder.resume()
+    desk.wait("idle")
+    assert closed == [True]

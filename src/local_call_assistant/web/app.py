@@ -93,6 +93,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         print("stopped")
         return 0
     finally:
+        if service.live_help is not None:
+            service.live_help.dispose("The page closed.")
         if service.recorder is not None:
             service.recorder.close()
         worker.close()

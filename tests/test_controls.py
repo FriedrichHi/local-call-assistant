@@ -157,7 +157,7 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     shown = page.json("GET", "/api/app/settings")
     assert shown["values"] == {"transcription": True, "model": "small", "language": "",
                                "device": "auto", "summaries": False, "inbox": ""}
-    assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 7
+    assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 9
     assert page.json("POST", "/api/app/settings", {"values": shown["values"]}) == {"restart": None}
     assert made.outcome is None and not (page.root / "config.toml").exists()
     for body in ({}, {"values": []}, {"values": {}, "anyway": 1}):
@@ -244,7 +244,9 @@ def test_the_two_icons_are_switched_from_the_page(page: Page, monkeypatch: pytes
 def test_started_from_a_command_it_says_to_start_again_by_hand(
         page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
     made, _ = with_controls(page, monkeypatch, desktop=False)
-    page.service.recorder = Recording()  # nothing is ended, so a recording is no obstacle
+    page.service.recorder = Recording()
+    page.json("POST", "/api/app/settings", {"values": {"summaries": True}}, expect=409)
+    page.service.recorder = None
     assert page.json("POST", "/api/app/settings",
                      {"values": {"summaries": True}}) == {"restart": "by hand"}
     assert made.outcome is None and load_config(page.root).claude.enabled

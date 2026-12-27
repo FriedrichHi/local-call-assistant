@@ -39,6 +39,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import local_call_assistant  # noqa: F401 - set ONNX telemetry policy before Whisper
+
 from .kit import CALLS, Passage, packed
 
 # Nothing may be downloaded: set before anything here imports huggingface_hub, which reads
@@ -299,7 +301,7 @@ def transcribe_calls(folder: Path, model_name: str, language_mode: str) -> dict[
         language = None if language_mode == "auto" else timeline[0]["language"]
         steps = (perfect_steps(timeline) if model is None
                  else transcribe_live(model, read_mono(folder / f"{call.id}.wav"), language))
-        calls[call.id] = {"load_after": os.getloadavg()[0],
+        calls[call.id] = {"load_after": os.getloadavg()[0] if hasattr(os, "getloadavg") else None,
                           "steps": [asdict(step) for step in steps]}
         print(f"{call.id}: {len(steps)} steps", file=sys.stderr)
     return {"model": model_name, "language": language_mode, "window": WINDOW, "step": STEP,

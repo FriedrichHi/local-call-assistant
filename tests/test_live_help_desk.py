@@ -904,10 +904,11 @@ def test_the_package_ends_with_the_recording_even_with_broken_settings(setup) ->
     _packed(desk, later)
     setup.settings.write_text("[[clients]]\nid = []\n", encoding="utf-8")
     service = SimpleNamespace(live_help=desk, cards={"job": [{}]}, _cards_lock=threading.Lock(),
-                              _web_confirm=("t", "job", "r", "w"))
+                              _help_since={"job": 12.0}, _web_confirm=("t", "job", "r", "w"))
     Service.recording_ended(service, "job")  # after every recording, saved or not
     assert desk._package is None and "with the recording" in desk._ended
     assert service.cards == {} and service._web_confirm is None
+    assert service._help_since == {}
     processed = []
     Service.recording_saved(SimpleNamespace(_process_if_allowed=processed.append), "job")
     assert processed == ["job"]
@@ -1023,3 +1024,25 @@ def test_the_whole_way_through_the_page(setup, tmp_path: Path) -> None:
         finally:
             server.shutdown()
             worker.close()
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_withdrawn_note_and_custom_inbox_stay_out(setup, spool, recorded, moved):
+    from local_call_assistant.integrations.obsidian import render_note, write_note
+    from local_call_assistant.transcription import Segment
+    from local_call_assistant.web.service import _desk
+
+    inbox = setup.tmp / "own" / "Drafts"
+    text = render_note(recorded, [Segment(0, 1, "kingfisher")], None, Path("speech.txt"),
+                       spool.consent.get(recorded.job_id))
+    note = write_note(inbox, recorded, text)
+    spool.withdraw_consent(recorded.job_id)
+    if moved:
+        note.rename(inbox.parent / "copy.md")
+    else:
+        (inbox / "draft.md").write_text("kingfisher", encoding="utf-8")
+    config = _from_dict(setup.tmp, {"live_help": {"enabled": True},
+                                    "obsidian": {"inbox": str(inbox)}})
+    rule = _desk(config)._rule()
+    package = build(rule, call_scope(rule, "mine", {"own-notes"}))
+    assert "kingfisher" not in repr(package)

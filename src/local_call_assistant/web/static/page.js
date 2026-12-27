@@ -39,7 +39,9 @@ async function api(path, body) {
 
 function readAnswer(status, answer) {
   if (status === 401) location.replace("/sign-in");
-  if (status < 200 || status > 299) throw new Refused(answer.error || "That did not work.");
+  if (status < 200 || status > 299) {
+    throw Object.assign(new Refused(answer.error || "That did not work."), { status });
+  }
   return answer;
 }
 
@@ -71,6 +73,7 @@ function state(job) {
   if (job.status === "recording") return ["Recording now", "bad"];
   if (job.consent === "withdrawn") return ["Consent withdrawn. Not processed.", "wait"];
   if (!job.confirmed) return ["Waiting for you to confirm consent", "wait"];
+  if (job.held_destination) return ["Confirm the destination again", "wait"];
   if (job.activity === "working") return [analysis.status === "running" ? "Summary being written" : "Being transcribed", "wait"];
   if (job.activity === "waiting") return ["Waiting its turn", "wait"];
   if (job.problem) return ["Something failed. Open for details.", "bad"];
@@ -88,6 +91,7 @@ const stateLine = (job) => {
 
 // ----- summaries ---------------------------------------------------------------
 
+let destinationText = "";
 let summariesBy = null; // "Claude", or nothing when no service is switched on
 
 function setSummariesBy(name) {
@@ -96,9 +100,9 @@ function setSummariesBy(name) {
   for (const node of document.querySelectorAll(".summaries-by")) node.textContent = name || "";
 }
 
-/** Ticked to begin with. Never shown, and then always a no, without such a service. */
+/** Off to begin with. Never shown, and then always a no, without such a service. */
 function summaryChoice() {
-  const box = el("input", { type: "checkbox", checked: true, class: "summary-choice" });
+  const box = el("input", { type: "checkbox", checked: false, class: "summary-choice" });
   return {
     node: el("label", { class: "choice for-summaries" }, box,
       el("span", {}, "Let ", el("span", { class: "summaries-by", text: summariesBy || "" }),
@@ -144,6 +148,7 @@ function consentQuestion(prefix, question, onAnswer) {
       el("legend", { text: question }),
       choice("everyone-agreed", "Yes, everyone who can be heard agreed"),
       choice("only-me", "Only my own voice can be heard")),
+    el("p", { class: "hint destinations", text: destinationText }),
     summary.node,
     liveHelp.node,
     el("label", { class: "remark" }, el("span", { text: "Remark (optional)" }), remark));
@@ -272,7 +277,7 @@ async function startRecording(event) {
   byId("record-message").textContent = "";
   try {
     await api("/api/recorder/start", {
-      state: recording.question.answer(), remark: recording.question.remark(),
+      sequence: recording.status.sequence, state: recording.question.answer(), remark: recording.question.remark(),
       summary: recording.question.summary(),
       live_help: recording.question.liveHelp(), live_help_note: recording.question.liveHelpNote(),
       microphone: byId("device-microphone").value, computer: byId("device-computer").value,
@@ -289,7 +294,7 @@ async function controlRecording(action) {
   recording.problem = "";
   byId("rec-pause").disabled = byId("rec-stop").disabled = true;
   try {
-    await api(`/api/recorder/${action}`, {});
+    await api(`/api/recorder/${action}`, { job_id: recording.status.job_id });
   } catch (error) {
     recording.problem = `That did not work: ${error.message}`;
   }
@@ -299,7 +304,8 @@ function showRecording(status) {
   const before = recording.status;
   recording.status = status;
   const running = RUNNING.includes(status.state);
-  if (status.state !== before.state) {
+  byId("recording").dataset.job = status.job_id || "";
+  if (status.state !== before.state || status.sequence !== before.sequence) {
     recording.problem = "";
     // A form that was filled in before this recording must not start the next one.
     if (status.state !== "unavailable") askForRecording();
@@ -345,8 +351,10 @@ function showLiveHelpChoice(answer) {
 }
 
 async function chooseLiveHelp(choice) {
+  if (choice === "off") clearWeb();
   try {
     const answer = await api("/api/recorder/live-help", { job_id: recording.status.job_id, choice, note: byId("live-help-note").value });
+    if (choice === "off") { recording.status.cards = []; showCards([], "off"); }
     showLiveHelpChoice(answer);
     byId("live-help-note").value = "";
   } catch (error) {
@@ -356,10 +364,11 @@ async function chooseLiveHelp(choice) {
 
 // ----- cards: Ask and Web, only when pressed, only with a yes for this call ----------
 
-const cardsView = { hidden: false, shown: "", asking: false, job: null, confirm: null };
+const cardsView = { revision: 0, hidden: false, shown: "", asking: false, job: null, confirm: null };
 
 /** Nothing of one call's cards, words or answers stays for the next. */
 function resetCards(job) {
+  cardsView.revision += 1;
   cardsView.job = job;
   cardsView.shown = "";
   cardsView.confirm = null;
@@ -370,10 +379,18 @@ function resetCards(job) {
   byId("cards-list").replaceChildren();
 }
 
+function clearWeb() {
+  cardsView.revision += 1;
+  cardsView.confirm = null;
+  byId("web-form").hidden = true;
+  byId("web-words").value = "";
+  byId("cards-message").textContent = "";
+}
+
 function showCards(list, choice) {
   const off = choice === "off";
-  byId("live-help-ask").disabled = byId("web-start").disabled = off || cardsView.asking;
-  if (off) { byId("web-form").hidden = true; cardsView.confirm = null; }
+  byId("live-help-ask").disabled = byId("web-start").disabled = off || cardsView.hidden || cardsView.asking;
+  if (off || cardsView.hidden) clearWeb();
   // With live help off, the cards of this call are not shown either.
   const now = JSON.stringify([off ? [] : list, cardsView.hidden]);
   if (now === cardsView.shown) return;
@@ -402,17 +419,17 @@ function cardNode(card) {
 
 /** One request for this recording; an answer that arrives for an earlier one is dropped. */
 async function cardAction(path, body) {
-  const job = cardsView.job;
+  const { job, revision } = cardsView;
   cardsView.asking = true;
   byId("live-help-ask").disabled = byId("web-start").disabled = true;
   byId("cards-message").textContent = "Writing the card ...";
   try {
     const answer = await api(path, { ...body, job_id: job });
-    if (job !== cardsView.job) return null;
+    if (revision !== cardsView.revision || job !== cardsView.job) return null;
     byId("cards-message").textContent = "";
     return answer; // Hide stays as the user left it
   } catch (error) {
-    if (job === cardsView.job) byId("cards-message").textContent = error.message;
+    if (revision === cardsView.revision && job === cardsView.job) byId("cards-message").textContent = error.message;
     return null;
   } finally {
     cardsView.asking = false;
@@ -425,18 +442,18 @@ function tickedPassages() {
 }
 
 byId("live-help-ask").addEventListener("click", () => cardAction("/api/live-help/ask",
-  { generation: pack.generation, ticked: pack.where === "everything" ? tickedPassages() : [] }));
+  { generation: pack.searching ? pack.generation : null, ticked: pack.where === "everything" ? tickedPassages() : [] }));
 byId("web-start").addEventListener("click", async () => {
-  const job = cardsView.job;
+  const { job, revision } = cardsView;
   try {
     const proposal = await api("/api/live-help/web-words", { job_id: job });
-    if (job !== cardsView.job || (recording.status.live_help?.choice || "off") === "off") return;
+    if (revision !== cardsView.revision || job !== cardsView.job || (recording.status.live_help?.choice || "off") === "off") return;
     byId("web-words").value = proposal.words;
     byId("web-form").hidden = false;
     cardsView.confirm = null;
     byId("cards-message").textContent = proposal.removed ? `${proposal.removed} private words were taken out.` : "";
   } catch (error) {
-    if (job === cardsView.job) byId("cards-message").textContent = error.message;
+    if (revision === cardsView.revision && job === cardsView.job) byId("cards-message").textContent = error.message;
   }
 });
 // A confirmation holds for exactly the words it was given for: any edit drops it.
@@ -457,7 +474,7 @@ byId("web-form").addEventListener("submit", async (event) => {
   byId("web-form").hidden = true;
   byId("web-words").value = "";
 });
-byId("web-cancel").addEventListener("click", () => { byId("web-form").hidden = true; byId("web-words").value = ""; cardsView.confirm = null; });
+byId("web-cancel").addEventListener("click", clearWeb);
 byId("cards-hide").addEventListener("click", () => {
   // Empties the cards at once, for example before sharing the screen.
   cardsView.hidden = !cardsView.hidden;
@@ -522,6 +539,7 @@ function answer() {
 async function followRecorder() {
   for (;;) {
     let broken = false;
+    askForRecording();
     try {
       const response = await fetch("/api/recorder");
       if (response.status === 401) { location.replace("/sign-in"); return; }
@@ -538,6 +556,7 @@ async function followRecorder() {
         answer();
       }
     } catch { broken = true; } // tried again below
+    askForRecording();
     if (broken && RUNNING.includes(recording.status.state)) {
       byId("rec-warning").textContent = "No connection to the program. It may have stopped recording.";
     }
@@ -556,10 +575,7 @@ function showList(data) {
       el("span", { class: "meta", text: `${when(job)} · ` }),
       stateLine(job)))));
   byId("empty").hidden = data.jobs.length > 0;
-  const notices = [];
-  if (!data.transcription_enabled) {
-    notices.push("Transcription is switched off in the configuration file. Recordings are only stored.");
-  }
+  const notices = [`Final transcription is ${data.transcription_enabled ? "on" : "off"}. Live draft text is ${data.live_enabled ? "on" : "off"}.`];
   if (data.damaged.length) {
     notices.push(`${data.damaged.length} recording(s) have a damaged record. "lca status" names them.`);
   }
@@ -582,7 +598,7 @@ function showDetail(job) {
     el("h1", { text: title(job) }),
     el("p", {}, el("span", { class: "meta", text: `${when(job)} · ` }), stateLine(job)),
     message,
-    ...(job.confirmed ? [] : [confirmCard(job, act)]),
+    ...(job.confirmed && !job.held_destination ? [] : [confirmCard(job, act)]),
     playerCard(job),
     ...results(job, act),
     consentCard(job, act),
@@ -597,11 +613,11 @@ function confirmCard(job, act) {
   button.addEventListener("click", act(() => api(`/api/jobs/${job.job_id}/consent`,
     { state: question.answer(), remark: question.remark(), summary: question.summary() })));
   return el("div", { class: "card" }, question.node,
-    el("p", { class: "hint", text: "Until you confirm, this recording is only stored." }), button);
+    el("p", { class: "hint", text: "If settings changed, restart first. Check the destinations before confirming. The recording stays here while you decide." }), button);
 }
 
 function playerCard(job) {
-  if (job.status === "recording" || job.consent === "deleted") return null;
+  if (job.status === "recording" || !job.confirmed) return null;
   return el("audio", { id: "player", controls: true, preload: "metadata",
     src: `/api/jobs/${job.job_id}/audio` });
 }
@@ -637,8 +653,8 @@ function results(job, act) {
 }
 
 function summaryCard(job, act) {
-  const by = job.summaries_by || "the service";
-  const on = job.summary_allowed && job.stages.analysis.status !== "skipped";
+  const by = job.summary_provider || (job.sent ? "the previous service" : job.summaries_by || "the service");
+  const on = job.summary_allowed && job.held_destination !== "analysis" && job.stages.analysis.status !== "skipped";
   const change = (allowed) => act(async () => {
     if (!allowed && job.sent !== null
       && !confirm(`Remove the summary? The text that ${by} already got cannot be taken back.`)) return;
@@ -651,7 +667,7 @@ function summaryCard(job, act) {
     job.sent !== null && el("details", {},
       el("summary", { text: `What ${by} was given` }), el("p", { class: "sent", text: job.sent })),
     on && el("button", { type: "button", text: job.sent === null ? "No summary for this one" : "Remove the summary", on: { click: change(false) } }),
-    !on && job.summaries_by && el("button", { type: "button", text: `Let ${by} write a summary`, on: { click: change(true) } }));
+    !on && job.summaries_by && el("button", { type: "button", text: `Let ${job.summaries_by} write a summary`, on: { click: change(true) } }));
 }
 
 function playFrom(seconds) {
@@ -701,7 +717,7 @@ let shown = "";
 let shownList = false;
 
 /** An answer that is being given on the open recording, which a redraw would erase. */
-const answering = () => Boolean(byId("detail").querySelector("input[type=radio]:checked, .summary-choice:not(:checked)"))
+const answering = () => Boolean(byId("detail").querySelector("input[type=radio]:checked, .summary-choice:checked"))
   || Boolean(byId("confirm-remark")?.value);
 
 async function refresh(force = false) {
@@ -722,9 +738,17 @@ async function refresh(force = false) {
   if (!force && jobId && shown.startsWith(jobId) && answering()) return;
   shown = now;
   setSummariesBy(data.summaries_by);
+  const remote = data.audio_destination !== "local";
+  byId("audio-en").textContent = remote ? `I will send the whole recording to my second computer (${data.audio_destination}) for transcription.` : "";
+  byId("audio-de").textContent = remote ? `Ich sende die ganze Aufnahme zum Abschreiben an meinen zweiten Computer (${data.audio_destination}).` : "";
+  destinationText = (data.audio_destination === "local" ? "" :
+    `The complete recording goes to the second computer (${data.audio_destination}) for transcription. `) +
+    (data.writes_notes ? "A full transcript goes to the configured notes folder. Check the folder in Settings." : "");
+  for (const node of document.querySelectorAll(".destinations")) node.textContent = destinationText;
   byId("overview").hidden = Boolean(jobId);
   byId("detail").hidden = !jobId;
   if (jobId) {
+    if (document.body.matches(".package-on, .package-unknown")) { concealOtherClients(); return; }
     showDetail(data);
   } else {
     byId("detail").replaceChildren(); // also stops its player
@@ -751,15 +775,39 @@ function clearSearch() {
   byId("package-words").value = "";
 }
 
+function concealOtherClients() {
+  byId("player")?.pause();
+  byId("detail").replaceChildren();
+  byId("detail").hidden = true;
+  byId("overview").hidden = false;
+  if (byId("settings").open) byId("settings").close();
+  byId("set-inbox").value = "";
+  byId("settings-file").textContent = "";
+  shown = "";
+}
+
+function unknownPackage() {
+  document.body.classList.add("package-unknown");
+  concealOtherClients();
+  clearSearch();
+  pack.shown = "";
+  byId("package").hidden = true;
+}
+
 async function loadPackage() {
   const asked = ++pack.asked;
   let state;
   try {
     state = await api("/api/live-help");
-  } catch {
+    if (!["settings", "pick", ...OPEN_STAGES].includes(state.stage)) throw new Refused("");
+  } catch (error) {
     if (asked !== pack.asked) return;
-    byId("package").hidden = true; // switched off, or this is not the computer itself
-    document.body.classList.remove("package-unknown", "package-on", "live-help");
+    if ((error.status === 403 && error.message.startsWith("recording and live help are controlled")) || (error.status === 404 && error.message.startsWith("live help is switched off"))) {
+      byId("package").hidden = true;
+      document.body.classList.remove("package-unknown", "package-on", "live-help");
+    } else {
+      unknownPackage();
+    }
     return;
   }
   if (asked !== pack.asked) return; // a newer answer was asked for: this one is out of date
@@ -770,6 +818,8 @@ async function loadPackage() {
   if (state.everything?.stage === "reading") pack.timer = setTimeout(loadPackage, PACKING_MS);
   // Recordings are hidden while a package is open: their names can name other clients.
   document.body.classList.toggle("package-on", OPEN_STAGES.includes(state.stage));
+  if (OPEN_STAGES.includes(state.stage)) concealOtherClients();
+  pack.searching = state.stage === "searching";
   const generation = state.generation ?? null;
   if (generation !== pack.generation) {
     pack.generation = generation; // another package, or none: nothing of the old one stays
@@ -786,6 +836,7 @@ async function loadPackage() {
 }
 
 function packageAction(path, body) {
+  if (path === "/api/live-help/pack") { pack.asked++; unknownPackage(); }
   return api(path, body).then((state) => { pack.shown = ""; byId("package-message").textContent = ""; return state; })
     .catch((error) => { byId("package-message").textContent = error.message; throw error; })
     .finally(() => loadPackage());
@@ -959,6 +1010,7 @@ byId("sign-out").addEventListener("click", async () => {
 });
 window.addEventListener("hashchange", () => { refresh(); scrollTo(0, 0); });
 document.addEventListener("visibilitychange", () => {
+  askForRecording();
   if (document.hidden) {
     // A hidden tab stops asking, so what it shows may be out of date when it comes back,
     // perhaps while the screen is shared: results go now, and the state is asked again
@@ -967,7 +1019,8 @@ document.addEventListener("visibilitychange", () => {
     byId("package-body").replaceChildren();
     byId("package-everything").replaceChildren();
     pack.shown = "";
-    document.body.classList.add("package-unknown");
+    pack.asked++;
+    unknownPackage();
     return;
   }
   refresh();

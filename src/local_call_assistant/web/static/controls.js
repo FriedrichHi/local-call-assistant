@@ -28,11 +28,12 @@
   // ----- ending the program -------------------------------------------------------
 
   async function quit(anyway = false) {
+    const job_id = byId("recording").dataset.job;
     const { status, answer } = await ask("/api/app/quit", { anyway });
     if (status === 200) { showClosed(); return; }
     if (status === 409 && answer.reason === "recording") {
       if (!confirm("A recording is running.\n\nStop and save it, and then close Call Assistant?")) return;
-      const stopped = await ask("/api/recorder/stop", {});
+      const stopped = await ask("/api/recorder/stop", { job_id });
       if (stopped.status !== 200) { alert(stopped.answer.error || "The recording could not be stopped."); return; }
       await saved();
       await quit(anyway);
@@ -105,6 +106,7 @@
     const mine = Object.fromEntries([...touched].filter((name) => name in fields).map((name) => [name, valueOf(name)]));
     known = data;
     const values = { ...data.values, ...mine };
+    byId("set-live-state").textContent = "Live draft text during recording is " + (data.live_enabled ? "on." : "off.");
     byId("set-transcription").checked = values.transcription;
     // What is on this computer says nothing when another computer writes the transcripts.
     const where = (model) => (data.transcription_elsewhere ? ""
@@ -171,6 +173,7 @@
     say("");
     const { status, answer } = await ask("/api/app/settings");
     if (status !== 200) { alert(answer.error || "The settings cannot be shown right now."); return; }
+    if (document.body.matches(".package-on, .package-unknown")) return;
     fill(answer);
     byId("settings").showModal();
   }

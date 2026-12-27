@@ -285,6 +285,8 @@ def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str
         return _held(where, _disk_reason(error))
     except UnicodeDecodeError:
         return _held(where, Held.UNREADABLE)
+    if re.search(r"(?im)^[ \t]*type:[ \t]*call-note[ \t]*\r?$", text):
+        return _held(where, Held.INBOX)
     reading = _check_passages(rule, scope, path, where, text)
     return replace(reading, changed=changed) if reading.passages else reading
 

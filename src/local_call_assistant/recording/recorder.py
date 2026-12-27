@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import secrets
 import shutil
 import threading
 import time
@@ -102,16 +103,20 @@ class Recorder:
         self._alone_since: float | None = None
         self._reopened = False
         self._closed = False
+        self._sequence = secrets.token_hex(16)
         self._live = live  # makes a LiveTranscript for each recording, or None
 
     # ----- commands ------------------------------------------------------
     def devices(self) -> dict[str, list[Device]]:
         return self._backend.devices()
 
-    def start(self, consent: Consent, chosen: dict[str, str]) -> str:
+    def start(self, consent: Consent, chosen: dict[str, str], sequence: str | None = None) -> str:
         if not isinstance(consent, Consent) or not consent.confirmed:
             raise ConsentError("a recording cannot start before consent is confirmed")
         with self._lock:
+            if sequence is not None and sequence != self._sequence:
+                raise RecorderError("the recording changed; answer again")
+            self._sequence = secrets.token_hex(16)
             if self._closed:
                 raise RecorderError("the program is stopping")
             if self._running is not None:
@@ -161,9 +166,9 @@ class Recorder:
                         timeline=Timeline(started), audio=audio, started=started, last_tick=started,
                         last_disk_check=started, heard_at=dict.fromkeys(Timeline.SIDES, started))
 
-    def pause(self) -> None:
+    def pause(self, job_id: str | None = None) -> None:
         with self._lock:
-            running = self._require_running()
+            running = self._require_running(job_id)
             if running.paused_at is not None:
                 return
             now = self._clock()
@@ -171,9 +176,9 @@ class Recorder:
             running.session.pause()
             running.paused_at = now
 
-    def resume(self) -> None:
+    def resume(self, job_id: str | None = None) -> None:
         with self._lock:
-            running = self._require_running()
+            running = self._require_running(job_id)
             if running.paused_at is None:
                 return
             now = self._clock()
@@ -184,10 +189,12 @@ class Recorder:
             running.heard_at = dict.fromkeys(Timeline.SIDES, now)
             running.session.resume()
 
-    def stop(self, reason: str = "") -> None:
+    def stop(self, reason: str = "", *, job_id: str | None = None) -> None:
         """Stop and save. Returns when the recording is saved (or has failed to)."""
         with self._lock:
             running, thread = self._running, self._thread
+            if job_id is not None and (running is None or running.job_id != job_id):
+                raise RecorderError("this recording is no longer running")
             if running is None:
                 return
             if running.stop_reason is None:
@@ -199,10 +206,10 @@ class Recorder:
 
     def stop_job(self, job_id: str) -> None:
         """Stop if this is the recording that is running: its consent was withdrawn."""
-        with self._lock:
-            if self._running is None or self._running.job_id != job_id:
-                return
-        self.stop("Recording stopped: consent was withdrawn.")
+        try:
+            self.stop("Recording stopped: consent was withdrawn.", job_id=job_id)
+        except RecorderError:
+            return  # already ended
 
     def close(self) -> None:
         with self._lock:
@@ -238,12 +245,13 @@ class Recorder:
         with self._lock:
             running = self._running
             if running is None:
-                return {"state": "idle", "message": self._message}
+                return {"state": "idle", "message": self._message, "sequence": self._sequence}
+            self._check_consent(running)
             now = self._clock()
             state = ("saving" if running.stop_reason is not None
                      else "paused" if running.paused_at is not None else "recording")
             return {
-                "state": state, "job_id": running.job_id, "message": self._message,
+                "state": state, "sequence": self._sequence, "job_id": running.job_id, "message": self._message,
                 "seconds": round((running.paused_at or now) - running.started
                                  - running.not_recorded, 1),
                 "level": {side: round(level, 4) for side, level in running.level.items()},
@@ -259,7 +267,8 @@ class Recorder:
         running, and how far its audio has come (seconds since the start)."""
         with self._lock:
             running = self._running
-            live = running.live if running is not None and running.job_id == job_id else None
+            live = (running.live if running and running.job_id == job_id
+                    and self._check_consent(running) else None)
         if live is None:
             return [], 0.0
         return live.recent(seconds)
@@ -280,7 +289,16 @@ class Recorder:
                 running.stop_reason = _explain(error)
         self._save(running)
 
+    def _check_consent(self, running: _Running) -> bool:
+        if self._spool.consent.is_confirmed(running.job_id):
+            return True
+        running.stop_reason = "Recording stopped: consent was withdrawn or cannot be read."
+        _drop_live(running)
+        return False
+
     def _tick(self, running: _Running, now: float) -> None:
+        if not self._check_consent(running):
+            return
         if now - running.last_tick > SLEPT_SECONDS and running.paused_at is None:
             self._skip_sleep(running, now)
         running.last_tick = now
@@ -398,7 +416,7 @@ class Recorder:
         cutoff = self._clock()
         try:
             with self._lock:
-                if running.paused_at is None and not self._spool.consent.is_marked(running.job_id):
+                if running.paused_at is None and self._check_consent(running):
                     self._write_settled(running, cutoff, everything=True)
         except Exception as error:
             logger.warning("the last seconds could not be written: %s", type(error).__name__)
@@ -425,9 +443,13 @@ class Recorder:
             self._on_saved(running.job_id)
 
     # ----- small things ---------------------------------------------------------
-    def _require_running(self) -> _Running:
+    def _require_running(self, job_id: str | None) -> _Running:
         if self._running is None or self._running.stop_reason is not None:
             raise RecorderError("no recording is running")
+        if job_id is not None and self._running.job_id != job_id:
+            raise RecorderError("this recording is no longer running")
+        if not self._check_consent(self._running):
+            raise ConsentError("consent is not confirmed")
         return self._running
 
     @staticmethod

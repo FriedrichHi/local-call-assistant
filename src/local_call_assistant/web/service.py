@@ -20,7 +20,7 @@ from local_call_assistant.consent import (Consent, ConsentState, LiveHelp, clean
 from local_call_assistant.integrations.analysis import sent_path
 from local_call_assistant.integrations.obsidian import existing_note
 from local_call_assistant.models import Manifest, PROCESSABLE_STATUSES, StageStatus
-from local_call_assistant.processing import STAGE_ORDER, Pipeline
+from local_call_assistant.processing import DESTINATION_HELD, STAGE_ORDER, Pipeline
 from local_call_assistant.storage.ingest import AUDIO_EXTENSIONS, ingest_file
 from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.transcription import load_segments
@@ -66,8 +66,12 @@ class Service:
         self.live_help: Desk | None = _desk(config)
         self.cards: dict[str, list[dict[str, Any]]] = {}  # per running recording, newest first
         self._card_busy = threading.Lock()  # one card at a time
-        self._cards_lock = threading.Lock()  # short: cards, the yes, the end of a recording
+        # A package ending and a card being published must be serialized together.
+        self._cards_lock = self.live_help._lock if self.live_help else threading.RLock()
+        if self.live_help:
+            self.live_help.on_drop = self.cards.clear
         self._web_confirm: tuple[str, str, str, str] | None = None  # token, job, revision, words
+        self._help_since: dict[str, float] = {}
         self._names: NameFinder | None = None
         self.call_claude: Callable[[list[str], str, float], str] = claude_cli.run
 
@@ -87,7 +91,10 @@ class Service:
         jobs.sort(key=lambda job: job["started_at"], reverse=True)
         return {"jobs": jobs, "damaged": self.spool.damaged_jobs(),
                 "transcription_enabled": self.config.transcription.enabled,
-                "summaries_by": self.config.summaries_by}
+                "live_enabled": self.config.live.enabled,
+                "audio_destination": self.config.audio_destination,
+                "writes_notes": bool(self.config.obsidian.inbox),
+                "summaries_by": self.config.summary_destination or None}
 
     def job(self, job_id: str) -> dict[str, Any]:
         manifest = self.spool.load(job_id)
@@ -97,7 +104,11 @@ class Service:
         result["remark"] = consent.remark if consent else ""
         result["consent_at"] = consent.at if consent else None
         result["messages"] = manifest.notes
-        result["summaries_by"] = self.config.summaries_by
+        result["summaries_by"] = self.config.summary_destination or None
+        result["audio_destination"] = self.config.audio_destination
+        result["writes_notes"] = bool(self.config.obsidian.inbox)
+        provider = manifest.stage("analysis").outputs.get("provider")
+        result["summary_provider"] = {"claude-cli": "Claude", "hermes": "Hermes"}.get(provider)
         result["summary_allowed"] = consent is not None and consent.summary
         result["segments"], result["analysis"], result["sent"] = [], None, None
         if consent is not None and consent.confirmed:
@@ -129,7 +140,10 @@ class Service:
             return None
 
     def audio(self, job_id: str) -> Path:
-        path = self.spool.path_of(self.spool.load(job_id))
+        manifest = self.spool.load(job_id)
+        if not self.spool.consent.is_confirmed(job_id):
+            raise RequestError("confirm recording consent before playback", 409)
+        path = self.spool.path_of(manifest)
         if not path.is_file():
             raise KeyError(f"unknown job: {job_id}")
         return path
@@ -151,6 +165,8 @@ class Service:
             "name": manifest.source.get("original_name"), "audio_bytes": manifest.audio_bytes,
             "consent": str(consent.state) if consent else None,
             "confirmed": consent is not None and consent.confirmed,
+            "held_destination": self.pipeline.held_destination(manifest) or next(
+                (name for name in STAGE_ORDER if manifest.stage(name).reason == DESTINATION_HELD), None),
             "activity": activity, "stages": stages,
             "problem": self.worker.problem(manifest.job_id),
         }
@@ -162,10 +178,12 @@ class Service:
         status = self.recorder.status()
         job_id = status.get("job_id")
         consent = self.spool.consent.get(job_id) if job_id else None
-        if consent is not None:
+        if consent is not None and consent.confirmed:
             status["live_help"] = {"choice": str(consent.live_help),
                                    "note": consent.live_help_note}
-            status["cards"] = self.cards.get(job_id, [])
+            status["cards"] = self.cards.get(job_id, []) if consent.live_help_allowed else []
+        elif job_id:
+            status["live"] = None
         return status
 
     # ----- live help: cards and web search --------------------------------
@@ -179,19 +197,21 @@ class Service:
         settings = self.config.live_help
         command = claude_cli.isolated_command(self.config.claude, cards.CARD_PROMPT,
                                               settings.card_model)
-        send = self._guarded(job_id, revision, command, settings.card_timeout_seconds)
+        send = self._guarded(job_id, revision, command, settings.card_timeout_seconds, generation)
         return self._card(job_id, revision, lambda: cards.ask_card(
-            lines, found, self._name_finder(), send, held))
+            lines, found, self._name_finder(), send, held), generation)
 
     def live_help_web_words(self, job_id: str) -> dict[str, Any]:
         """Search words proposed from the last question, on this computer, without Claude."""
-        self.live_help_allowed(job_id)
-        lines, heard = self._recorder().recent_lines(job_id, cards.ASK_SECONDS)
+        revision = self.live_help_allowed(job_id)
+        lines, heard = self._allowed_lines(job_id)
         private = self._private_words()
         try:
             words, removed = cards.propose_words(lines, heard, self._name_finder(), private)
         except DeidentifyError:
             raise RequestError("no proposal: names could not be taken out reliably", 500) from None
+        if revision != self.live_help_allowed(job_id):
+            raise RequestError("live help changed", 409)
         return {"words": words, "removed": removed}
 
     def live_help_web(self, job_id: str, words: str, confirm: str = "") -> dict[str, Any]:
@@ -205,6 +225,8 @@ class Service:
             raise RequestError("nothing was sent: names could not be taken out reliably", 500) from None
         if flagged:
             with self._cards_lock:
+                if not self._still_allowed(job_id, revision, None):
+                    raise RequestError("live help changed", 409)
                 pending, self._web_confirm = self._web_confirm, None
                 if not (confirm and pending is not None
                         and secrets.compare_digest(confirm, pending[0])
@@ -219,25 +241,26 @@ class Service:
         return self._card(job_id, revision, lambda: cards.web_card(normalized, send))
 
     def _guarded(self, job_id: str, revision: str, command: list[str],
-                 timeout: float) -> Callable[[str], str]:
+                 timeout: float, generation: int | None = None) -> Callable[[str], str]:
         """The call to Claude, which checks once more, right before anything leaves, that the
         call still runs and the same yes holds: cleaning takes seconds, and the user may have
         pressed Off or Stop meanwhile. Stop never waits for Claude."""
         def send(message: str) -> str:
             with self._cards_lock:
-                allowed = self._still_allowed(job_id, revision)
+                allowed = self._still_allowed(job_id, revision, generation)
             if not allowed:
                 raise _Withdrawn()
             return self.call_claude(command, message, timeout)
         return send
 
-    def _card(self, job_id: str, revision: str, make: Callable[[], cards.Card]) -> dict[str, Any]:
+    def _card(self, job_id: str, revision: str, make: Callable[[], cards.Card],
+              generation: int | None = None) -> dict[str, Any]:
         if not self._card_busy.acquire(blocking=False):
             raise RequestError("a card is being written; wait for it", 409)
         try:
             card = make()
         except _Withdrawn:
-            raise RequestError("nothing was sent: the call ended or live help was switched off",
+            raise RequestError("nothing was sent: the call or package ended or live help was switched off",
                                409) from None
         except DeidentifyError:
             raise RequestError("nothing was sent: names could not be taken out reliably", 500) from None
@@ -247,7 +270,7 @@ class Service:
             self._card_busy.release()
         shown = card.shown()
         with self._cards_lock:  # the same lock as the end of the recording: never one after it
-            if not self._still_allowed(job_id, revision):
+            if not self._still_allowed(job_id, revision, generation):
                 raise RequestError("the card came too late: the call ended or live help changed",
                                    409)
             self.cards.setdefault(job_id, []).insert(0, shown)
@@ -258,12 +281,19 @@ class Service:
         """After every recording, saved or not: its cards and the package end with it."""
         with self._cards_lock:
             self.cards.pop(job_id, None)
+            self._help_since.pop(job_id, None)
             self._web_confirm = None
         if self.live_help is not None:
             self.live_help.dispose("The package ended with the recording. Nothing of it is kept.")
 
+    def _allowed_lines(self, job_id: str) -> tuple[list[Any], float]:
+        with self._cards_lock:
+            lines, heard = self._recorder().recent_lines(job_id, cards.ASK_SECONDS)
+            boundary = self._help_since.get(job_id, 0.0)
+        return [line for line in lines if line.start >= boundary], heard
+
     def _recent(self, job_id: str) -> list[Any]:
-        lines, _ = self._recorder().recent_lines(job_id, cards.ASK_SECONDS)
+        lines, _ = self._allowed_lines(job_id)
         if not lines:
             raise RequestError("there is no live text from the last minute and a half; it needs "
                                "[live] switched on", 409)
@@ -291,13 +321,13 @@ class Service:
 
     def start_recording(self, state: str, remark: str, summary: bool,
                         chosen: dict[str, str], live_help: str = "off",
-                        live_help_note: str = "") -> str:
+                        live_help_note: str = "", sequence: str = "") -> str:
         consent = self._confirmation(state, remark, summary)
         choice = _live_help_choice(live_help)
         if choice is not LiveHelp.OFF:
             consent = replace(consent, live_help=choice, live_help_at=consent.at,
                               live_help_note=clean_remark(live_help_note))
-        return self._recorder().start(consent, chosen)
+        return self._recorder().start(consent, chosen, sequence)
 
     def set_live_help(self, job_id: str, choice: str, note: str) -> dict[str, Any]:
         """One tap during the call: live help for the recording the page shows, with a note."""
@@ -305,6 +335,11 @@ class Service:
         with self._cards_lock:  # a card on its way checks against this before it is sent
             changed = self.spool.consent.set_live_help(job_id, _live_help_choice(choice), note)
             self._web_confirm = None
+            self.cards.pop(job_id, None)
+            # Status rounds to tenths. Round the permission boundary up, including
+            # unsettled audio still waiting to reach the draft.
+            seconds = self._recorder().status().get("seconds")
+            self._help_since[job_id] = seconds + 0.1 if seconds is not None else 0.0
         return {"choice": str(changed.live_help), "note": changed.live_help_note}
 
     def running_job(self) -> str | None:
@@ -329,10 +364,11 @@ class Service:
                                "panel first", 409)
         return consent.live_help_at
 
-    def _still_allowed(self, job_id: str, revision: str) -> bool:
+    def _still_allowed(self, job_id: str, revision: str, generation: int | None) -> bool:
         """The same recording runs and the same yes holds: switched off and on again is not it."""
         consent = self.spool.consent.get(job_id)
-        return (self.running_job() == job_id and consent is not None
+        return ((generation is None or self._desk().current(generation))
+                and self.running_job() == job_id and consent is not None
                 and consent.live_help_allowed and consent.live_help_at == revision)
 
     def _recorder(self) -> Recorder:
@@ -340,14 +376,14 @@ class Service:
             raise RequestError(self.no_recorder_reason, 409)
         return self.recorder
 
-    def pause_recording(self) -> None:
-        self._recorder().pause()
+    def pause_recording(self, job_id: str) -> None:
+        self._recorder().pause(job_id=job_id)
 
-    def resume_recording(self) -> None:
-        self._recorder().resume()
+    def resume_recording(self, job_id: str) -> None:
+        self._recorder().resume(job_id=job_id)
 
-    def stop_recording(self) -> None:
-        self._recorder().stop()
+    def stop_recording(self, job_id: str) -> None:
+        self._recorder().stop(job_id=job_id)
 
     def recording_saved(self, job_id: str) -> None:
         # Cards and the package end in recording_ended, which runs after every recording.
@@ -408,7 +444,7 @@ class Service:
             if analysis is not None and analysis.status is StageStatus.RUNNING:
                 self.worker.stop_job(job_id)
                 self.pipeline.recover_stages()
-        finished = self.spool.set_summary(job_id, allowed)
+        finished = self.spool.set_summary(job_id, allowed, self.config.summary_recipient)
         self._process_if_allowed(job_id)
         return {"finished": finished}
 
@@ -436,7 +472,7 @@ class Service:
 
     def _confirmation(self, state: str, remark: str, summary: bool) -> Consent:
         try:
-            return confirmed_now(ConsentState(state), remark, summary=summary)
+            return confirmed_now(ConsentState(state), remark, summary=summary, config=self.config)
         except ValueError:
             raise RequestError("say whether everyone agreed, or only you can be heard") from None
 
@@ -500,7 +536,7 @@ def _desk(config: Config) -> Desk | None:
         tickets = plane_tickets(settings.plane_origin, settings.plane_workspace,
                                 settings.plane_key_env, settings.plane_comments,
                                 settings.plane_projects)
-    return Desk(settings.rule_file, tickets)
+    return Desk(settings.rule_file, tickets, inbox=config.obsidian.inbox)
 
 
 def live_help(service: Service, action: str, *args: Any) -> dict[str, Any]:

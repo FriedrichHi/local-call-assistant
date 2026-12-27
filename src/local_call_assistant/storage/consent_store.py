@@ -47,12 +47,6 @@ class ConsentStore:
         consent = self.get(job_id)
         return consent is not None and consent.confirmed
 
-    def is_marked(self, job_id: str) -> bool:
-        """Whether consent was taken back. An unreadable file does not say that, so it
-        blocks processing but does not cut off a recording that is running."""
-        consent = self.get(job_id)
-        return consent is not None and not consent.confirmed
-
     def job_ids(self) -> list[str]:
         return [p.stem for p in sorted(self.directory.glob("*.json")) if JOB_ID.fullmatch(p.stem)]
 
@@ -66,7 +60,7 @@ class ConsentStore:
         """
         if not consent.confirmed:
             raise ConsentError(f"{consent.state} is not a confirmation")
-        with self._locked(job_id):
+        with self.locked(job_id):
             current = self.get(job_id)
             if current is not None and current.state is ConsentState.DELETED:
                 raise ConsentError(f"job {job_id} was deleted")
@@ -76,23 +70,24 @@ class ConsentStore:
             self._write(job_id, consent)
 
     def withdraw(self, job_id: str, remark: str = "") -> None:
-        with self._locked(job_id):
+        with self.locked(job_id):
             current = self.get(job_id)
             if current is not None and current.state is ConsentState.DELETED:
                 return  # the stronger mark stays
             self._write(job_id, Consent(ConsentState.WITHDRAWN, utc_now(), clean_remark(remark)))
 
-    def set_summary(self, job_id: str, allowed: bool) -> None:
+    def set_summary(self, job_id: str, allowed: bool, destination: str = "") -> None:
         """Change only whether this recording may be summarised."""
-        with self._locked(job_id):
+        with self.locked(job_id):
             current = self.get(job_id)
             if current is None or not current.confirmed:
                 raise ConsentError("consent is not confirmed")
-            self._write(job_id, replace(current, summary=allowed))
+            self._write(job_id, replace(current, summary=allowed,
+                                        summary_destination=destination if allowed else ""))
 
     def set_live_help(self, job_id: str, choice: LiveHelp, note: str = "") -> Consent:
         """Change only the live-help answer of this recording, with the time and a note."""
-        with self._locked(job_id):
+        with self.locked(job_id):
             current = self.get(job_id)
             if current is None or not current.confirmed:
                 raise ConsentError("consent is not confirmed")
@@ -103,7 +98,7 @@ class ConsentStore:
             return changed
 
     def mark_deleted(self, job_id: str, audio_sha256: tuple[str, ...]) -> None:
-        with self._locked(job_id):
+        with self.locked(job_id):
             current = self.get(job_id)
             if current is not None and current.state is ConsentState.DELETED:
                 audio_sha256 = tuple(dict.fromkeys(current.audio_sha256 + audio_sha256))
@@ -122,7 +117,7 @@ class ConsentStore:
         atomic_write_text(self.path(job_id), json.dumps(consent.to_dict(), indent=2) + "\n")
 
     @contextmanager
-    def _locked(self, job_id: str) -> Iterator[None]:
+    def locked(self, job_id: str) -> Iterator[None]:
         """Serialises changes to one job's consent, so a deletion cannot be overwritten.
 
         Separate from the job lock, which a worker may hold for an hour.

@@ -190,13 +190,13 @@ class RecordingSpool:
         self.consent.withdraw(job_id, remark)
         return self._clean_up(job_id)
 
-    def set_summary(self, job_id: str, allowed: bool) -> bool:
+    def set_summary(self, job_id: str, allowed: bool, destination: str = "") -> bool:
         """Allow or forbid a summary of one recording.
 
         Returns whether nothing of a forbidden one is left and none is being written.
         """
         self._require_job(job_id)
-        self.consent.set_summary(job_id, allowed)
+        self.consent.set_summary(job_id, allowed, destination)
         if allowed:
             self._summary_again(job_id)
             return True
@@ -279,7 +279,7 @@ class RecordingSpool:
         recording = self._open.get(job_id)
         if recording is None:
             raise ValueError("recording is not recording")
-        if recording.sync_is_due() and self.consent.is_marked(job_id):
+        if not self.consent.is_confirmed(job_id):
             raise ConsentError("consent was withdrawn; the recording has to stop")
         if data:
             recording.write(data)

@@ -644,3 +644,19 @@ def test_replay_waits_for_the_last_few_samples_too() -> None:
     clock, tail = FakeClock(), Tail()
     status = _settle(tail, _Watch(clock, 0.0), True, clock.sleep, settle_seconds=10)
     assert status["caught_up"] and tail.looks == 4 and not status["problem"]
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_replay_checks_consent_before_reading(spool, recorded, external, tmp_path, monkeypatch):
+    from local_call_assistant import cli
+    from local_call_assistant.live_help import replay, transcript
+    path = tmp_path / "outside.wav" if external else spool.path_of(recorded)
+    spool.consent.withdraw(recorded.job_id)
+    from types import SimpleNamespace
+    monkeypatch.setattr(transcript, "whisper_transcriber",
+                        lambda *args: SimpleNamespace(prepare=lambda: pytest.fail("loaded before consent")))
+    monkeypatch.setattr(replay, "read_recording", lambda path: pytest.fail("read before consent"))
+    args = ["--home", str(spool.root), "replay-live", str(path)]
+    assert cli.main(args) == 2
+    if not external:
+        assert cli.main([*args, "--consent-confirmed"]) == 2

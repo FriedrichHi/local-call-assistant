@@ -36,3 +36,5 @@ body.package-unknown #recordings, body.package-unknown #detail, body.package-unk
 .found { padding-left: 1.2rem; }
 .found li { margin: .7rem 0; }
 .found p { margin: .2rem 0; white-space: pre-wrap; }
+body.package-on #app-settings, body.package-unknown #app-settings,
+body.package-on #settings, body.package-unknown #settings { display: none !important; }

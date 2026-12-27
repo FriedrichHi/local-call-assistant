@@ -17,6 +17,11 @@ Ask before you press Record, and again when someone joins later:
 > Ich würde das Gespräch gern für meine Notizen aufnehmen. Die Aufnahme bleibt bei
 > mir. Sind alle einverstanden?
 
+For remote transcription, name the second computer before asking for agreement.
+For example, “I will send the whole recording to my second computer for transcription.”
+In German, “Ich sende die ganze Aufnahme zum Abschreiben an meinen zweiten Computer.”
+Mention any shared notes folder too.
+
 If a service writes summaries for you (see [summaries](summaries.md)), say that too:
 
 > An AI service gets the text of our conversation to write me a summary. My computer takes
@@ -42,6 +47,13 @@ lca consent <job> --only-me
 lca ingest --everyone-agreed "<file>"     # one file at a time, on purpose
 ```
 
+Add `--summary` only with separate permission. With remote transcription configured,
+add `--send-audio-to HOST` using the configured SSH name. Check all destinations first.
+The recording keeps its permissions for that host, summary service and notes folder.
+Missing or different destinations hold the affected work. Restart after changing settings,
+then confirm again on the recording page or with `lca consent`. A transfer already
+under way cannot be recalled.
+
 The answer, its time and the remark are kept in `consent/<job>.json` in the
 runtime folder, and shown in the draft note. If that file is missing or cannot be
 read, consent counts as not confirmed.
@@ -55,8 +67,9 @@ lca delete <job> --yes
 
 **Withdrawn** stops a running recording within a second or two, stops further
 processing, and removes the transcript and analysis. The audio is held. If it was
-a mistake, confirm again and the recording is processed from the start. You can still play
-a recording that is held; it is only not processed.
+a mistake, confirm again and the recording is processed from the start. Without recording
+consent, the page blocks playback and the command line blocks transcription replay.
+A hold on a transfer alone still allows local playback with recording consent.
 
 **Delete** also removes the audio, for good. What remains is a marker with the
 job ID, the time and the checksum of the audio, so that the same file is not
@@ -82,29 +95,27 @@ Neither can undo everything:
 
 ## What leaves this machine
 
-Nothing about your calls, unless you switch it on:
+By default your call stays local. Downloads and updates can still contact other computers.
 
-- **`[claude]` or `[hermes]`** sends the text right after the transcription, for recordings you
-  allowed it for. Surnames and contact details are taken out first, but some can be missed
-  ([summaries](summaries.md)).
-- **`[live_help]`** sends something only in a call for which you have said that everyone agreed to
-  live help, and only when you press a button. **Ask** sends the last 90 seconds of the live text
-  and up to five passages from the notes you packed, after the same filter; a client's passages only
-  if you allowed that for the client. **Web** sends the search words you see and confirm, nothing
-  else. If you set up Plane, packing a project fetches its tickets with your key; nothing about the
-  call goes there. What live help reads and never reads: [the rule](live-help-rule.md).
-- **`[homeserver]`** sends the whole recording file to a machine of yours, with everything in it,
-  also a picture track of a video file, and its checksum.
-- **The page on your phone** ([phone](phone.md)) shows the recordings with their file names, your
-  remarks, the transcripts and the summaries to every device that you signed in.
+| Destination or feature | What can leave and when |
+|---|---|
+| Claude summaries | With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery. |
+| Hermes summaries | On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text. |
+| Ask | With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings. |
+| Web | Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website. |
+| Claude usage data | Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC. |
+| Second computer | With remote transcription enabled and approved, SSH carries the complete audio or video file, checksum, model, language and processing options to the configured host. |
+| Plane | Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text. |
+| Cloud storage | Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw. |
+| Signed-in devices | Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete. |
+| Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, preview, Ask, Web suggestions and searches can fetch the name model, even before search confirmation. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
+| Windows setup and updates | Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP. |
+| Microsoft | The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too. |
+| Optional scripts | Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models. |
 
-See [architecture](architecture.md#privacy).
-
-There is one more connection, without any content of a call: the models come from
-huggingface.co. Before each transcription the program asks there whether its speech model is
-current, and downloads what is missing or new. The model that finds names is downloaded once and
-not asked about again. Like every website, that one sees your internet address. Once the models
-are there, setting the environment variable `HF_HUB_OFFLINE=1` stops this.
+Keep summaries off to [preview the text](summaries.md#read-it-before-it-is-sent).
+After installing the models, set `HF_HUB_OFFLINE=1` to prevent Hub checks and downloads.
+A model request reveals your internet address. It carries no call content.
 
 **Usage data of the programs it uses**
 

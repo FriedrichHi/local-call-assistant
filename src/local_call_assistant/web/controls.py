@@ -202,7 +202,7 @@ class Controls:
                 # else by now, with nothing left to write.
                 if not changes and not self._runs_on_older(now):
                     return {"restart": None}
-                if self.desktop:  # it starts itself again, which would end what is running
+                if self.desktop or self.busy() == RECORDING:
                     self._may_interrupt(
                         anyway, "A recording is running. Stop and save it first, then change "
                         "the settings.", "A transcript or summary is being written. Saving "
