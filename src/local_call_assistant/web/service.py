@@ -526,7 +526,8 @@ def _set_recorded_time(path: Path, seconds: float) -> None:
 LIVE_HELP_OFF = "live help is switched off; see [live_help] in config.toml"
 LIVE_TEXT_OFF = "this needs the live text; switch on [live] in config.toml"
 NO_LIVE_TEXT = ("there is no live text yet. Only what is said after your latest yes counts, and only "
-                "the last minute and a half; wait for the next sentences and press again")
+                "the last minute and a half; wait for the next sentences and press again. "
+                "If no live text appears at all, look for a warning in the recording panel")
 
 
 def _desk(config: Config) -> Desk | None:

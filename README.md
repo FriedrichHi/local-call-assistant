@@ -161,7 +161,7 @@ filter misses details: in 220 invented everyday calls that nobody working on the
 103 of 334 surnames and contact details got through, among them 43 of 139 surnames
 ([measured](docs/privacy-bench.md) on 27 December 2026). A real call can be better or worse. To
 read the text **before** it is sent, leave the summary off at first:
-[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, nothing is sent.
+[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, no text is sent for a summary.
 
 The program doesn't encrypt its files. Use disk encryption.
 

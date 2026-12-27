@@ -258,6 +258,11 @@ example now hides the surname. Several other invented cases still fail.
 - In “O meu nome é Ana da Contabilidade. A Contabilidade vai ligar.” the model can
   turn the department into Ana. Restoration does not undo that change. Literal
   placeholder text can also be restored to the wrong value.
+- Seven review rounds also found details that `main` and this version let through, while a
+  version in between caught them. That version changed the meaning of too many ordinary
+  sentences. Phone numbers: “Liga para 912 345 um 23.” and “Du erreichst mich unter null acht
+  neun 55 12 am frühen Abend.” Surnames: “Der Nachname ist weiß.”, “The last name is baker.”,
+  “Please address it care of Banks.” and “o meu nome é ana de moura.”
 - A synthetic input with 1,000 different mixed spoken and written numbers still
   triggers a refusal with an empty name finder. The summary is held.
 

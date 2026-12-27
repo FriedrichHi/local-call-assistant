@@ -21,6 +21,7 @@ from conftest import FakeTranscriber
 from local_call_assistant.capture import Device
 from local_call_assistant.cli import build_pipeline, main
 from local_call_assistant.config import ClaudeConfig, Config, TranscriptionConfig, load_config
+from local_call_assistant.consent import ConsentState, confirmed_now
 from local_call_assistant.models import Manifest, StageStatus
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool
@@ -798,6 +799,9 @@ def test_terminating_the_page_stops_its_work_and_leaves_it_resumable(
     (spool.root / "config.toml").write_text(
         f'[page]\nport = {port}\n[transcription]\nenabled = true\n[homeserver]\nenabled = true\n'
         f'host = "somewhere"\nssh_command = "{ssh}"\nremote_command = "/opt/lca"\n')
+    # Without a yes for this second computer the recording would be held.
+    spool.consent.confirm(recorded.job_id, confirmed_now(ConsentState.ONLY_ME,
+                                                         config=load_config(spool.root)))
     running = subprocess.Popen([sys.executable, "-m", "local_call_assistant", "--home",
                                 str(spool.root), "serve", "--no-browser"], stdout=subprocess.DEVNULL)
     try:
