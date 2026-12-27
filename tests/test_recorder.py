@@ -83,8 +83,9 @@ class Desk:
         self.backend = FakeBackend()
         self.saved: list[str] = []
         self.shown: list[int] = []
+        self.ended: list[str] = []
         self.recorder = Recorder(self.spool, self.backend, self.saved.append,
-                                 lambda: self.shown.append(1))
+                                 lambda: self.shown.append(1), on_ended=self.ended.append)
         self.page = self.recorder.visible()
         self.page.__enter__()
 
@@ -262,6 +263,7 @@ def test_a_disk_error_keeps_the_recording_for_recovery(
     message = desk.wait("idle")["message"]
     assert "could not be finished" in message and "No space left" in message
     assert desk.saved == []
+    assert desk.ended == [job_id]  # the end of the call is handled even when saving fails
     monkeypatch.undo()
     [recovered] = RecordingSpool(desk.spool.root).recover_incomplete()
     assert recovered.job_id == job_id and recovered.audio_bytes > 0
@@ -524,3 +526,22 @@ def test_windows_problems_close_everything_and_are_explained(wasapi) -> None:
         wasapi.open({}, print)
     assert all(library.ended for library in FakeLibrary.instances)
     assert all(s.closed for library in FakeLibrary.instances for s in library.streams)
+
+
+def test_a_failing_end_of_call_handler_never_stops_the_saving(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+
+    def broken(job_id: str) -> None:
+        raise RuntimeError("broken")
+
+    desk.recorder._on_ended = broken
+    try:
+        job_id = desk.recorder.start(AGREED, {})
+        time.sleep(0.3)
+        desk.recorder.stop()
+        desk.wait("idle")
+        assert desk.saved == [job_id]
+    finally:
+        desk.recorder.close()
+        for capture in desk.backend.captures:
+            capture.close()

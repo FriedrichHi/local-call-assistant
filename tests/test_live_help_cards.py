@@ -1,0 +1,499 @@
+"""Live help's consent choice, Ask cards and the web search. Claude is a fake here: nothing is
+sent anywhere. Everything is invented (the Nordlicht package of test_live_help_package.py)."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from local_call_assistant.cli import build_pipeline
+from local_call_assistant.config import Config, LiveHelpConfig, _from_dict
+from local_call_assistant.consent import Consent, ConsentError, ConsentState, LiveHelp, confirmed_now
+from local_call_assistant.live_help import cards
+from local_call_assistant.live_help.package import Found
+from local_call_assistant.live_help.search import Hit
+from local_call_assistant.live_help.transcript import Line
+from local_call_assistant.privacy.deidentify import DeidentifyError
+from local_call_assistant.web.service import RequestError, Service
+from local_call_assistant.web.worker import Worker
+from test_live_help_desk import SETTINGS, _tickets
+from test_live_help_package import PAGES
+
+JOB = "a" * 32
+
+
+def no_names(lines):
+    return [[] for _ in lines]
+
+
+def names_of(*names):
+    def find(lines):
+        return [[(m.start(), m.end()) for name in names for m in re.finditer(re.escape(name), line)]
+                for line in lines]
+    return find
+
+
+# ----- the consent choice ---------------------------------------------------------------
+
+def test_the_live_help_answer_is_kept_with_the_consent_and_reads_off_when_unknown() -> None:
+    consent = Consent(ConsentState.EVERYONE_AGREED, "t", live_help=LiveHelp.ALREADY,
+                      live_help_note="by email", live_help_at="t2")
+    again = Consent.from_dict(json.loads(json.dumps(consent.to_dict())))
+    assert again == consent and again.live_help_allowed
+    for odd in ("on", "ALREADY", None, 1, "yes"):
+        assert Consent.from_dict({**consent.to_dict(), "live_help": odd}).live_help is LiveHelp.OFF
+    old = {"state": "everyone-agreed", "at": "t"}  # a consent file from before live help
+    assert Consent.from_dict(old).live_help is LiveHelp.OFF
+    withdrawn = Consent(ConsentState.WITHDRAWN, "t", live_help=LiveHelp.ASKED)
+    assert not withdrawn.live_help_allowed
+    assert not confirmed_now(ConsentState.ONLY_ME).live_help_allowed  # off for every new call
+
+
+@pytest.fixture
+def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from local_call_assistant.integrations import claude_cli
+    monkeypatch.setattr(claude_cli, "resolve_executable", lambda name: "/opt/claude")
+    root = tmp_path / "nordlicht"
+    for relative, text in PAGES.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    for name in ("kellerhof", "own", "loose"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "own" / "habits.md").write_text("# How I run calls\n\nAgenda first, then questions.")
+    settings = tmp_path / "live-help.toml"
+    allowed = SETTINGS.replace('names = ["Nordlicht", "Nordlicht Reisen"]',
+                               'names = ["Nordlicht", "Nordlicht Reisen"]\nsend = true')
+    settings.write_text(allowed.format(root=root.as_posix(),
+                                        other=(tmp_path / "kellerhof").as_posix(),
+                                        own=(tmp_path / "own").as_posix(),
+                                        loose=(tmp_path / "loose").as_posix()))
+    runtime = tmp_path / "runtime"
+    config = Config(runtime_root=runtime, live_help=LiveHelpConfig(enabled=True, rule_file=settings))
+    made = Service(config, build_pipeline(config), Worker(runtime))
+    made.live_help.tickets = _tickets
+    made.live_help._run = lambda work: work()
+    made.live_help._later = lambda seconds, work: (lambda: None)
+    made._names = no_names
+    lines = [Line("computer", 1.0, 4.0, "Hallo, hier ist Lena von Nordlicht."),
+             Line("microphone", 4.0, 7.0, "Hallo Lena, schön dich zu hören."),
+             Line("computer", 7.0, 12.0, "Wann kommen eigentlich die Fotos für die Lofoten-Seite?")]
+    recorder = SimpleNamespace(state="recording", lines=lines, started=[],
+                               status=lambda: {"state": recorder.state, "job_id": JOB},
+                               recent_lines=lambda job_id, seconds: (list(recorder.lines), 12.0),
+                               start=lambda consent, chosen: recorder.started.append(consent) or JOB)
+    made.recorder = recorder
+    made.spool.consent.confirm(JOB, confirmed_now(ConsentState.EVERYONE_AGREED))
+    sent = []
+
+    def call(command, message, timeout):
+        sent.append((command, message))
+        return made.answer(command, message) if callable(made.answer) else made.answer
+
+    made.call_claude = call
+    made.answer = json.dumps({"asked": "Wann kommen die Fotos?", "points": [
+        {"text": "Lena schickt 40 Fotos bis Ende Januar.", "sources": [1]}]})
+    return SimpleNamespace(service=made, sent=sent, recorder=recorder, tmp=tmp_path)
+
+
+def _start_package(s, sources=("pkg",)) -> int:
+    desk = s.service.live_help
+    generation = desk.pack("nordlicht", list(sources), desk.state()["generation"])["generation"]
+    desk.start(generation, [])
+    return generation
+
+
+def test_live_help_is_off_until_a_yes_and_one_tap_changes_it(service) -> None:
+    s = service.service
+    with pytest.raises(RequestError, match="live help is off"):
+        s.live_help_ask(JOB, None, [])
+    assert service.sent == []
+    answer = s.set_live_help(JOB, "already", "  by email   on 20 Dec ")
+    assert answer == {"choice": "already", "note": "by email on 20 Dec"}
+    stored = s.spool.consent.get(JOB)
+    assert stored.live_help is LiveHelp.ALREADY and stored.live_help_at
+    assert s.recorder_status()["live_help"] == answer
+    assert s.set_live_help(JOB, "off", "kept?") == {"choice": "off", "note": ""}
+    with pytest.raises(RequestError):
+        s.set_live_help(JOB, "maybe", "")
+    service.recorder.state = "idle"
+    with pytest.raises(RequestError, match="running"):
+        s.set_live_help(JOB, "asked", "")
+
+
+def test_a_withdrawn_recording_cannot_get_live_help(service) -> None:
+    s = service.service
+    s.spool.consent.withdraw(JOB)
+    with pytest.raises(ConsentError):
+        s.set_live_help(JOB, "already", "")
+
+
+def test_the_answer_can_come_with_the_start_of_the_recording(service) -> None:
+    s, recorder = service.service, service.recorder
+    s.start_recording("everyone-agreed", "", False, {}, "already", "said before the call")
+    s.start_recording("only-me", "", False, {})
+    first, second = recorder.started
+    assert (first.live_help, first.live_help_note) == (LiveHelp.ALREADY, "said before the call")
+    assert first.live_help_at == first.at
+    assert second.live_help is LiveHelp.OFF
+    with pytest.raises(RequestError):
+        s.start_recording("only-me", "", False, {}, "sure", "")
+
+
+# ----- Ask ------------------------------------------------------------------------------
+
+def test_ask_sends_the_call_and_the_package_passages_with_no_tool(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    generation = _start_package(service)
+    card = s.live_help_ask(JOB, generation, [])
+    (command, message), = service.sent
+    assert command[command.index("--tools") + 1] == "" and "--allowedTools" not in command
+    assert command[command.index("--model") + 1] == "sonnet"
+    assert "Them: Wann kommen eigentlich die Fotos" in message and "You: Hallo Lena" in message
+    assert "[1] Call 17. Dezember" in message and "Fotos kommen von Lena" in message
+    assert card["points"][0]["sources"][0]["where"] == "project/meeting-2026-12-17.md"
+    assert s.recorder_status()["cards"][0] == card
+
+
+def test_ask_without_a_package_writes_from_the_call_alone(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "already", "")
+    s.live_help_ask(JOB, None, [])
+    assert "(none)" in service.sent[0][1]
+
+
+def test_passages_of_a_client_who_does_not_allow_it_are_never_sent(service) -> None:
+    s = service.service
+    text = service.tmp.joinpath("live-help.toml").read_text()
+    service.tmp.joinpath("live-help.toml").write_text(text.replace("send = true\n", ""))
+    s.set_live_help(JOB, "asked", "")
+    generation = _start_package(service)
+    card = s.live_help_ask(JOB, generation, [])
+    # Without send = true a client's passages stay here: the default is no (rule.Client.send).
+    assert "Fotos kommen von Lena" not in service.sent[0][1] and card["held"] >= 1
+
+
+def test_ticked_passages_from_everything_are_what_ask_sends(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    generation = _start_package(service)
+    desk = s.live_help
+    desk.everything(generation)
+    found = desk.search(generation, "Agenda questions", everything=True)["found"]
+    habits = found[0]
+    s.live_help_ask(JOB, generation, [(habits["document"], habits["passage"])])
+    message = service.sent[0][1]
+    assert "[1] How I run calls" in message and "Agenda first" in message
+    assert "Fotos kommen" not in message  # not the package's own best passages
+
+
+def test_invented_citations_are_dropped_and_points_without_one_say_so() -> None:
+    document = SimpleNamespace(id="d1", source_id="pkg", where="a.md", title="A", changed="2026-12-01")
+    found = [Found(document, Hit("d1", 1, "Text"), "pkg")]
+    answer = json.dumps({"asked": "Q", "points": [
+        {"text": "one", "sources": [1, 7, "1", True, 0]}, {"text": "two", "sources": []},
+        {"text": "three"}, "odd", {"sources": [1]}]})
+    asked, points = cards.parse_card(answer, found)
+    assert asked == "Q" and [p["text"] for p in points] == ["one", "two", "three"]
+    assert [len(p["sources"]) for p in points] == [1, 0, 0]
+    assert [p["no_source"] for p in points] == [False, True, True]
+    assert points[0]["sources"][0] == {"source": "pkg", "where": "a.md", "title": "A",
+                                       "changed": "2026-12-01", "passage": 1}
+    _, plain = cards.parse_card("Just some prose.", found)
+    assert plain == [{"text": "Just some prose.", "sources": [], "no_source": True}]
+
+
+def test_surnames_leave_as_placeholders_and_come_back_on_screen() -> None:
+    lines = [Line("computer", 0.0, 3.0, "Hier ist Lena Okonkwo, wann kommen die Fotos?")]
+    seen = []
+
+    def call(message):
+        seen.append(message)
+        label = re.search(r"\[[A-Za-z]+ \d+\]", message).group()
+        return json.dumps({"asked": f"{label} fragt nach Fotos", "points": []})
+
+    card = cards.ask_card(lines, [], names_of("Okonkwo"), call)
+    assert "Okonkwo" not in seen[0]
+    assert "Okonkwo" in card.asked
+
+
+def test_nothing_is_sent_when_names_cannot_be_taken_out(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+
+    def broken(lines):
+        raise DeidentifyError("model missing")
+
+    s._names = broken
+    with pytest.raises(RequestError, match="nothing was sent"):
+        s.live_help_ask(JOB, None, [])
+    assert service.sent == []
+
+
+def test_a_late_card_is_thrown_away(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+
+    def stop_meanwhile(command, message):
+        service.recorder.state = "idle"  # the call ended while Claude was writing
+        return json.dumps({"asked": "Q", "points": []})
+
+    s.answer = stop_meanwhile
+    with pytest.raises(RequestError, match="too late"):
+        s.live_help_ask(JOB, None, [])
+    assert s.cards == {}
+
+
+def test_a_card_after_live_help_was_switched_off_is_thrown_away(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+
+    def switch_off_meanwhile(command, message):
+        s.spool.consent.set_live_help(JOB, LiveHelp.OFF)
+        return json.dumps({"asked": "Q", "points": []})
+
+    s.answer = switch_off_meanwhile
+    with pytest.raises(RequestError, match="too late"):
+        s.live_help_ask(JOB, None, [])
+
+
+def test_one_card_at_a_time(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    s._card_busy.acquire()
+    try:
+        with pytest.raises(RequestError, match="being written"):
+            s.live_help_ask(JOB, None, [])
+    finally:
+        s._card_busy.release()
+    assert service.sent == []
+
+
+def test_cards_end_with_the_recording(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    s.live_help_ask(JOB, None, [])
+    assert s.cards[JOB]
+    s.recording_ended(JOB)  # after every recording, saved or not
+    assert JOB not in s.cards
+
+
+def test_no_live_text_no_card(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    service.recorder.lines = []
+    with pytest.raises(RequestError, match="no live text"):
+        s.live_help_ask(JOB, None, [])
+
+
+# ----- the web search -------------------------------------------------------------------
+
+def test_web_words_come_from_the_last_question_without_private_words(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    _start_package(service)
+    service.recorder.lines = [
+        Line("computer", 0.0, 3.0, "Kellerhof hat das auch gemacht."),
+        Line("microphone", 3.0, 6.0, "Interessant, erzähl mal."),
+        Line("computer", 6.0, 10.0, "Wie funktioniert Double-Opt-in bei Brevo für NOR-4, frag "
+                                    "Lena Okonkwo unter lena@example.org?")]
+    s._names = names_of("Okonkwo")
+    proposal = s.live_help_web_words(JOB)
+    words = proposal["words"].split()
+    assert "Double-Opt-in" in words and "funktioniert" in words
+    for private in ("Kellerhof", "NOR-4", "Okonkwo", "lena@example.org", "Nordlicht"):
+        assert private not in proposal["words"]
+    assert proposal["removed"] >= 3
+
+
+def test_the_web_call_has_only_web_search_and_only_the_words(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    s.answer = json.dumps({"results": [
+        {"title": "Double opt-in", "url": "https://example.org/doi", "date": "2026", "line": "How."},
+        {"title": "bad", "url": "javascript:alert(1)", "line": "x"},
+        {"title": "also bad", "url": "https://x.org/\"onmouseover"}]})
+    card = s.live_help_web(JOB, "Double Opt-in Newsletter")
+    (command, message), = service.sent
+    assert command[command.index("--tools") + 1] == "WebSearch"
+    assert command[command.index("--allowedTools") + 1] == "WebSearch"
+    assert message == "Search words: Double Opt-in Newsletter"
+    assert [r["url"] for r in card["results"]] == ["https://example.org/doi"]
+
+
+def test_a_private_word_typed_back_needs_a_second_press_for_exactly_those_words(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    s.answer = json.dumps({"results": []})
+    first = s.live_help_web(JOB, "Kellerhof Karten")
+    assert first["private"] == ["Kellerhof"] and service.sent == []
+    other = s.live_help_web(JOB, "Kellerhof Karten Preise", first["confirm"])  # edited words
+    assert "private" in other and service.sent == []
+    assert "private" in s.live_help_web(JOB, "Kellerhof Karten", first["confirm"])  # used up
+    token = s.live_help_web(JOB, "Kellerhof Karten")["confirm"]
+    s.live_help_web(JOB, "Kellerhof  Karten", token)  # the same words, spaces aside
+    assert service.sent[0][1] == "Search words: Kellerhof Karten"
+    assert "private" in s.live_help_web(JOB, "Kellerhof Karten", token)  # one use only
+
+
+def test_a_confirmation_does_not_survive_a_change_of_the_answer(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    token = s.live_help_web(JOB, "Kellerhof")["confirm"]
+    s.set_live_help(JOB, "already", "")
+    assert "private" in s.live_help_web(JOB, "Kellerhof", token)
+    assert service.sent == []
+
+
+def test_web_search_too_needs_a_yes(service) -> None:
+    with pytest.raises(RequestError, match="live help is off"):
+        service.service.live_help_web(JOB, "Wetter")
+    with pytest.raises(RequestError, match="live help is off"):
+        service.service.live_help_web_words(JOB)
+    assert service.sent == []
+
+
+def test_web_results_are_plain_and_at_most_three() -> None:
+    answer = json.dumps({"results": [{"title": f"<b>T{n}</b>\n", "url": f"https://e.org/{n}",
+                                      "line": "x" * 1000} for n in range(6)]})
+    results = cards.parse_results(answer)
+    assert len(results) == 3 and results[0]["title"] == "<b>T0</b>"  # shown as text, never markup
+    assert len(results[0]["line"]) == 300
+    with pytest.raises(cards.CardError):
+        cards.parse_results("no json")
+
+
+def test_card_settings(tmp_path: Path) -> None:
+    config = _from_dict(tmp_path, {"live_help": {"card_model": "haiku", "card_timeout_seconds": 20}})
+    assert config.live_help.card_model == "haiku" and config.live_help.card_timeout_seconds == 20
+    for wrong in ({"card_model": "x y"}, {"card_timeout_seconds": 0}, {"web_timeout_seconds": 999}):
+        with pytest.raises(ValueError):
+            _from_dict(tmp_path, {"live_help": wrong})
+
+
+# ----- what the second review found -------------------------------------------------------
+
+def test_a_request_for_another_recording_than_the_running_one_is_refused(service) -> None:
+    s = service.service
+    other = "b" * 32
+    for action in (lambda: s.set_live_help(other, "already", ""),
+                   lambda: s.live_help_ask(other, None, []), lambda: s.live_help_web_words(other),
+                   lambda: s.live_help_web(other, "Wetter"), lambda: s.set_live_help("", "off", "")):
+        with pytest.raises(RequestError, match="not the recording"):
+            action()
+    assert s.spool.consent.get(JOB).live_help is LiveHelp.OFF and service.sent == []
+
+
+@pytest.mark.parametrize("meanwhile", ["off", "stop", "off-and-on"])
+def test_nothing_leaves_when_the_answer_changes_while_names_are_taken_out(service, meanwhile) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+
+    def cleaning_takes_a_while(lines):
+        if meanwhile == "stop":
+            service.recorder.state = "idle"
+        else:
+            s.spool.consent.set_live_help(JOB, LiveHelp.OFF)
+            if meanwhile == "off-and-on":
+                s.spool.consent.set_live_help(JOB, LiveHelp.ASKED)
+        return [[] for _ in lines]
+
+    s._names = cleaning_takes_a_while
+    with pytest.raises(RequestError, match="nothing was sent"):
+        s.live_help_ask(JOB, None, [])
+    assert service.sent == []
+
+
+def test_off_and_on_again_while_claude_writes_throws_the_card_away(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+
+    def toggle(command, message):
+        s.spool.consent.set_live_help(JOB, LiveHelp.OFF)
+        s.spool.consent.set_live_help(JOB, LiveHelp.ASKED)
+        return json.dumps({"asked": "Q", "points": []})
+
+    s.answer = toggle
+    with pytest.raises(RequestError, match="too late"):
+        s.live_help_ask(JOB, None, [])
+    assert s.cards == {}
+
+
+def test_a_client_folder_inside_an_own_folder_keeps_its_no(service) -> None:
+    s = service.service
+    path = service.tmp / "live-help.toml"
+    text = path.read_text().replace("send = true\n", "")
+    text += f'\n[[sources]]\nid = "all-mine"\nkind = "folder"\nclient = "mine"\npath = "{service.tmp.as_posix()}"\n'
+    path.write_text(text)
+    s.set_live_help(JOB, "asked", "")
+    desk = s.live_help
+    generation = desk.pack("nordlicht", ["all-mine", "pkg"], desk.state()["generation"])["generation"]
+    desk.start(generation, [])
+    photos = next(d for d in desk._package.documents if d.where.endswith("meeting-2026-12-17.md"))
+    assert photos.source_id == "all-mine" and set(photos.sources) == {"all-mine", "pkg"}
+    card = s.live_help_ask(JOB, generation, [])
+    assert "Fotos kommen von Lena" not in service.sent[0][1] and card["held"] >= 1
+
+
+def test_no_part_of_an_email_address_or_a_client_name_is_proposed(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    _start_package(service)
+    service.recorder.lines = [Line("computer", 0.0, 9.0,
+                                   "Schreib an kontakt@riverstone.org, wie es die Kellerhofs "
+                                   "machen: Wie funktioniert Double-Opt-in?")]
+    words = s.live_help_web_words(JOB)["words"].lower()
+    for piece in ("kontakt", "riverstone", "kellerhof"):
+        assert piece not in words
+    assert "double-opt-in" in words
+
+
+def test_words_of_file_names_and_word_endings_count_as_private() -> None:
+    private = cards.PrivateWords()
+    private.add("aurora.md", "Kellerhof", "Nordlicht Reisen")
+    assert private.private("Aurora") and private.private("Kellerhofs")
+    assert private.private("NORDLICHT-Team") and not private.private("Wetter")
+    assert not private.private("Reise")  # shorter than the private word: not matched
+
+
+def test_without_readable_settings_there_is_no_web_search(service) -> None:
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    (service.tmp / "live-help.toml").write_text("not toml [")
+    with pytest.raises(RequestError, match="no web search"):
+        s.live_help_web(JOB, "Wetter")
+    with pytest.raises(RequestError, match="no web search"):
+        s.live_help_web_words(JOB)
+    assert service.sent == []
+
+
+def test_the_cleaning_runs_before_the_speakers_are_named() -> None:
+    lines = [Line("computer", 0.0, 2.0, "meine nummer ist null eins sieben null"),
+             Line("computer", 2.0, 4.0, "eins zwei drei vier fünf sechs")]
+    seen = []
+    cards.ask_card(lines, [], no_names, lambda message: seen.append(message) or "{}")
+    assert "fünf" not in seen[0] and "[Phone 1]" in seen[0]
+
+
+def test_the_last_ninety_seconds_count_from_the_audio_heard() -> None:
+    from local_call_assistant.live_help.transcript import RATE, LiveTranscript
+    live = LiveTranscript(lambda samples: [])
+    live._lines = [Line("computer", 30.0, 35.0, "lange her"), Line("computer", 300.0, 305.0, "eben")]
+    live._received = 330 * RATE
+    lines, heard = live.recent(90)
+    assert [l.text for l in lines] == ["eben"] and heard == 330
+    live._received = 500 * RATE  # minutes of silence since
+    assert live.recent(90)[0] == []
+
+
+def test_odd_citation_lists_do_not_break_a_card() -> None:
+    document = SimpleNamespace(id="d1", source_id="pkg", where="a.md", title="A", changed="")
+    found = [Found(document, Hit("d1", 1, "Text"), "pkg")]
+    _, points = cards.parse_card(json.dumps({"points": [
+        {"text": "x", "sources": [{"a": 1}, [1], True, 1]}]}), found)
+    assert len(points[0]["sources"]) == 1
