@@ -14,9 +14,11 @@ param(
     [string]$Out = (Join-Path $PSScriptRoot '..\..\dist'),
     [string]$Work = (Join-Path $PSScriptRoot '..\..\build\installer'),
     [string]$Compiler = (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-    # Also builds, into -Work, two installers that fail: one after it copied its files,
-    # one at the very end, when it checks them. Only Test-Installer.ps1 uses them, to
-    # see that the version before comes back.
+    # Also builds, into -Work, four installers that fail: one after it copied its files,
+    # one at the very end, when it checks them, and two that leave the program under its
+    # other name, as if Windows had not given the folder its name back: one before
+    # anything is copied, one at the very end. Only
+    # Test-Installer.ps1 uses them, to see what an update that fails leaves behind.
     [switch]$WithFailingVariant
 )
 $ErrorActionPreference = 'Stop'
@@ -113,10 +115,22 @@ foreach ($name in 'requirements.txt', 'requirements-gpu.txt', 'call-assistant.ic
 Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $Root 'docs\third-party.md') -Destination (Join-Path $stage 'third-party.md')
 
+# The two pictures on the installer's pages, drawn by the program itself with the Python
+# that was just gathered. -B: it writes nothing next to the code, and that is checked.
+& (Join-Path $stage 'python\python.exe') -B -m local_call_assistant.desktop.icon --installer $stageRoot
+if ($LASTEXITCODE -ne 0) { throw "The pictures of the installer could not be drawn (exit code $LASTEXITCODE)." }
+foreach ($name in 'panel.png', 'small.png') {
+    if (-not (Test-Path -LiteralPath (Join-Path $stageRoot $name))) { throw "The picture $name was not drawn." }
+}
+if (Get-ChildItem -LiteralPath $stage -Recurse -Directory -Filter '__pycache__') { throw 'Python wrote next to the code that goes into the installer.' }
+
 $versions = Get-Versions
 if ($versions.Plain -notmatch '^[0-9a-z.+-]{1,40}$') { throw "The version $($versions.Plain) has signs the installer does not take for a version." }
-# Every file with its checksum. The installer checks each one after copying, before the
-# new version counts (installer.iss, Whole). Beside the folder, so that it is not copied.
+# Every file with its checksum, and the number of those lines at the end, so that a
+# list that was cut off does not pass. The installer checks each file after copying,
+# before the new version counts (installer.iss, Whole and Loads). The list is beside
+# the folder for the installer itself, and once more inside it: a later installer
+# checks the version it finds against that version's own list (Repair).
 $Ascii = New-Object System.Text.ASCIIEncoding
 $NewLine = "$([char]13)$([char]10)"
 $listed = @(foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName) {
@@ -125,7 +139,9 @@ $listed = @(foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File |
     "$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()) $name"
 })
 if ($listed.Count -eq 0) { throw 'Nothing was gathered for the installer.' }
-[IO.File]::WriteAllText((Join-Path $stageRoot 'files.txt'), (($listed -join $NewLine) + $NewLine), $Ascii)
+$whole = (($listed + "end $($listed.Count)") -join $NewLine) + $NewLine
+[IO.File]::WriteAllText((Join-Path $stageRoot 'files.txt'), $whole, $Ascii)
+[IO.File]::WriteAllText((Join-Path $stage 'files.txt'), $whole, $Ascii)
 $script = Join-Path $PSScriptRoot 'installer.iss'
 $setup = Join-Path $Out "LocalCallAssistant-$($versions.Plain)-Setup.exe"
 foreach ($old in $setup, "$setup.sha256") { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
@@ -144,17 +160,23 @@ $arguments = @(
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with $LASTEXITCODE." }
 if ($WithFailingVariant) {
     $failing = Join-Path $Work 'failing'
-    # One that misses a file while it copies, so that Windows undoes it.
+    # Four more, for the test only. One that misses a file while it copies, so that Windows undoes it.
     & $Compiler @arguments '/DVariant=FailsHalfway' '/DFailsHalfway=1' "/O$failing" $script
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with $LASTEXITCODE for the variant that fails halfway." }
     # One that copies everything and then finds a file that is not as its list says.
     $wrong = @($listed)
     $wrong[0] = ('0' * 64) + $wrong[0].Substring(64)
-    [IO.File]::WriteAllText((Join-Path $stageRoot 'files-wrong.txt'), (($wrong -join $NewLine) + $NewLine), $Ascii)
+    [IO.File]::WriteAllText((Join-Path $stageRoot 'files-wrong.txt'), ((($wrong + "end $($wrong.Count)") -join $NewLine) + $NewLine), $Ascii)
     # It says it is a later version, to see that Windows lists the version before again.
     $later = @($arguments | Where-Object { $_ -notmatch '^/D(PlainVersion|WindowsVersion)=' }) + '/DPlainVersion=9.9.9' + '/DWindowsVersion=9.9.9.9'
     & $Compiler @later '/DVariant=FailsAtTheEnd' '/DManifest=files-wrong.txt' "/O$failing" $script
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with $LASTEXITCODE for the variant that fails at the end." }
+    # One that proves that nothing runs and then leaves the program under its other name.
+    & $Compiler @arguments '/DVariant=LosesTheName' '/DLosesTheName=1' "/O$failing" $script
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with $LASTEXITCODE for the variant that loses the name." }
+    # And one that fails at the end and then does not put the version from before back.
+    & $Compiler @later '/DVariant=LosesTheNameAtTheEnd' '/DManifest=files-wrong.txt' '/DLosesTheNameAtTheEnd=1' "/O$failing" $script
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with $LASTEXITCODE for the variant that loses the name at the end." }
 }
 
 # SIGNING: when there is a certificate, sign the installer here, before its checksum is

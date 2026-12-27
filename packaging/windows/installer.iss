@@ -4,7 +4,8 @@
 ; Publisher, MaintenanceMutex, PlainVersion, WindowsVersion, PythonVersion, Stage,
 ; Megabytes, PartsMegabytes, SmallestModel and LargestModel.
 ; For the installers that Test-Installer.ps1 uses to see an update fail, also Variant
-; with FailsHalfway or with another Manifest. Those are never given out.
+; with FailsHalfway, with another Manifest, with LosesTheName or with LosesTheNameAtTheEnd.
+; Those are never given out.
 ;
 ; It only puts the program there, for the current user and without administrator rights.
 ; The guided setup is the program's own first start, because an installer that comes
@@ -47,6 +48,13 @@ DisableProgramGroupPage=yes
 WizardStyle=modern dynamic
 WizardSizePercent=140
 SetupIconFile={#Stage}\program\call-assistant.ico
+; The dark green panel with the bars of the icon on the first and the last page, and the
+; icon at the top right of the others (desktop/icon.py draws both).
+WizardImageFile={#Stage}\panel.png
+WizardSmallImageFile={#Stage}\small.png
+; The same pictures in the dark, or Inno Setup shows its own there.
+WizardImageFileDynamicDark={#Stage}\panel.png
+WizardSmallImageFileDynamicDark={#Stage}\small.png
 
 ; Never let Windows close the program by itself: that could cut off a recording.
 ; The program is asked to end instead, and it refuses while it records (see the code
@@ -67,10 +75,10 @@ OutputBaseFilename=LocalCallAssistant-{#PlainVersion}-Setup
 SetupWindowTitle=Install %1
 UninstallAppFullTitle=Remove %1
 WelcomeLabel1=Calls become transcripts, on your own computer
-WelcomeLabel2={#AppName} turns a call into a transcript on this computer, and into a short summary if you want one. It records nothing until you have confirmed that everyone in the call agreed.%n%nThis only puts the program here. The first time you open it, it shows what it still needs for transcripts and asks before it downloads anything.
+WelcomeLabel2={#AppName} turns a call into a transcript on this computer, and into a short summary if you want one. It records nothing until you have confirmed that everyone in the call agreed, or that only you can be heard.%n%nThis only puts the program here. The first time you open it, it shows what it still needs for transcripts and asks before it downloads anything.
 WizardSelectTasks=Icons
 SelectTasksDesc=Where do you want to open {#AppName} from?
-SelectTasksLabel2=It is always in the Start menu.
+SelectTasksLabel2=It gets one in the Start menu, unless there is already something else with this name.
 WizardReady=Summary
 ClickNext=Nothing is changed until you choose Install.
 ReadyLabel1=Nothing has been changed yet.
@@ -92,19 +100,21 @@ UninstalledAll=%1 is removed.
 Name: "desktopicon"; Description: "Also put an icon on the desktop"; Flags: unchecked
 
 [Files]
-; Everything the installer brings is in the one folder "program". An update moves that
-; folder aside first and puts the new one in its place (see PrepareToInstall), so
-; nothing old stays behind and a failed update can put the old version back whole.
-; The speech parts are beside it and stay; the program checks at its start whether
-; they still fit.
-Source: "{#Stage}\program\*"; DestDir: "{app}\program"; Flags: recursesubdirs createallsubdirs ignoreversion
+; Everything the installer brings is in the one folder "program". It is copied beside
+; the program that is there, into "program.new". Only when all of it is in place do the
+; two change names (ChangeOver), so the version before is never away while files are
+; copied, and comes back whole if the new one does not load.
+; The speech parts are beside it, in "parts", and are no part of this: an update does
+; not touch them, and the program checks at its start whether they still fit.
+Source: "{#Stage}\program\*"; DestDir: "{app}\program.new"; Flags: recursesubdirs createallsubdirs ignoreversion
 #ifdef FailsHalfway
 ; Only in the installer that Test-Installer.ps1 uses to see an update fail after the
 ; files were copied: this file is not there.
-Source: "{src}\not-there.bin"; DestDir: "{app}\program"; Flags: external
+Source: "{src}\not-there.bin"; DestDir: "{app}\program.new"; Flags: external
 #endif
-; Every file above with its checksum. Not copied: the code below reads it to see that
-; each file is in place as it was built, before the new version counts (Whole).
+; Every file above with its checksum, and their number at its end. The same list is in
+; the program folder (files.txt). This one is not copied: the code below reads it to see
+; that each file is in place as it was built, before the new version counts (Loads).
 Source: "{#Stage}\{#Manifest}"; Flags: dontcopy
 
 [Icons]
@@ -116,7 +126,12 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\program\python\pythonw.exe"; 
 [Run]
 Filename: "{app}\program\python\pythonw.exe"; Parameters: "-m local_call_assistant.desktop"; WorkingDir: "{app}"; Description: "Open {#AppName} now"; Flags: postinstall nowait skipifsilent; Check: MayOpenNow
 
+[InstallDelete]
+; What Inno Setup leaves when it is cut off while it copies itself.
+Type: files; Name: "{app}\is-*.tmp"
+
 [UninstallDelete]
+Type: files; Name: "{app}\is-*.tmp"
 ; What the program made inside its own folder: the downloaded speech parts and the
 ; files Python writes next to the code. Recordings and settings are never here; the
 ; code below refuses to go on if it finds any.
@@ -124,13 +139,18 @@ Type: filesandordirs; Name: "{app}\parts"
 Type: filesandordirs; Name: "{app}\parts.part"
 Type: filesandordirs; Name: "{app}\parts.old"
 Type: filesandordirs; Name: "{app}\cache"
+; The installer's own list names the folder that everything was copied to at first, so
+; the program folder is named here, under each name it can have (see the code below).
 Type: filesandordirs; Name: "{app}\program"
-Type: filesandordirs; Name: "{app}\program.before"
+Type: filesandordirs; Name: "{app}\program.new"
 Type: filesandordirs; Name: "{app}\program.old"
-Type: files; Name: "{app}\update-in-progress.txt"
+Type: filesandordirs; Name: "{app}\program.gone"
 Type: dirifempty; Name: "{app}"
 
 [Code]
+#if VER < EncodeVer(6,7,0)
+  #error Inno Setup 6.7 or newer is needed.
+#endif
 const
   // What "pythonw -m local_call_assistant.desktop --quit" answers (desktop/starter.py).
   StillRecording = 3;
@@ -138,65 +158,65 @@ const
   // Nothing of this installation was open, so nothing was ended.
   NotOpen = 8;
   NoAnswer = -1;
-  // What this ends with when Windows went through with the installation but not every
-  // file is in place. Then nothing of the new version is kept. Not one of the numbers
-  // Inno Setup uses itself (0 to 8).
+  // What this ends with when Windows went through with the installation but the new
+  // version did not take its place. Then nothing of the new version is kept. Not one of
+  // the numbers Inno Setup uses itself (0 to 8).
   NotCompleted = 20;
   // Held while this installs, updates or removes. Only one of them at a time, and
   // while it is held the program does not start (desktop/installed.py).
   MaintenanceMutex = '{#MaintenanceMutex}';
   AlreadyExists = 183;
-  // How long a program that is just closing may take, in half seconds.
-  ClosingTries = 20;
   Gap = #13#10#13#10;
   // For opening a file: to read and write, shared with nobody.
   OpenReadWrite = 2;
   ShareExclusive = 16;
-  // The version before, moved aside whole until the new one is in place. A folder of
-  // this name is always a whole version: what is being deleted is renamed first.
-  Before = '.before';
-  Leftover = '.old';
-  // Written into a program folder after every file in it was checked. With it the
-  // folder says itself that it is a whole version, and whose.
-  Complete = '\installation.txt';
-  NoMark = 0;
-  GoodMark = 1;
-  UnclearMark = 2;
-  // The installer's own note beside the program folder, of what it has begun and not
-  // finished. Its first line is the AppId; then one word for each thing. Without the
-  // word, a folder is not taken for the installer's, whatever its name.
-  Unfinished = '\update-in-progress.txt';
-  // "program" without the file above is what this installer was copying.
-  Filling = 'filling';
-  // "program.old" is what this installer moved there to delete it.
-  Waste = 'waste';
-  // What to do about what an earlier installation left behind (Plan).
-  GoOn = 0;
-  ClearAside = 1;
-  PutAsideBack = 2;
-  UndoHalf = 3;
-  ClearHalf = 4;
-  NotClear = 5;
+  // The names the program folder has on its way. The new version is copied to the first.
+  // The version before waits under the second until the new one has loaded. The third
+  // is for removing, so that a version kept for a repair is not touched by it.
+  Coming = '.new';
+  Before = '.old';
+  Going = '.gone';
+  // Every file of a version with its checksum, in its own folder (Build-Installer.ps1).
+  FileList = '\files.txt';
+  // How often a new name or a look at the files is tried, half a second apart. A virus
+  // scanner may hold a file for a moment.
+  Patience = 16;
+  // How long a program that is just closing may take, in half seconds.
+  ClosingTries = 20;
   // How long the program may take to answer when asked to end, in half seconds.
   AnswerTries = 180;
+  // What putting the folders in order came to (Repair, Told).
+  InOrder = 0;
+  HeldOpen = 1;
+  NameGone = 2;
+  Unclear = 3;
+  // What a text names as the next thing to do after an installation that did not happen.
+  WithInstaller = 'start this installer again';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#AppId}' + '}_is1';
 
 var
   Guard: THandle;
-  Began, Moved, Finished, Failed, WasOpen, OpenedAgain: Boolean;
+  // Began: this installer may change things from here on. Reached: Windows went through
+  // with its part. NameLost, Damaged: there is nothing sound to open afterwards.
+  // WasUpdate: a version was in its place when the new one came. LeftOver: what a first
+  // installation that did not work brought could not all be deleted again.
+  // Unproven: what is in the place was left by an earlier run and does not load.
+  Began, Reached, WasOpen, OpenedAgain, NameLost, Damaged, WasUpdate, LeftOver, Unproven: Boolean;
   // How Windows listed the program before this began (Remember).
   WasListed, HadVersion, HadNumbers: Boolean;
   OldVersion: String;
   OldMajor, OldMinor: Cardinal;
+  ExitCode: Integer;
 
 function CreateMutexW(Attributes: THandle; InitialOwner: Integer; Name: String): THandle;
   external 'CreateMutexW@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Integer;
   external 'CloseHandle@kernel32.dll stdcall';
 
-function ProgramDir(): String;
+function Part(Rest: String): String;
 begin
-  Result := ExpandConstant('{app}\program');
+  // The program folder, or what is in it, or the folder under one of its other names.
+  Result := ExpandConstant('{app}\program') + Rest;
 end;
 
 function DataFolder(): String;
@@ -257,135 +277,173 @@ begin
   end;
 end;
 
-function NamesAVersion(Line: String): Boolean;
-var
-  Tail: String;
-  I: Integer;
+function EndsWith(Text, Ending: String): Boolean;
 begin
-  // The name of the program and a version behind it, nothing else.
-  Result := False;
-  if Pos('{#AppName} ', Line) <> 1 then
-    Exit;
-  Tail := Copy(Line, Length('{#AppName} ') + 1, Length(Line));
-  if (Tail = '') or (Length(Tail) > 40) then
-    Exit;
-  for I := 1 to Length(Tail) do
-    if Pos(Copy(Tail, I, 1), '0123456789abcdefghijklmnopqrstuvwxyz.+-') = 0 then
-      Exit;
-  Result := True;
+  Result := (Length(Text) >= Length(Ending)) and (Copy(Text, Length(Text) - Length(Ending) + 1, Length(Ending)) = Ending);
 end;
 
-function Mark(Dir: String): Integer;
+function RenameSoon(Have, Want: String): Boolean;
 var
-  Lines: TArrayOfString;
+  I: Integer;
 begin
-  // What a program folder says about itself. No file and a file that cannot be read
-  // are two things: only a folder without the file is taken for one that was cut off.
-  Result := NoMark;
-  if DirExists(Dir + Complete) then
-    Result := UnclearMark
-  else if FileExists(Dir + Complete) then
+  Result := False;
+  for I := 1 to Patience do
   begin
-    Result := UnclearMark;
-    if LoadStringsFromFile(Dir + Complete, Lines) and (GetArrayLength(Lines) = 2) and (Lines[0] = '{#AppId}') and NamesAVersion(Lines[1]) then
-      Result := GoodMark;
+    Result := RenameFile(Have, Want);
+    if Result then
+      Exit;
+    Sleep(500);
   end;
 end;
 
-function NoteIsOurs(var Lines: TArrayOfString): Boolean;
+// -- what runs ------------------------------------------------------------------------
+// The proof that nothing of this installation runs is in two steps (MoveAside): the
+// program folder gets another name, so that nothing new can start from it, and then its
+// programs have to be free. Windows gives the folder of a running program another name
+// without a word, but lets nobody write into the file of a program that runs.
+// Nothing here ever ends a process: a recording runs in exactly such a process.
+
+function Runtime(Folder: String; Names: TStringList): Boolean;
 var
-  I: Integer;
+  Found: TFindRec;
+  Pass: Integer;
+  Name: String;
 begin
-  // The file is there and is this installer's note: the AppId, then words it knows.
-  Result := LoadStringsFromFile(ExpandConstant('{app}') + Unfinished, Lines) and (GetArrayLength(Lines) >= 1) and (Lines[0] = '{#AppId}');
-  if Result then
-    for I := 1 to GetArrayLength(Lines) - 1 do
-      if (Lines[I] <> Filling) and (Lines[I] <> Waste) then
+  // The programs of a version, then the libraries of its Python: python*.exe, uv.exe,
+  // python*.dll. uv downloads the speech parts, so a download counts as running too.
+  // False if the folder cannot be read.
+  Result := True;
+  for Pass := 1 to 2 do
+  begin
+    if DirExists(Folder + '\python') then
+    begin
+      // Every folder has "." and "..", so finding nothing means that it cannot be read.
+      if not FindFirst(Folder + '\python\*', Found) then
+      begin
         Result := False;
+        Exit;
+      end;
+      try
+        repeat
+          Name := Lowercase(Found.Name);
+          if ((Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0) and (Pos('python', Name) = 1) and
+             (((Pass = 1) and EndsWith(Name, '.exe')) or ((Pass = 2) and EndsWith(Name, '.dll'))) then
+            Names.Add(Folder + '\python\' + Found.Name);
+        until not FindNext(Found);
+      finally
+        FindClose(Found);
+      end;
+    end;
+    if (Pass = 1) and FileExists(Folder + '\uv\uv.exe') then
+      Names.Add(Folder + '\uv\uv.exe');
+  end;
 end;
 
-function NoteInTheWay(): Boolean;
+function Unused(Folder: String; HowOften: Integer): Boolean;
 var
-  Lines: TArrayOfString;
+  Names: TStringList;
+  Stream: TFileStream;
+  I, J: Integer;
 begin
-  // Something has the name of the note and is not the note. It is never written over.
-  Result := DirExists(ExpandConstant('{app}') + Unfinished)
-    or (FileExists(ExpandConstant('{app}') + Unfinished) and (not NoteIsOurs(Lines)));
-end;
-
-function Noted(Which: String): Boolean;
-var
-  Lines: TArrayOfString;
-  I: Integer;
-begin
+  // Whether no program of the version in this folder runs. Nothing is written: Windows
+  // refuses already to open the file of a running program for that.
   Result := False;
-  if NoteIsOurs(Lines) then
-    for I := 1 to GetArrayLength(Lines) - 1 do
-      if Lines[I] = Which then
-        Result := True;
+  Names := TStringList.Create;
+  try
+    if not Runtime(Folder, Names) then
+      Exit;
+    for J := 1 to HowOften do
+    begin
+      Result := True;
+      for I := 0 to Names.Count - 1 do
+        try
+          Stream := TFileStream.Create(Names[I], OpenReadWrite or ShareExclusive);
+          Stream.Free;
+        except
+          Result := False;
+          if J = HowOften then
+            Log('In use: ' + Names[I]);
+        end;
+      if Result then
+        Exit;
+      if J < HowOften then
+        Sleep(500);
+    end;
+  finally
+    Names.Free;
+  end;
 end;
 
-function Note(Which: String; Add: Boolean): Boolean;
+function Discard(Folder: String): Boolean;
 var
-  Lines: TArrayOfString;
-  Words: String;
-  I: Integer;
+  Names: TStringList;
+  I, J: Integer;
 begin
-  // Puts a word into the note or takes it out, and reads it back. A note without words
-  // goes. False if that did not work; then nothing may rely on it.
-  Result := False;
-  if NoteInTheWay() then
+  // Deletes a version for good. Its programs go first, one by one: Windows does not
+  // delete the file of a running program, so one that began in the last moment stops
+  // this, and what was deleted before that comes back. True also if there is no such folder.
+  Result := True;
+  if not DirExists(Folder) then
     Exit;
-  Words := '';
-  if NoteIsOurs(Lines) then
-    for I := 1 to GetArrayLength(Lines) - 1 do
-      if Lines[I] <> Which then
-        Words := Words + Lines[I] + #13#10;
-  if Add then
-    Words := Words + Which + #13#10;
-  if Words = '' then
-    Result := (not FileExists(ExpandConstant('{app}') + Unfinished)) or DeleteFile(ExpandConstant('{app}') + Unfinished)
-  else
-    Result := ForceDirectories(ExpandConstant('{app}'))
-      and SaveStringToFile(ExpandConstant('{app}') + Unfinished, '{#AppId}' + #13#10 + Words, False)
-      and (Noted(Which) = Add);
+  Names := TStringList.Create;
+  try
+    Result := Runtime(Folder, Names);
+    for I := 0 to Names.Count - 1 do
+      if Result then
+        Result := CopyFile(Names[I], Names[I] + '.keep', False);
+    for I := 0 to Names.Count - 1 do
+      if Result and (not DeleteFile(Names[I])) then
+      begin
+        Log('Still in use, so it stays: ' + Names[I]);
+        Result := False;
+      end;
+    if not Result then
+      for J := 0 to Names.Count - 1 do
+        if FileExists(Names[J]) then
+          DeleteFile(Names[J] + '.keep')
+        else if not RenameFile(Names[J] + '.keep', Names[J]) then
+          Log('Could not put back ' + Names[J]);
+  finally
+    Names.Free;
+  end;
+  for I := 1 to 10 do
+    if Result and DirExists(Folder) and (not DelTree(Folder, True, True, True)) then
+      Sleep(500);
+  if Result and DirExists(Folder) then
+  begin
+    Log('Some files are left in ' + Folder);
+    Result := False;
+  end;
 end;
 
-function SaysItIsOurs(): Boolean;
-begin
-  // Windows does not list the program (a failed update can lose that line), so the
-  // folder has to say it itself: a whole version, here or moved aside, or the note of
-  // an installation that began here.
-  Result := (Mark(ProgramDir()) = GoodMark) or (Mark(ProgramDir() + Before) = GoodMark) or Noted(Filling);
-end;
-
-function StartsAtAll(Dir: String): Boolean;
-begin
-  // The files without which nothing of a version starts. A mark can outlive them.
-  Result := FileExists(Dir + '\python\pythonw.exe') and FileExists(Dir + '\python\python.exe')
-    and FileExists(Dir + '\app\local_call_assistant\__init__.py');
-end;
-
-function Whole(): Boolean;
+function Whole(Folder, List: String): Boolean;
 var
   Lines: TArrayOfString;
-  I: Integer;
+  I, Count: Integer;
   Path: String;
 begin
-  // Whether every file of this installer is in place as it was built. Windows offers to
-  // skip a file it cannot copy; a version with such a gap must never count.
+  // Whether every file of the list is in this folder as it was built. Windows offers to
+  // skip a file it cannot copy, and a power cut can leave half a version; neither may
+  // ever count. The last line of a list says how many lines are before it, so a list
+  // that was cut off does not pass. This needs no Python: a damaged version cannot be
+  // trusted to check itself.
   Result := False;
   try
-    ExtractTemporaryFile('{#Manifest}');
-    if (not LoadStringsFromFile(ExpandConstant('{tmp}\{#Manifest}'), Lines)) or (GetArrayLength(Lines) = 0) then
+    if (not LoadStringsFromFile(List, Lines)) or (GetArrayLength(Lines) < 2) then
     begin
-      Log('The list of files could not be read.');
+      Log('The list of files could not be read: ' + List);
       Exit;
     end;
-    for I := 0 to GetArrayLength(Lines) - 1 do
+    Count := GetArrayLength(Lines) - 1;
+    if Lines[Count] <> 'end ' + IntToStr(Count) then
+    begin
+      Log('The list of files is not whole: ' + List);
+      Exit;
+    end;
+    for I := 0 to Count - 1 do
     begin
       // 64 figures of the checksum, a space, the path below the program folder.
-      Path := ProgramDir() + '\' + Copy(Lines[I], 66, Length(Lines[I]));
+      Path := Folder + '\' + Copy(Lines[I], 66, Length(Lines[I]));
       if (Length(Lines[I]) < 66) or (not FileExists(Path)) or (CompareText(GetSHA256OfFile(Path), Copy(Lines[I], 1, 64)) <> 0) then
       begin
         Log('Not in place as it was built: ' + Path);
@@ -398,10 +456,133 @@ begin
   end;
 end;
 
-function WriteMark(): Boolean;
+function Imports(): Boolean;
+var
+  Code: Integer;
 begin
-  Result := SaveStringToFile(ProgramDir() + Complete, '{#AppId}' + #13#10 + '{#AppName} {#PlainVersion}' + #13#10, False)
-    and (Mark(ProgramDir()) = GoodMark);
+  // Whether the program in its place loads. Only what works without the speech parts:
+  // an installation that has none yet is not damaged. -B: Python writes nothing into
+  // the program folder. Always asked of the folder "program": the program knows itself
+  // by that name (desktop/installed.py).
+  Result := Exec(Part('\python\python.exe'), '-B -c "import local_call_assistant.desktop.starter, local_call_assistant.web.app, local_call_assistant.cli"',
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then
+    Log('The program does not load.');
+end;
+
+procedure PutBackIn(Dir: String);
+var
+  Found: TFindRec;
+  Kept, Name: String;
+begin
+  // Deleting a version keeps its programs aside until all of them are free (Discard).
+  // If that was cut off, each one that is missing gets its name back. A copy whose
+  // program is there stays as it is: which of the two is good is not known here, and
+  // the check that follows only looks at the one with the name.
+  if not FindFirst(Dir + '\*.keep', Found) then
+    Exit;
+  try
+    repeat
+      Kept := Dir + '\' + Found.Name;
+      Name := Copy(Kept, 1, Length(Kept) - Length('.keep'));
+      if (not FileExists(Name)) and (not RenameFile(Kept, Name)) then
+        Log('Could not put back ' + Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function Sound(Folder: String): Boolean;
+begin
+  // Whether a version under one of the other names may take the place again: every file
+  // of its own list is there as it was built. A version that was being deleted, or that
+  // a power cut left half copied, does not pass.
+  PutBackIn(Folder + '\python');
+  PutBackIn(Folder + '\uv');
+  Result := Whole(Folder, Folder + FileList);
+end;
+
+function MoveAside(Name: String): Boolean;
+begin
+  // Gives the program folder another name, but only keeps it that way if nothing runs
+  // in it. It is looked at where it is first: a program that runs is never left without
+  // its folder, not even for a moment. A recording could be saved in just that moment.
+  Result := Unused(Part(''), Patience) and RenameSoon(Part(''), Part(Name));
+  if Result and (not Unused(Part(Name), Patience)) then
+  begin
+    RenameSoon(Part(Name), Part(''));
+    Result := False;
+  end;
+end;
+
+function Repair(): Integer;
+begin
+  // What a power cut can leave: no version in its place, or two. Then the good one gets
+  // the place. Nothing of the program may run when this is asked.
+  Result := InOrder;
+  // It went off while the program was being removed, and somebody wants it again. Only
+  // a version that is still whole comes back. What is left of one that is not goes with
+  // the other things an earlier run left (WhyNotNow), and the new version is installed.
+  if (not DirExists(Part(''))) and (not DirExists(Part(Before))) and DirExists(Part(Going)) and Sound(Part(Going)) then
+    if not RenameSoon(Part(Going), Part('')) then
+      Result := NameGone;
+  // Nothing is left but a new version that never took its place. If it is whole, it is
+  // all there is, so it gets the place before anything is copied again. One that was
+  // only half copied goes with what an earlier run left (WhyNotNow).
+  if (Result = InOrder) and (not DirExists(Part(''))) and (not DirExists(Part(Before))) and (not DirExists(Part(Going)))
+     and DirExists(Part(Coming)) and Sound(Part(Coming)) then
+  begin
+    if not RenameSoon(Part(Coming), Part('')) then
+      Result := NameGone
+    else if not Imports() then
+    begin
+      // It stays, because it is all there is. But it never passed its check, so if the
+      // version that is copied now does not take the place either, nobody is told that
+      // a version that works is back (CurStepChanged).
+      Log('What an earlier run left is whole, but it does not load.');
+      Unproven := True;
+    end;
+  end;
+  if (Result <> InOrder) or (not DirExists(Part(Before))) then
+    Exit;
+  if DirExists(Part('')) then
+  begin
+    // Checked against its own list first; only a version that is whole is run at all.
+    if Whole(Part(''), Part(FileList)) and Imports() then
+    begin
+      // Only cleaning up was left to do.
+      if not Discard(Part(Before)) then
+        Result := HeldOpen;
+      Exit;
+    end;
+    // The one in its place does not pass. The one from before only takes the place if
+    // it is whole itself. If neither is, nothing is touched: a file that cannot be read
+    // at this moment is no proof that a version is damaged.
+    if not Sound(Part(Before)) then
+    begin
+      Log('Neither version passes its check. Nothing is changed.');
+      Result := Unclear;
+      Exit;
+    end;
+    Log('The version in its place is damaged; the one from before comes back.');
+    if not (Discard(Part(Coming)) and MoveAside(Coming)) then
+    begin
+      Result := HeldOpen;
+      if not DirExists(Part('')) then
+        Result := NameGone;
+      Exit;
+    end;
+  end
+  else if not Sound(Part(Before)) then
+  begin
+    // Nothing is in the place, and what is left of the version before is not whole. It
+    // stays aside; it goes when a new version has taken the place (CurStepChanged).
+    Log('The version from before is not whole and stays aside.');
+    Exit;
+  end;
+  if not RenameSoon(Part(Before), Part('')) then
+    Result := NameGone;
 end;
 
 function Inside(Path: String): Boolean;
@@ -419,11 +600,11 @@ begin
   // Ask the program of this installation to end. It refuses while it records. 0: it was
   // open and has ended. NotOpen: it was not open, or what is open was started from
   // somewhere else and is left alone. Any other answer is not trusted; then only the
-  // look at the files counts (StillOpen). The answer comes in a file, so that this never
+  // look at the files counts (Unused). The answer comes in a file, so that this never
   // waits longer than AnswerTries for a program that hangs.
   // -B: Python writes nothing into the program folder while it answers.
   Result := NotOpen;
-  Python := ProgramDir() + '\python\pythonw.exe';
+  Python := Part('\python\pythonw.exe');
   if not FileExists(Python) then
     Exit;
   Answer := ExpandConstant('{tmp}\answer.txt');
@@ -440,45 +621,6 @@ begin
       Sleep(500);
     end;
   Log('Asked the program to end. Its answer: ' + IntToStr(Result));
-end;
-
-function InUse(Path: String): Boolean;
-var
-  Stream: TFileStream;
-begin
-  // A program file that runs cannot be opened for writing.
-  Result := False;
-  if not FileExists(Path) then
-    Exit;
-  try
-    Stream := TFileStream.Create(Path, OpenReadWrite or ShareExclusive);
-    Stream.Free;
-  except
-    Result := True;
-  end;
-end;
-
-function Running(): Boolean;
-begin
-  // Whether anything of this installation runs right now, whatever it answered before.
-  Result := InUse(ProgramDir() + '\python\pythonw.exe') or InUse(ProgramDir() + '\python\python.exe') or InUse(ProgramDir() + '\uv\uv.exe');
-end;
-
-function StillOpen(): Boolean;
-var
-  Tries: Integer;
-begin
-  // The same, with a little time for a program that is just closing.
-  Result := True;
-  for Tries := 1 to ClosingTries do
-  begin
-    if not Running() then
-    begin
-      Result := False;
-      Exit;
-    end;
-    Sleep(500);
-  end;
 end;
 
 function IsDataFolder(Dir: String): Boolean;
@@ -526,182 +668,251 @@ begin
   end;
 end;
 
-function Cleared(): Boolean;
-begin
-  // What an earlier update could not delete has to go first, so that its name is free.
-  // Only what the note says is the installer's waste; that may go piece by piece.
-  Result := not DirExists(ProgramDir() + Leftover);
-  if (not Result) and Noted(Waste) then
-  begin
-    DelTree(ProgramDir() + Leftover, True, True, True);
-    Result := not DirExists(ProgramDir() + Leftover);
-  end;
-  if Result and Noted(Waste) then
-    Note(Waste, False);
-end;
-
-function Retire(Dir: String): Boolean;
-begin
-  // Out of the way in one step, under the name for waste, and then deleted. So a folder
-  // that is half deleted never has the name of a version. Noted first: what cannot be
-  // deleted right now goes with the next update (Cleared), and only because of the note.
-  Result := Cleared() and Note(Waste, True) and RenameFile(Dir, ProgramDir() + Leftover);
-  if Result then
-    Cleared()
-  else if not DirExists(ProgramDir() + Leftover) then
-    Note(Waste, False);
-end;
-
-function Plan(): Integer;
-var
-  Here, Aside: Integer;
-  IsHere: Boolean;
-begin
-  // What an earlier installation left, and what to do about it. This only looks. Only a
-  // few cases are clear enough to act on; in every other one nothing is touched.
-  IsHere := DirExists(ProgramDir());
-  Here := Mark(ProgramDir());
-  Aside := Mark(ProgramDir() + Before);
-  Result := NotClear;
-  if NoteInTheWay() or (DirExists(ProgramDir() + Leftover) and (not Noted(Waste))) then
-    // Something with one of the installer's names that the installer did not make.
-    Result := NotClear
-  else if not DirExists(ProgramDir() + Before) then
-  begin
-    if (not IsHere) or (Here = GoodMark) then
-      // Nothing, or a version that says it is whole: the usual case.
-      Result := GoOn
-    else if (Here = NoMark) and Noted(Filling) and (not Running()) then
-      // A first installation was cut off. What it began is not run; it goes.
-      Result := ClearHalf;
-  end
-  else if Aside = GoodMark then
-  begin
-    if (Here = GoodMark) and StartsAtAll(ProgramDir()) then
-      // That update went through; only the version before was not cleared away. Not if
-      // the version here lost its files since: then the one aside may be the last
-      // that works, and both stay.
-      Result := ClearAside
-    else if not IsHere then
-      // That update was cut off before it copied anything.
-      Result := PutAsideBack
-    else if (Here = NoMark) and Noted(Filling) and (not Running()) then
-      // That update was cut off in the middle. The version before is whole; what the
-      // installer began in its place goes, and the whole one comes back.
-      Result := UndoHalf;
-  end;
-  Log('What an earlier installation left. Here: ' + IntToStr(Here) + ', aside: ' + IntToStr(Aside) + ', filling: ' + IntToStr(Ord(Noted(Filling))) + ', waste: ' + IntToStr(Ord(Noted(Waste))) + ', to do: ' + IntToStr(Result));
-end;
-
-function PutInOrder(What: Integer): Boolean;
-begin
-  Result := True;
-  if What = ClearAside then
-    Result := Retire(ProgramDir() + Before)
-  else if What = PutAsideBack then
-    Result := RenameFile(ProgramDir() + Before, ProgramDir())
-  else if What = UndoHalf then
-    Result := Retire(ProgramDir()) and RenameFile(ProgramDir() + Before, ProgramDir())
-  else if What = ClearHalf then
-    Result := Retire(ProgramDir());
-end;
-
 procedure OpenAgain();
 var
   Code: Integer;
 begin
   // The program was open and this closed it: it is opened again, also when nothing came
-  // of the installation. Only a whole version is ever started. It does not start while
-  // the lock is held, so that goes first.
-  if (not WasOpen) or OpenedAgain or (Mark(ProgramDir()) <> GoodMark) then
+  // of the installation. Never when its folder lost its name, or when the version in
+  // its place is not one that worked: then there is nothing sound to open, and nothing
+  // more is said about it. It does not start while the lock is held, so that goes first.
+  if (not WasOpen) or OpenedAgain or NameLost or Damaged then
+    Exit;
+  if (not FileExists(Part('\python\pythonw.exe'))) or (not FileExists(Part('\app\local_call_assistant\__init__.py'))) then
     Exit;
   WasOpen := False;
-  if Guard <> 0 then
+  LetGo();
+  // -B: what this starts writes nothing next to the code or the speech parts, so that
+  // after an update that did not happen everything is as it was, byte for byte.
+  OpenedAgain := Exec(Part('\python\pythonw.exe'), '-B -m local_call_assistant.desktop', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
+  if OpenedAgain then
+    Log('The program was open before, so it is opened again.')
+  else
+    Log('The program was open before, but it could not be opened again.');
+end;
+
+// -- what is said -----------------------------------------------------------------------
+// Each text says what happened, what stayed as it was and what to do.
+
+function Told(Found: Integer; Again: String): String;
+begin
+  Result := '';
+  if Found = HeldOpen then
+    Result := '{#AppName} is still open, or it does not answer.' + Gap + 'Nothing was changed.' + Gap + 'Close its window, then ' + Again + '. If no window is open, restart the computer first.'
+  else if Found = NameGone then
   begin
-    CloseHandle(Guard);
-    Guard := 0;
+    // Without its folder it cannot start, and there is nothing to open.
+    NameLost := True;
+    Result := 'Windows did not give the folder of {#AppName} its name back, so it does not start right now.' + Gap + 'Your recordings and settings were not touched.' + Gap + 'Restart the computer, then ' + Again + '.';
+    // The next run puts the folder back, but nobody opens the program then.
+    if WasOpen and (Again = WithInstaller) then
+      Result := Result + ' It was open before, so open it again afterwards.';
+  end
+  else if Found = Unclear then
+    Result := 'Two versions of {#AppName} are in its folder, and neither passes its check.' + Gap + 'Nothing was changed.' + Gap + 'Restart the computer, then ' + Again + '. If this comes again, remove {#AppName} in Windows'' settings (Apps, Installed apps) and install it again. Your recordings stay.';
+end;
+
+function EarlierNote(Name: String): Boolean;
+var
+  Lines: TArrayOfString;
+begin
+  // The note that the installer before this one left in a version it installed: two
+  // lines, the id of this program, then its name with a version. A file of that name
+  // with anything else in it is somebody's.
+  Result := LoadStringsFromFile(Name, Lines) and (GetArrayLength(Lines) = 2) and (Lines[0] = '{#AppId}')
+            and (Pos('{#AppName} ', Lines[1]) = 1) and (Length(Lines[1]) <= Length('{#AppName} ') + 40);
+end;
+
+function Ours(Folder: String): Boolean;
+var
+  Found: TFindRec;
+  Name: String;
+  IsFolder, Known: Boolean;
+begin
+  // Whether a folder with one of the program's names holds a version of this program,
+  // or what is left of one, and nothing else. Such a folder is deleted whole, so
+  // anything at its top that the installer does not bring is taken for somebody's:
+  // a copy of recordings, a file with settings, a folder of any other name, and also
+  // a folder that has the name of one of the installer's files. Also true if there is
+  // no such folder. A folder that cannot be read is not taken for ours.
+  Result := True;
+  if not DirExists(Folder) then
+    Exit;
+  Result := False;
+  if not FindFirst(Folder + '\*', Found) then
+    Exit;
+  Result := True;
+  try
+    repeat
+      Name := Lowercase(Found.Name);
+      IsFolder := (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0;
+      // Every name the installer puts at the top of a version (Build-Installer.ps1):
+      // three folders and six files. Then what Windows leaves when copying is cut off,
+      // and the note that the installer before this one wrote (installation.txt).
+      if IsFolder then
+        Known := (Name = '.') or (Name = '..') or (Name = 'python') or (Name = 'app') or (Name = 'uv')
+      else
+        Known := (Name = 'files.txt') or (Name = 'call-assistant.ico') or (Name = 'requirements.txt')
+                 or (Name = 'requirements-gpu.txt') or (Name = 'license.txt') or (Name = 'third-party.md')
+                 or ((Name = 'installation.txt') and EarlierNote(Folder + '\' + Found.Name))
+                 or ((Pos('is-', Name) = 1) and EndsWith(Name, '.tmp'));
+      if not Known then
+      begin
+        Log('Not from the installer: ' + Folder + '\' + Found.Name);
+        Result := False;
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
   end;
-  OpenedAgain := Exec(ProgramDir() + '\python\pythonw.exe', '-m local_call_assistant.desktop', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
+function FileInTheWay(Again: String): String;
+var
+  Names: TArrayOfString;
+  I: Integer;
+begin
+  // A plain file with the name of one of the folders. No folder can take its place,
+  // and it is not the installer's to delete.
+  Result := '';
+  SetArrayLength(Names, 4);
+  Names[0] := '';
+  Names[1] := Coming;
+  Names[2] := Before;
+  Names[3] := Going;
+  for I := 0 to 3 do
+    if FileExists(Part(Names[I])) then
+      Result := 'There is a file where {#AppName} needs a folder:' + #13#10 + Part(Names[I]) + Gap + 'Nothing was changed.' + Gap + 'Move it somewhere else, then ' + Again + '.';
+  // Each of the four is deleted whole at some point, here or when removing. What is in
+  // one of them and did not come with the installer is somebody's.
+  for I := 0 to 3 do
+    if (Result = '') and (not Ours(Part(Names[I]))) then
+      Result := 'This folder has things in it that {#AppName} did not put there:' + #13#10 + Part(Names[I]) + Gap + 'Nothing was changed.' + Gap + 'Move them somewhere else, then ' + Again + '.';
+end;
+
+function FolderTrouble(Again: String; Installing: Boolean): String;
+var
+  Here, Place, Listed: String;
+  Old, New: Int64;
+begin
+  // Is this folder ours? A folder with something in it is only used if Windows lists it
+  // as this program's own installation. Nothing in a folder of somebody else is run,
+  // moved or deleted, and the program is installed in one folder only.
+  Result := '';
+  Here := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if RegKeyExists(HKA, UninstallKey) then
+  begin
+    Place := '';
+    if (not RegQueryStringValue(HKA, UninstallKey, 'Inno Setup: App Path', Place)) or (Place = '') then
+    begin
+      if Installing then
+        Result := 'Windows lists {#AppName} as installed, but not in which folder.' + Gap + 'Nothing was changed.' + Gap + 'Remove {#AppName} in Windows'' settings (Apps, Installed apps), then ' + Again + '. Your recordings stay.';
+    end
+    else if CompareText(RemoveBackslashUnlessRoot(Place), Here) <> 0 then
+    begin
+      if Installing then
+        Result := '{#AppName} is already installed in another folder:' + #13#10 + Place + Gap + 'Nothing was changed.' + Gap + 'Remove it first in Windows'' settings (Apps, Installed apps), then ' + Again + '. Your recordings stay.'
+      else
+        // Removing takes the line out of Windows' list. It must not take the line of
+        // an installation in another folder.
+        Result := 'Windows lists {#AppName} in another folder:' + #13#10 + Place + Gap + 'Nothing was changed.' + Gap + 'Remove it in Windows'' settings (Apps, Installed apps). If this folder here is a copy, delete it yourself.';
+    end
+    else if Installing and RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', Listed) and StrToVersion(Listed, Old)
+            and StrToVersion('{#WindowsVersion}', New) and (ComparePackedVersion(Old, New) > 0) then
+      Result := 'A newer version is already installed: ' + Listed + Gap + 'Nothing was changed.' + Gap + 'If you want the older one, remove the newer one first in Windows'' settings (Apps, Installed apps). Your recordings stay.';
+  end
+  else if Installing and (not IsEmpty(Here)) then
+    Result := 'This folder has other things in it, and Windows does not list {#AppName} as installed there:' + #13#10 + Here + Gap + 'Nothing was changed.' + Gap + 'Move or delete that folder, then ' + Again + '. Your recordings are not kept in it.';
+end;
+
+function KeptInside(Again: String): String;
+var
+  Kept: String;
+begin
+  // Recordings and settings must never be where an update or the removal replaces things.
+  Result := '';
+  Kept := DataFolderIn(ExpandConstant('{app}'));
+  if (Kept = '') and Inside(GetEnv('LCA_HOME')) then
+    Kept := GetEnv('LCA_HOME');
+  if (Kept = '') and Inside(GetEnv('LCA_CONFIG')) then
+    Kept := GetEnv('LCA_CONFIG');
+  if Kept <> '' then
+    Result := 'Recordings or settings are kept inside the program folder, or a folder there cannot be read:' + #13#10 + Kept + Gap + 'Nothing was changed.' + Gap + 'Move them to another place, then ' + Again + '.';
+end;
+
+function AskAndWait(Again: String): String;
+var
+  Code: Integer;
+begin
+  // Empty: nothing of this installation runs, or it was asked to end and has ended.
+  // Only a program that runs is asked; one started from somewhere else is not this
+  // one's business. Whatever it answers, the look at the files follows.
+  Result := '';
+  if Unused(Part(''), 1) then
+    Exit;
+  Code := AskToEnd();
+  // Only a program that this closed is opened again afterwards.
+  WasOpen := (Code = 0);
+  if Code = StillRecording then
+    Result := 'A recording is running.' + Gap + 'Nothing was changed, and the recording goes on.' + Gap + 'Stop and save the recording in {#AppName}, then ' + Again + '.'
+  else if Code = StillWorking then
+    Result := '{#AppName} is at work: it writes a transcript or a summary, or it downloads its speech parts.' + Gap + 'Nothing was changed, and the work goes on.' + Gap + 'Wait until it is done, then ' + Again + '.'
+  else if not Unused(Part(''), ClosingTries) then
+    Result := Told(HeldOpen, Again);
 end;
 
 function WhyNotNow(Again: String; Installing: Boolean): String;
 var
-  Code, What: Integer;
-  Kept, Place: String;
+  Found: Integer;
 begin
-  // Empty: the program is closed and stays closed, and nothing of the user's is in the
-  // way. Otherwise the text says what happened, what stayed as it was and what to do.
-  // Everything is looked at first; nothing is changed or closed before all of it is clear.
+  // Empty: the program is closed and stays closed, nothing of the user's is in the way,
+  // and what an earlier installation left is in order. Otherwise the text says what
+  // happened, what stayed as it was and what to do. What needs no change is looked at
+  // first; nothing is closed or moved before all of that is clear.
   Result := '';
   WasOpen := False;
   OpenedAgain := False;
+  NameLost := False;
   if not Hold() then
   begin
     Result := 'Another installation, update or removal of {#AppName} is running.' + Gap + 'Nothing was changed.' + Gap + 'Wait until it is finished, then ' + Again + '.';
     Exit;
   end;
-  // First of all: is this folder ours? Nothing in a folder of somebody else is run,
-  // moved or deleted, and the program is installed in one folder only.
-  if Installing then
+  Result := FolderTrouble(Again, Installing);
+  if Result = '' then
+    Result := KeptInside(Again);
+  if Result = '' then
+    Result := FileInTheWay(Again);
+  Found := InOrder;
+  // Without a program in its place there is nothing to ask, so the version that a power
+  // cut left under another name gets its name back first.
+  if (Result = '') and Installing and (not DirExists(Part(''))) then
+    Found := Repair();
+  if (Result = '') and (Found = InOrder) then
+    Result := AskAndWait(Again);
+  if (Result = '') and (Found = InOrder) and Installing then
+    Found := Repair();
+  if (Result = '') and (Found = InOrder) and Installing and DirExists(Part('')) then
   begin
-    if RegKeyExists(HKA, UninstallKey) then
+    // There and back: the proof that nothing runs, before anything is copied.
+    if MoveAside(Before) then
     begin
-      Place := '';
-      if (not RegQueryStringValue(HKA, UninstallKey, 'Inno Setup: App Path', Place)) or (Place = '') then
-        Result := 'Windows lists {#AppName} as installed, but not in which folder.' + Gap + 'Nothing was changed.' + Gap + 'Remove {#AppName} in Windows'' settings (Apps, Installed apps), then ' + Again + '. Your recordings stay.'
-      else if CompareText(RemoveBackslashUnlessRoot(Place), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0 then
-        Result := '{#AppName} is already installed in another folder:' + #13#10 + Place + Gap + 'Nothing was changed.' + Gap + 'Remove it first in Windows'' settings (Apps, Installed apps), then ' + Again + '. Your recordings stay.';
+#ifndef LosesTheName
+      RenameSoon(Part(Before), Part(''));
+#endif
     end
-    else if (not IsEmpty(ExpandConstant('{app}'))) and (not SaysItIsOurs()) then
-      Result := 'This folder has other things in it:' + #13#10 + ExpandConstant('{app}') + Gap + 'Nothing was changed.' + Gap + 'Move or delete that folder, then ' + Again + '.';
+    else
+      Found := HeldOpen;
+    if not DirExists(Part('')) then
+      Found := NameGone;
   end;
+  // What an earlier run copied and never used goes. What a removal or a version before
+  // left stays until a new version has taken the place (CurStepChanged): as long as
+  // nothing else works, it may be the only thing that can still be put back.
+  if (Result = '') and (Found = InOrder) and Installing and (not Discard(Part(Coming))) then
+    Found := HeldOpen;
   if Result = '' then
-  begin
-    Kept := DataFolderIn(ExpandConstant('{app}'));
-    if (Kept = '') and Inside(GetEnv('LCA_HOME')) then
-      Kept := GetEnv('LCA_HOME');
-    if (Kept = '') and Inside(GetEnv('LCA_CONFIG')) then
-      Kept := GetEnv('LCA_CONFIG');
-    if Kept <> '' then
-      Result := 'Recordings or settings are kept inside the program folder, or a folder there cannot be read:' + #13#10 + Kept + Gap + 'Nothing was changed.' + Gap + 'Move them to another place, then ' + Again + '.';
-  end;
-  // What an earlier installation left: whether it can be put in order is decided before
-  // anything is closed or deleted. Removing asks the same, because it deletes by name.
-  What := GoOn;
-  if Result = '' then
-  begin
-    What := Plan();
-    if (What = NotClear) and Installing then
-      Result := 'An earlier installation was cut off, or something is in the program folder that this installer did not put there:' + #13#10 + ExpandConstant('{app}') + Gap + 'Nothing was changed.' + Gap + 'Look into that folder and move away what you want to keep. Then delete that folder and ' + Again + '. Your recordings are not in that folder; they stay.'
-    else if What = NotClear then
-      Result := 'An earlier installation was cut off, or something is in the program folder that the installer did not put there:' + #13#10 + ExpandConstant('{app}') + Gap + 'Nothing was changed.' + Gap + 'Look into that folder and move away what you want to keep. Then delete that folder yourself; Windows offers to take the program off its list the next time you remove it. Your recordings are not in that folder; they stay.';
-  end;
-  if (Result = '') and Running() then
-  begin
-    // Something of this installation runs. Only then, and only a whole version, is
-    // asked to end; a program started from somewhere else is not this one's business.
-    Code := NotOpen;
-    if Mark(ProgramDir()) = GoodMark then
-      Code := AskToEnd();
-    // Only a program that this closed is opened again afterwards.
-    WasOpen := (Code = 0);
-    // Whatever it answered, the look at the files follows.
-    if Code = StillRecording then
-      Result := 'A recording is running.' + Gap + 'Nothing was changed, and the recording goes on.' + Gap + 'Stop and save the recording in {#AppName}, then ' + Again + '.'
-    else if Code = StillWorking then
-      Result := '{#AppName} is at work: it writes a transcript or a summary, or it downloads its speech parts.' + Gap + 'Nothing was changed, and the work goes on.' + Gap + 'Wait until it is done, then ' + Again + '.'
-    else if StillOpen() then
-      Result := '{#AppName} is still open, or it does not answer.' + Gap + 'Nothing was changed.' + Gap + 'Close its window, then ' + Again + '. If no window is open, restart the computer first.';
-  end;
-  if (Result = '') and Installing then
-  begin
-    // Only now, with everything closed, is anything deleted or moved. The name for
-    // waste has to be free afterwards: the installation needs it to undo itself.
-    if not Cleared() then
-      Result := 'Files that an earlier update left over cannot be removed right now.' + Gap + 'The program and your recordings were not changed.' + Gap + 'Restart the computer, then ' + Again + '.'
-    else if (not PutInOrder(What)) or DirExists(ProgramDir() + Leftover) then
-      Result := 'What an earlier installation left behind cannot be put in order right now.' + Gap + 'Your recordings were not changed.' + Gap + 'Restart the computer, then ' + Again + '.';
-  end;
+    Result := Told(Found, Again);
   if Result <> '' then
   begin
     OpenAgain();
@@ -711,8 +922,8 @@ end;
 
 procedure Remember();
 begin
-  // How Windows lists the program now, to put that back if this installation fails
-  // after Windows has taken it for done.
+  // How Windows lists the program now, to put that back if the new version does not
+  // take its place after Windows has taken the installation for done.
   WasListed := RegKeyExists(HKA, UninstallKey);
   HadVersion := RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', OldVersion);
   HadNumbers := RegQueryDWordValue(HKA, UninstallKey, 'MajorVersion', OldMajor) and RegQueryDWordValue(HKA, UninstallKey, 'MinorVersion', OldMinor);
@@ -720,200 +931,66 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  // A text here stops the installation before anything is changed.
-  Result := WhyNotNow('start this installer again', True);
-  if Result <> '' then
+  // A text here stops the installation before anything is copied.
+  Result := '';
+  // First of all the list: a full disk would show here, and nothing was closed yet.
+  try
+    ExtractTemporaryFile('{#Manifest}');
+  except
+    Result := 'The installer could not unpack its list of files:' + #13#10 + GetExceptionMessage + Gap + 'Nothing was changed.' + Gap + 'Make room on the disk, then start this installer again.';
     Exit;
-  Moved := False;
+  end;
+  Result := WhyNotNow(WithInstaller, True);
+  if Result <> '' then
+  begin
+    Log('Not installed: ' + Result);
+    Exit;
+  end;
   Remember();
-  // Noted first, so that whatever is cut off from here on can be told from other things.
-  Began := Note(Filling, True);
-  if not Began then
-    Result := 'Nothing can be written into the program folder:' + #13#10 + ExpandConstant('{app}') + Gap + 'Nothing was changed.' + Gap + 'Restart the computer, then start this installer again.'
-  else if DirExists(ProgramDir()) then
-  begin
-    // The present version is moved aside, not deleted, until the new one is in place.
-    Moved := RenameFile(ProgramDir(), ProgramDir() + Before);
-    if not Moved then
-    begin
-      Began := False;
-      Note(Filling, False);
-      Result := 'The version that is installed now could not be moved aside.' + Gap + 'Nothing was changed.' + Gap + 'Restart the computer, then start this installer again.';
-    end;
-  end;
-  if Result <> '' then
-  begin
-    OpenAgain();
-    LetGo();
-  end;
+  Began := True;
 end;
 
-procedure PutBack();
-begin
-  // The installation did not get through: what it began goes out of the way, and the
-  // version that was there comes back. Only after this installer began to change things.
-  if not Began then
-    Exit;
-  if DirExists(ProgramDir()) and (not Retire(ProgramDir())) then
-  begin
-    // It stays, without saying that it is whole, next to the note. The next
-    // installation clears it and puts the version before back.
-    DeleteFile(ProgramDir() + Complete);
-    Log('What this installation began could not be moved out of the way. The next installation does it.');
-    Exit;
-  end;
-  if Moved then
-  begin
-    if RenameFile(ProgramDir() + Before, ProgramDir()) then
-      Moved := False
-    else
-      Log('The version before stays in ' + ProgramDir() + Before + ': it could not be moved back. The next installation puts it back.');
-  end;
-  if not Moved then
-  begin
-    Note(Filling, False);
-    // After a first installation that Windows undid, the folder is empty and goes too.
-    RemoveDir(ExpandConstant('{app}'));
-  end;
-  Began := False;
-end;
-
-procedure ListAsBefore();
+function Loads(): Boolean;
 var
-  Code: Integer;
+  List: String;
 begin
-  // Windows has taken the installation for done: it lists the new version, and the
-  // removal and the icons are in place. Nothing undoes that by itself any more.
-  if Mark(ProgramDir()) = GoodMark then
-  begin
-    // The version before is back, so Windows lists that one again. The removal that
-    // is there now removes the version before just as well: it deletes whole folders.
-    if HadVersion then
-      RegWriteStringValue(HKA, UninstallKey, 'DisplayVersion', OldVersion);
-    if HadNumbers then
-    begin
-      RegWriteDWordValue(HKA, UninstallKey, 'MajorVersion', OldMajor);
-      RegWriteDWordValue(HKA, UninstallKey, 'MinorVersion', OldMinor);
-      RegWriteDWordValue(HKA, UninstallKey, 'VersionMajor', OldMajor);
-      RegWriteDWordValue(HKA, UninstallKey, 'VersionMinor', OldMinor);
-    end;
-  end
-  else if (not WasListed) and (not DirExists(ProgramDir() + Before)) and (not DirExists(ExpandConstant('{app}\parts'))) then
-  begin
-    // A first installation: nothing of it stays, not in the Windows app list and no
-    // icon. The removal that was just put there does that; it needs the lock.
-    LetGo();
-    if not Exec(ExpandConstant('{uninstallexe}'), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-      Log('What was installed could not be removed again. Remove {#AppName} in Windows'' settings.');
+  // Whether the new version is all there and works: every file as this installer
+  // brought it, its own list the same as the installer's, and it loads.
+  Result := False;
+  List := ExpandConstant('{tmp}\{#Manifest}');
+  try
+    Result := Whole(Part(''), List)
+      and (CompareText(GetSHA256OfFile(Part(FileList)), GetSHA256OfFile(List)) = 0)
+      and Imports();
+  except
+    Log('The new version could not be checked: ' + GetExceptionMessage);
   end;
 end;
 
-procedure Discard();
-begin
-  // The new version is in place; the one that was moved aside can go.
-  if not Moved then
-    Exit;
-  if Retire(ProgramDir() + Before) then
-    Moved := False
-  else
-    Log('The version before stays in ' + ProgramDir() + Before + '. The new version says that it is whole, so the next update clears it away.');
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-begin
-  if CurStep = ssPostInstall then
-  begin
-    if Whole() and WriteMark() then
-    begin
-      // Every file is in place as it was built, and the folder says so: from here on
-      // the new version counts.
-      Finished := True;
-      Discard();
-      Note(Filling, False);
-    end
-    else
-    begin
-      // Windows went through with it, so nothing is undone by itself any more.
-      Failed := True;
-      Log('Not every file is in place. Nothing of the new version is kept.');
-      PutBack();
-      ListAsBefore();
-    end;
-    // From here on the program may start again. It was open before, so it is opened again.
-    LetGo();
-    OpenAgain();
-  end;
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if (CurPageID = wpFinished) and Failed then
-  begin
-    WizardForm.FinishedHeadingLabel.Caption := '{#AppName} was not installed';
-    if Mark(ProgramDir()) = GoodMark then
-      WizardForm.FinishedLabel.Caption := 'Not every file could be copied. The version you had before is back and works as it did. Your recordings and settings were not changed.' + Gap + 'Start this installer again. If it happens again, restart the computer first.'
-    else
-      WizardForm.FinishedLabel.Caption := 'Not every file could be copied, so nothing was kept. Your recordings and settings were not changed.' + Gap + 'Start this installer again. If it happens again, restart the computer first.';
-    // The labels have the size of the words they had before.
-    WizardForm.FinishedHeadingLabel.AdjustHeight;
-    WizardForm.FinishedLabel.Top := WizardForm.FinishedHeadingLabel.Top + WizardForm.FinishedHeadingLabel.Height + ScaleY(12);
-    WizardForm.FinishedLabel.AdjustHeight;
-  end;
-end;
-
-function GetCustomSetupExitCode(): Integer;
-begin
-  // Also without a window, whoever started this learns that nothing was installed.
-  Result := 0;
-  if Failed then
-    Result := NotCompleted;
-end;
-
-procedure DeinitializeSetup();
-begin
-  if (not Finished) and (not Failed) then
-    PutBack();
-  // Back as it was: then also open, if it was. Never next to something half done.
-  OpenAgain();
-  LetGo();
-end;
-
-function ModelsFolder(): String;
+function ChangeOver(): Boolean;
 var
-  Found: TFindRec;
-  Any: Boolean;
+  Old, Free: Boolean;
 begin
-  // Where speech models are kept for all programs that use them (settings.py), if any
-  // of this program's kind is there.
-  Result := GetEnv('HF_HUB_CACHE');
-  if Result = '' then
+  // The new version takes the place of the one before. False if it did not; then the
+  // one before is back in its place, unless Windows did not give it its name back.
+  Result := False;
+  Old := DirExists(Part(''));
+  Free := True;
+  if Old then
   begin
-    Result := GetEnv('HF_HOME');
-    if Result = '' then
-      Result := ExpandConstant('{%USERPROFILE}\.cache\huggingface');
-    Result := Result + '\hub';
+    Free := MoveAside(Before);
+    if (not Free) and DirExists(Part('')) then
+      Exit;
   end;
-  Any := False;
-  if FindFirst(Result + '\models--Systran--faster-whisper-*', Found) then
-  begin
-    try
-      repeat
-        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-          Any := True;
-      until Any or (not FindNext(Found));
-    finally
-      FindClose(Found);
-    end;
-  end;
-  if not Any then
-    Result := '';
-end;
-
-function MayOpenNow(): Boolean;
-begin
-  // The tick box on the last page: not when it was opened again already, and never
-  // when nothing was installed.
-  Result := (not OpenedAgain) and (not Failed);
+  Result := Free and RenameSoon(Part(Coming), Part('')) and Loads();
+  if Result or (not Old) then
+    Exit;
+  if DirExists(Part('')) then
+    RenameSoon(Part(''), Part(Coming));
+#ifndef LosesTheNameAtTheEnd
+  if DirExists(Part(Coming)) and (not DirExists(Part(''))) then
+    RenameSoon(Part(Before), Part(''));
+#endif
 end;
 
 function IconFile(Folder: String): String;
@@ -956,6 +1033,230 @@ begin
     DeleteFile(IconFile(Folder));
 end;
 
+procedure ListAsBefore();
+begin
+  // Windows has taken the installation for done and lists the new version. The version
+  // before is the one that is there, so Windows lists that one again.
+  if HadVersion then
+    RegWriteStringValue(HKA, UninstallKey, 'DisplayVersion', OldVersion);
+  if HadNumbers then
+  begin
+    RegWriteDWordValue(HKA, UninstallKey, 'MajorVersion', OldMajor);
+    RegWriteDWordValue(HKA, UninstallKey, 'MinorVersion', OldMinor);
+    RegWriteDWordValue(HKA, UninstallKey, 'VersionMajor', OldMajor);
+    RegWriteDWordValue(HKA, UninstallKey, 'VersionMinor', OldMinor);
+  end;
+end;
+
+function CanGo(Name: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  // Whether nothing holds this file, so that it can be deleted. One that is not there
+  // can go too.
+  Result := True;
+  if not FileExists(Name) then
+    Exit;
+  try
+    Stream := TFileStream.Create(Name, OpenReadWrite or ShareExclusive);
+    Stream.Free;
+  except
+    Result := False;
+  end;
+end;
+
+function TakeBack(): Boolean;
+begin
+  // A first installation that did not work leaves nothing that could be opened. True
+  // if all of it is gone again. While something is left, Windows keeps its line and the
+  // removal, so that the rest can be removed there.
+  Log('Taking the installation back.');
+  Result := Discard(Part(''));
+  if not Discard(Part(Coming)) then
+    Result := False;
+  if WasListed then
+  begin
+    // Windows listed the program here before, without a version in its place.
+    ListAsBefore();
+    Exit;
+  end;
+  RemoveOwnIcon('{userprograms}');
+  RemoveOwnIcon('{userdesktop}');
+  if not Result then
+    Exit;
+  // The removal has two files and only works with both. If one of them is held open
+  // right now, both stay. (Something can still take hold of one between this look
+  // and the deleting; then the folder and the line in the Windows app list stay.)
+  if not (CanGo(ExpandConstant('{app}\unins000.exe')) and CanGo(ExpandConstant('{app}\unins000.dat'))) then
+  begin
+    Log('The removal is held open, so it stays, and so does the line in the Windows app list.');
+    Result := False;
+    Exit;
+  end;
+  DeleteFile(ExpandConstant('{app}\unins000.exe'));
+  DeleteFile(ExpandConstant('{app}\unins000.dat'));
+  RemoveDir(ExpandConstant('{app}'));
+  if DirExists(ExpandConstant('{app}')) then
+  begin
+    // Windows keeps its line: with it the next run of the installer is let into this
+    // folder and clears up what is left.
+    Log('Some files of the installer are left in ' + ExpandConstant('{app}'));
+    Result := False;
+    Exit;
+  end;
+  // Windows must not list something that is not there.
+  RegDeleteKeyIncludingSubkeys(HKA, UninstallKey);
+  if RegKeyExists(HKA, UninstallKey) then
+  begin
+    Log('The line in the Windows app list could not be taken away.');
+    Result := False;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Update: Boolean;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  // Windows went through with its part: every file is copied beside the program.
+  Reached := True;
+  Update := DirExists(Part(''));
+  WasUpdate := Update;
+  if ChangeOver() then
+  begin
+    // What stays of the version before, the next run takes away (Repair).
+    Discard(Part(Before));
+    Discard(Part(Going));
+  end
+  else
+  begin
+    ExitCode := NotCompleted;
+    Log('The new version did not take its place. Nothing of it is kept.');
+    if not Update then
+    begin
+      LeftOver := not TakeBack();
+      if LeftOver then
+        SuppressibleMsgBox('{#AppName} could not be installed: some of its files are missing or damaged, and some of them could not be deleted again.' + Gap + 'Nothing was started. Your recordings and settings were not changed.' + Gap + 'Restart the computer, then start this installer again.', mbError, MB_OK, IDOK)
+      else
+        SuppressibleMsgBox('{#AppName} could not be installed: some of its files are missing or damaged.' + Gap + 'Nothing was started. Your recordings and settings were not changed.' + Gap + 'A virus scanner may have taken the files. Look at what it says, then start this installer again.', mbError, MB_OK, IDOK);
+    end
+    else if DirExists(Part(Before)) or (not DirExists(Part(''))) then
+    begin
+      // The version before is not back in its place: it is beside it, or nothing is in
+      // the place at all. Nothing more is deleted, because what is still there may be
+      // all there is. The next run finds out what is good (Repair). Windows lists the
+      // version before again: that is the one the next run puts back.
+      ListAsBefore();
+      Damaged := True;
+      if DirExists(Part(Before)) and (not DirExists(Part(''))) then
+        SuppressibleMsgBox(Told(NameGone, WithInstaller), mbError, MB_OK, IDOK)
+      else
+        SuppressibleMsgBox('The version from before could not be put back, so {#AppName} does not start right now.' + Gap + 'Your recordings and settings were not touched.' + Gap + 'Restart the computer, then start this installer again.', mbError, MB_OK, IDOK);
+    end
+    else
+    begin
+      // The version before is in its place, and nothing of it is left beside it.
+      Discard(Part(Coming));
+      ListAsBefore();
+      if Unproven then
+      begin
+        Damaged := True;
+        SuppressibleMsgBox('{#AppName} could not be installed, and what an earlier try left in its folder does not start either.' + Gap + 'Your recordings and settings were not touched.' + Gap + 'Restart the computer, then start this installer again. If this comes again, remove {#AppName} in Windows'' settings (Apps, Installed apps) and install it again. Your recordings stay.', mbError, MB_OK, IDOK);
+      end
+      else
+        SuppressibleMsgBox('The new version could not take its place, so the version from before is still there and works as it did.' + Gap + 'Your recordings and settings were not changed.' + Gap + 'Start this installer again. If it happens again, restart the computer first.', mbError, MB_OK, IDOK);
+    end;
+  end;
+  // From here on the program may start again. It was open before, so it is opened again.
+  LetGo();
+  OpenAgain();
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (ExitCode <> 0) then
+  begin
+    // It has just been told why. This page must not say that all went well.
+    WizardForm.FinishedHeadingLabel.Caption := '{#AppName} was not installed';
+    WizardForm.FinishedLabel.Caption := 'Nothing new is on this computer. Your recordings and settings were not changed.';
+    if LeftOver then
+      WizardForm.FinishedLabel.Caption := 'Some of its files could not be deleted again. Restart the computer, then start this installer again. Your recordings and settings were not changed.'
+    else if Damaged then
+    begin
+      WizardForm.FinishedHeadingLabel.Caption := '{#AppName} does not start right now';
+      WizardForm.FinishedLabel.Caption := 'Restart the computer, then start this installer again. Your recordings and settings were not touched.';
+    end
+    else if WasUpdate then
+    begin
+      WizardForm.FinishedHeadingLabel.Caption := '{#AppName} was not updated';
+      WizardForm.FinishedLabel.Caption := 'The version from before is still there and works as it did. Your recordings and settings were not changed.';
+    end;
+    // The labels have the size of the words they had before.
+    WizardForm.FinishedHeadingLabel.AdjustHeight;
+    WizardForm.FinishedLabel.Top := WizardForm.FinishedHeadingLabel.Top + WizardForm.FinishedHeadingLabel.Height + ScaleY(12);
+    WizardForm.FinishedLabel.AdjustHeight;
+  end;
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  // Also without a window, whoever started this learns that nothing was installed.
+  Result := ExitCode;
+end;
+
+procedure DeinitializeSetup();
+begin
+  // Always called at the end, also after an error or a cancel. The program itself was
+  // never away; only what was copied beside it goes.
+  if Began and (not Reached) then
+  begin
+    Discard(Part(Coming));
+    RemoveDir(ExpandConstant('{app}'));
+  end;
+  // Back as it was: then also open, if it was. Never next to something half done.
+  OpenAgain();
+  LetGo();
+end;
+
+function ModelsFolder(): String;
+var
+  Found: TFindRec;
+  Any: Boolean;
+begin
+  // Where speech models are kept for all programs that use them (settings.py), if any
+  // of this program's kind is there.
+  Result := GetEnv('HF_HUB_CACHE');
+  if Result = '' then
+  begin
+    Result := GetEnv('HF_HOME');
+    if Result = '' then
+      Result := ExpandConstant('{%USERPROFILE}\.cache\huggingface');
+    Result := Result + '\hub';
+  end;
+  Any := False;
+  if FindFirst(Result + '\models--Systran--faster-whisper-*', Found) then
+  begin
+    try
+      repeat
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          Any := True;
+      until Any or (not FindNext(Found));
+    finally
+      FindClose(Found);
+    end;
+  end;
+  if not Any then
+    Result := '';
+end;
+
+function MayOpenNow(): Boolean;
+begin
+  // The tick box on the last page: not when it was opened again already, and never
+  // when nothing was installed.
+  Result := (not OpenedAgain) and (ExitCode = 0);
+end;
+
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 var
   Icons, Existing: String;
@@ -964,12 +1265,12 @@ begin
   if WizardIsTaskSelected('desktopicon') then
     Icons := 'Start menu and desktop';
   Existing := '';
-  if FileExists(ProgramDir() + '\python\python.exe') then
-    Existing := NewLine + NewLine + 'There is already a version here' + NewLine +
+  if FileExists(Part('\python\python.exe')) then
+    Existing := 'There is already a version here' + NewLine +
       Space + 'It is replaced. Your recordings, transcripts and settings stay.' + NewLine +
       Space + 'If it is open, it closes now and opens again afterwards.' + NewLine +
-      Space + 'While it records a call or is at work on one, nothing is changed.';
-  Result :=
+      Space + 'While it records a call or is at work on one, nothing is changed.' + NewLine + NewLine;
+  Result := Existing +
     'What' + NewLine +
     Space + '{#AppName} {#PlainVersion}, with its own Python {#PythonVersion}' + NewLine +
     Space + 'A Python you already have is not used and not changed.' + NewLine + NewLine +
@@ -988,21 +1289,58 @@ begin
     Space + '({#SmallestModel} to {#LargestModel} MB, your choice).' + NewLine + NewLine +
     'Removing it' + NewLine +
     Space + 'Windows'' settings, Apps, Installed apps' + NewLine +
-    Space + 'Your recordings stay. Removing the program never deletes them.' + Existing;
+    Space + 'Your recordings stay. Removing the program never deletes them.';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Why: String;
-  Code: Integer;
+  Code, Found: Integer;
 begin
   // Asked after the person has said yes and right before anything is removed, so that
   // no recording can begin in between.
   if CurUninstallStep = usAppMutexCheck then
   begin
     Why := WhyNotNow('remove it again', False);
+    if (Why = '') and (not (Unused(Part(Before), 1) and Unused(Part(Coming), 1) and Unused(Part(Going), 1))) then
+    begin
+      // Something still runs from a version that a power cut left under another name.
+      Why := Told(HeldOpen, 'remove it again');
+      OpenAgain();
+      LetGo();
+    end;
+    if (Why = '') and DirExists(Part('')) then
+    begin
+      // A name of its own, so that a version kept for a repair is not touched before
+      // this is certain. From here on nothing of the program runs, and nothing of it
+      // can start. Its programs are deleted first (Discard); if one of them began in
+      // the last moment, the folder gets its name back and nothing is removed.
+      Found := InOrder;
+      if not (Discard(Part(Going)) and MoveAside(Going)) then
+      begin
+        Found := HeldOpen;
+        if not DirExists(Part('')) then
+          Found := NameGone;
+      end
+      else if (not Discard(Part(Going))) and (not Unused(Part(Going), 1)) then
+      begin
+        // One of its programs began in the last moment and is whole again (Discard).
+        // If only other files could not be deleted, Windows' own removal goes on and
+        // says at the end what is left.
+        Found := HeldOpen;
+        if not RenameSoon(Part(Going), Part('')) then
+          Found := NameGone;
+      end;
+      Why := Told(Found, 'remove it again');
+      if Why <> '' then
+      begin
+        OpenAgain();
+        LetGo();
+      end;
+    end;
     if Why <> '' then
     begin
+      Log('Not removed: ' + Why);
       if not UninstallSilent then
         SuppressibleMsgBox(Why, mbError, MB_OK, IDOK);
       Abort;
@@ -1021,8 +1359,14 @@ begin
     if not UninstallSilent then
     begin
       Why := '';
+      if DirExists(ExpandConstant('{app}')) then
+        Why := '{#AppName} is removed, but some of its files could not be deleted. Delete this folder yourself after a restart:' + Gap + ExpandConstant('{app}');
       if DirExists(DataFolder()) then
-        Why := 'Your recordings, transcripts and settings are still here:' + Gap + DataFolder() + Gap + 'Keep the folder if you want to install {#AppName} again. Otherwise delete it yourself.';
+      begin
+        if Why <> '' then
+          Why := Why + Gap;
+        Why := Why + 'Your recordings, transcripts and settings are still here:' + Gap + DataFolder() + Gap + 'Keep the folder if you want to install {#AppName} again. Otherwise delete it yourself.';
+      end;
       if ModelsFolder() <> '' then
       begin
         if Why <> '' then

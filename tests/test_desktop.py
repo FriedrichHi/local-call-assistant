@@ -11,6 +11,7 @@ import struct
 import subprocess
 import threading
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -620,6 +621,29 @@ def test_the_icon_command_writes_the_file(tmp_path: Path) -> None:
     assert icon.main([str(tmp_path / "a.ico")]) == 0
     assert (tmp_path / "a.ico").read_bytes() == icon.ico()
     assert icon.main([]) == 2
+
+
+def test_the_pictures_of_the_installer_are_the_same_drawing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wide, high, drawing = 64, 96, 32
+    monkeypatch.setattr(icon, "INSTALLER_ICON", 16)
+    monkeypatch.setattr(icon, "INSTALLER_PANEL", (wide, high, drawing))
+    assert icon.main(["--installer", str(tmp_path)]) == 0
+    assert (tmp_path / "small.png").read_bytes() == icon.png(16)
+    panel = (tmp_path / "panel.png").read_bytes()
+    assert panel.startswith(b"\x89PNG\r\n\x1a\n")
+    assert struct.unpack_from(">II", panel, 16) == (wide, high)
+    start = panel.index(b"IDAT")
+    rows = zlib.decompress(panel[start + 4:start + 4 + struct.unpack_from(">I", panel, start - 4)[0]])
+
+    def at(x: int, y: int) -> tuple[int, ...]:
+        begin = y * (1 + 4 * wide) + 1 + 4 * x
+        return tuple(rows[begin:begin + 4])
+
+    assert at(0, 0) == at(wide - 1, high - 1) == (*icon.PAPER, 255)  # filled to the corners
+    assert at(wide // 2, high // 2) == (*icon.GOLD, 255)             # the tallest bar, in the middle
+    assert at(wide // 2 - 5, high // 2) == (*icon.INK, 255)
+    assert at(wide // 2, 8) == (*icon.PAPER, 255)                    # above the drawing
 
 
 # ----- the last steps of the first start ---------------------------------------------------

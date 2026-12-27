@@ -26,7 +26,7 @@ jobs:
   installer:
     # This machine has Inno Setup 6.7.
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,6 +47,8 @@ jobs:
           -Setup (Get-ChildItem dist/*-Setup.exe).FullName
           -FailingSetup (Get-ChildItem build/installer/failing/*-FailsHalfway.exe).FullName
           -FailingAtTheEndSetup (Get-ChildItem build/installer/failing/*-FailsAtTheEnd.exe).FullName
+          -LosesTheNameSetup (Get-ChildItem build/installer/failing/*-LosesTheName.exe).FullName
+          -LosesTheNameAtTheEndSetup (Get-ChildItem build/installer/failing/*-LosesTheNameAtTheEnd.exe).FullName
       - name: Keep what the installer wrote down, if it failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -62,4 +64,26 @@ jobs:
             dist/*-Setup.exe
             dist/*-Setup.exe.sha256
           if-no-files-found: error
+          retention-days: 7
+      # Only pictures: the checks are done and the installer is kept by now. A page that
+      # looks different from what this expects must not hide that, so these two steps
+      # may fail, and the first one has a time of its own.
+      - name: Pictures of the installer's pages
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: powershell
+        run: >
+          ./packaging/windows/Show-Installer.ps1
+          -Setup (Get-ChildItem dist/*-Setup.exe).FullName
+          -FailingAtTheEndSetup (Get-ChildItem build/installer/failing/*-FailsAtTheEnd.exe).FullName
+          -Pictures build/installer/pictures
+      - name: Keep the pictures
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-pictures
+          path: build/installer/pictures/*.png
+          if-no-files-found: ignore
           retention-days: 7

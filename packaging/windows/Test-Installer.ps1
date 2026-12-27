@@ -3,9 +3,10 @@ Tries the installer for real: install without showing anything, start its Python
 fill the folder for the speech parts, import them, update over it, remove it, and check
 after every step that the folder with recordings and settings is the same, byte for byte.
 In between, everything that must be refused or put in order: a folder of somebody else,
-a program that runs, recordings inside the program folder, a second installer, what a
-cut-off update left, an update that fails after it copied its files, and one that finds
-at the very end that a file is not as it was built.
+a program that runs, a recording that runs, a download of the speech parts, recordings
+inside the program folder, a second installer, what a power cut left between two names,
+an update that fails after it copied its files, one that finds at the very end that a
+file is not as it was built, and one that does not get the name of its folder back.
 
 It installs and removes the program for the current user, so it runs on GitHub's
 machine only, and always with a data folder of its own.
@@ -16,12 +17,20 @@ param(
     # The same installer with one file that is not there (Build-Installer.ps1 -WithFailingVariant).
     [Parameter(Mandatory)][string]$FailingSetup,
     # The same installer with a list of files that does not fit what it copies.
-    [Parameter(Mandatory)][string]$FailingAtTheEndSetup
+    [Parameter(Mandatory)][string]$FailingAtTheEndSetup,
+    # The same installer, which leaves the program under its other name after the proof
+    # that nothing runs: as if Windows had not given the folder its name back.
+    [Parameter(Mandatory)][string]$LosesTheNameSetup,
+    # And one that fails at the very end and then does not get the name back for the
+    # version from before.
+    [Parameter(Mandatory)][string]$LosesTheNameAtTheEndSetup
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if ($env:GITHUB_ACTIONS -ne 'true') {
+# GitHub's own machines only: one that somebody set up for GitHub at home says "true" to
+# the first question as well.
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'This test installs and removes the program. It runs on GitHub''s machine only.'
 }
 
@@ -29,24 +38,26 @@ $Bundle = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'Bundle.psd1')
 $Silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 $App = Join-Path $env:LOCALAPPDATA "Programs\$($Bundle.Name)"
 $Program = Join-Path $App 'program'
-$Aside = Join-Path $App 'program.before'
-$Mark = 'installation.txt'
-# The installer's note of what it has begun and not finished: its first line is the
-# AppId, then a word for each thing. Without the word a folder is not the installer's.
-$Note = Join-Path $App 'update-in-progress.txt'
-$NewLine = "$([char]13)$([char]10)"
+# The names the program folder has on its way: the version before an update, the new
+# one while it is copied, and the one that is being removed (installer.iss).
+$OldProgram = Join-Path $App 'program.old'
+$NewProgram = Join-Path $App 'program.new'
+$GoneProgram = Join-Path $App 'program.gone'
+$List = Join-Path $Program 'files.txt'
 $Python = Join-Path $Program 'python\python.exe'
 $Parts = Join-Path $App 'parts'
 $Key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$($Bundle.AppId)}_is1"
 $Refused = 7  # Inno Setup: the step before installing found that it cannot go on
+$RefusedLog = Join-Path $env:RUNNER_TEMP 'refused.log'
+$RemovalLog = Join-Path $env:RUNNER_TEMP 'removal.log'
 $NotCompleted = 20  # installer.iss: every file was copied, but not all are as they were built
 $Notepad = Join-Path $env:WINDIR 'System32\notepad.exe'
 $WaitSeconds = 600
 
 function Get-Icon([string]$Place) {
     # Looked up when needed: a fresh machine may not have these folders yet.
-    $folder = [Environment]::GetFolderPath([Environment+SpecialFolder]$Place, [Environment+SpecialFolderOption]::DoNotVerify)
-    Join-Path $folder "$($Bundle.Name).lnk"
+    $base = [Environment]::GetFolderPath([Environment+SpecialFolder]$Place, [Environment+SpecialFolderOption]::DoNotVerify)
+    Join-Path $base "$($Bundle.Name).lnk"
 }
 
 function Get-Target([string]$Icon) {
@@ -87,63 +98,72 @@ function Invoke-Setup([string]$Log, [string[]]$More = @(), [string]$Installer = 
 }
 
 function Invoke-Removal {
-    Wait-Ended (Start-Process -FilePath (Join-Path $App 'unins000.exe') -ArgumentList $Silent -PassThru)
+    Wait-Ended (Start-Process -FilePath (Join-Path $App 'unins000.exe') -ArgumentList ($Silent + ('/LOG="{0}"' -f $RemovalLog)) -PassThru)
+}
+
+function Assert-Said([string]$Log, [string]$Words, [string]$What) {
+    # Not only that it was refused, but for the reason this case is about.
+    Assert ((Test-Path -LiteralPath $Log) -and (Get-Content -LiteralPath $Log -Raw) -match $Words) $What
 }
 
 function Get-Digest([string]$Folder) {
     # Every folder and every file with its content, to see that nothing at all changed.
     $lines = foreach ($entry in Get-ChildItem -LiteralPath $Folder -Recurse -Force | Sort-Object FullName) {
-        $name = $entry.FullName.Substring($Folder.Length)
-        if ($entry.PSIsContainer) { "folder $name" } else { "file $name $($entry.Length) $((Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash)" }
+        $below = $entry.FullName.Substring($Folder.Length)
+        if ($entry.PSIsContainer) { "folder $below" } else { "file $below $($entry.Length) $((Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash)" }
     }
     $lines -join [char]10
 }
 
 function Assert-DataUntouched([string]$When) {
-    Assert ((Get-Digest $data) -eq $before) "$($When): the folder with recordings and settings is the same, byte for byte"
+    Assert ((Get-Digest $data) -eq $dataDigest) "$($When): the folder with recordings and settings is the same, byte for byte"
 }
 
 function Assert-Whole([string]$Why) {
     Assert (Test-Path -LiteralPath (Join-Path $Program 'app\local_call_assistant\__init__.py')) "$($Why): the program is whole"
     Assert (Test-Path -LiteralPath (Join-Path $Parts 'faster_whisper')) "$($Why): the speech parts are whole"
-    Assert (-not (Get-ChildItem -LiteralPath $App -Directory | Where-Object Name -match '\.(before|old)$')) "$($Why): nothing is left moved aside"
-    Assert (-not (Test-Path -LiteralPath $Note)) "$($Why): no installation is noted as in progress"
+    Assert (-not (Get-ChildItem -LiteralPath $App -Force | Where-Object Name -match '\.(new|old|gone|keep|tmp)$')) "$($Why): nothing is left under another name"
     Assert (Test-Path -LiteralPath $Key) "$($Why): Windows still lists the program"
     Assert (Test-Path -LiteralPath (Join-Path $App 'unins000.exe')) "$($Why): it can still be removed"
-    Assert ((Get-Content -LiteralPath (Join-Path $Program $Mark) -Raw).StartsWith($Bundle.AppId)) "$($Why): the version says that it is whole"
-    Invoke-Checked $Python @('-c', 'import local_call_assistant, faster_whisper')
+    $lines = @(Get-Content -LiteralPath $List)
+    Assert ($lines.Count -gt 100 -and $lines[-1] -eq "end $($lines.Count - 1)") "$($Why): the version has its list of files, with their number at the end"
+    Assert ((Get-Digest $Parts) -eq $partsBefore) "$($Why): the speech parts are the same, byte for byte"
+    Invoke-Checked $Python @('-B', '-c', 'import local_call_assistant, faster_whisper')
 }
 
 function Assert-UpdateRefused([string]$Why, [string[]]$More = @()) {
     # The update does not go through, and the program folder and the data folder are
     # exactly as they were.
-    $program = Get-Digest $App
+    $appDigest = Get-Digest $App
     $code = Invoke-Setup 'refused.log' $More
     Assert ($code -eq $Refused) "$($Why): the update is refused before anything changes (exit code $code)"
-    Assert ((Get-Digest $App) -eq $program) "$($Why): nothing in the program folder changed"
+    Assert ((Get-Digest $App) -eq $appDigest) "$($Why): nothing in the program folder changed"
     Assert-DataUntouched $Why
 }
 
-function Assert-Refused([string]$Why) {
+function Assert-Refused([string]$Why, [string]$Words = '', [string[]]$More = @()) {
     # Neither an update nor the removal may go through, and everything stays as it was.
-    Assert-UpdateRefused $Why
-    $program = Get-Digest $App
+    # With words: both say them, so it was refused for this reason and not for another.
+    Assert-UpdateRefused $Why $More
+    if ($Words) { Assert-Said $RefusedLog $Words "$($Why): the update says why" }
+    $appDigest = Get-Digest $App
     $code = Invoke-Removal
     Start-Sleep -Seconds 5
     Assert ($code -ne 0) "$($Why): the removal says that it did not happen (exit code $code)"
-    Assert ((Get-Digest $App) -eq $program) "$($Why): the removal is refused, and nothing in the program folder changed"
+    if ($Words) { Assert-Said $RemovalLog $Words "$($Why): the removal says why" }
+    Assert ((Get-Digest $App) -eq $appDigest) "$($Why): the removal is refused, and nothing in the program folder changed"
     Assert-DataUntouched "$Why, after the removal was refused"
 }
 
-function New-Version([string]$Folder, [string]$Sign, [string]$Says) {
-    # A folder that stands for a version of the program moved aside, with what it says
-    # about itself.
-    New-Item -ItemType Directory -Path $Folder -Force | Out-Null
-    [IO.File]::WriteAllText((Join-Path $Folder $Sign), 'an older version')
-    if ($Says) { [IO.File]::WriteAllText((Join-Path $Folder $Mark), $Says) }
+function Assert-NotUpdated([string]$Why, [string]$Installer = $FailingAtTheEndSetup) {
+    # An update that copies everything and then does not take the place: it says so, and
+    # recordings, settings and speech parts are the same as before.
+    $code = Invoke-Setup 'not-updated.log' @() $Installer
+    Assert ($code -eq $NotCompleted) "$($Why): the update says that it did not take its place (exit code $code)"
+    Assert (-not (Get-ChildItem -LiteralPath $App -Force | Where-Object Name -match '\.(new|old|gone|keep|tmp)$')) "$($Why): nothing is left under another name"
+    Assert ((Get-Digest $Parts) -eq $partsBefore) "$($Why): the speech parts are the same, byte for byte"
+    Assert-DataUntouched $Why
 }
-
-$Good = "$($Bundle.AppId)$([char]13)$([char]10)$($Bundle.Name) 0.0.1$([char]13)$([char]10)"
 
 # A data folder of its own. What the program itself puts there, it puts there before
 # the comparisons that follow its first use.
@@ -152,8 +172,14 @@ New-Item -ItemType Directory -Path $data -Force | Out-Null
 [IO.File]::WriteAllText((Join-Path $data 'keep.txt'), 'must stay')
 $env:LCA_HOME = $data
 $env:UV_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'uv-cache'
+# Nothing from outside says where settings or speech models are.
+$env:HF_HOME = Join-Path $env:RUNNER_TEMP 'hf'
+foreach ($other in 'LCA_CONFIG', 'HF_HUB_CACHE') { Remove-Item -LiteralPath "Env:$other" -ErrorAction SilentlyContinue }
 $env:UV_PYTHON_DOWNLOADS = 'never'
-$before = Get-Digest $data
+# Wherever this starts the installed Python it passes -B, so that Python writes nothing
+# next to the code it runs and folders can be compared. (This Python reads no settings
+# from outside, so a variable would not do.)
+$dataDigest = Get-Digest $data
 
 Assert (-not (Test-Path -LiteralPath $App)) 'the program is not installed before the test'
 
@@ -166,14 +192,14 @@ while ((Test-Path -LiteralPath $App) -and (Get-Date) -lt $deadline) { Start-Slee
 if (Test-Path -LiteralPath $App) { Get-ChildItem -LiteralPath $App -Recurse | Select-Object -First 20 -ExpandProperty FullName }
 Assert (-not (Test-Path -LiteralPath $App)) 'and nothing of it is left in the program folder'
 Assert (-not (Test-Path -LiteralPath $Key)) 'and Windows does not list the program'
-foreach ($place in 'Programs', 'DesktopDirectory') {
-    Assert (-not (Test-Path -LiteralPath (Get-Icon $place))) "and no icon is left: $place"
+foreach ($spot in 'Programs', 'DesktopDirectory') {
+    Assert (-not (Test-Path -LiteralPath (Get-Icon $spot))) "and no icon is left: $spot"
 }
 Assert-DataUntouched 'after that first installation failed'
 
 # A folder that has other things in it is not taken over.
 $foreign = Join-Path $env:RUNNER_TEMP 'somebody else'
-foreach ($name in 'program', 'parts') { New-Item -ItemType Directory -Path (Join-Path $foreign $name) -Force | Out-Null }
+foreach ($part in 'program', 'parts') { New-Item -ItemType Directory -Path (Join-Path $foreign $part) -Force | Out-Null }
 [IO.File]::WriteAllText((Join-Path $foreign 'program\theirs.txt'), 'theirs')
 $theirs = Get-Digest $foreign
 $code = Invoke-Setup 'foreign.log' @(('/DIR="{0}"' -f $foreign))
@@ -188,8 +214,8 @@ $code = Invoke-Setup 'install.log' @('/TASKS=desktopicon')
 Assert ($code -eq 0) "the installer ran without showing anything (exit code $code)"
 Assert (Test-Path -LiteralPath $Python) 'its own Python is there'
 Assert (-not (Get-Process -Name pythonw -ErrorAction SilentlyContinue)) 'the program was not opened'
-foreach ($place in 'Programs', 'DesktopDirectory') {
-    Assert ((Get-Target (Get-Icon $place)).StartsWith($App, [StringComparison]::OrdinalIgnoreCase)) "icon: $place"
+foreach ($spot in 'Programs', 'DesktopDirectory') {
+    Assert ((Get-Target (Get-Icon $spot)).StartsWith($App, [StringComparison]::OrdinalIgnoreCase)) "icon: $spot"
 }
 $shown = Get-ItemProperty -LiteralPath $Key
 Assert ($shown.DisplayVersion -match '^\d+\.\d+\.\d+\.\d+$') "Windows shows four numbers as the version ($($shown.DisplayVersion))"
@@ -197,62 +223,157 @@ Assert ($shown.DisplayName -eq $Bundle.Name) "Windows shows the name ($($shown.D
 Assert (((Get-ChildItem -LiteralPath $App -Force | ForEach-Object Name | Sort-Object) -join ',') -eq 'program,unins000.dat,unins000.exe') 'the folder has the program and its removal, nothing else'
 Assert-DataUntouched 'after the installation'
 
-Invoke-Checked $Python @('-c', 'import sys, local_call_assistant; print("Python", sys.version.split()[0], "runs the program from", local_call_assistant.__file__)')
-$paths = & $Python -c 'import sys; print("\n".join(sys.path))'
+Invoke-Checked $Python @('-B', '-c', 'import sys, local_call_assistant; print("Python", sys.version.split()[0], "runs the program from", local_call_assistant.__file__)')
+$paths = & $Python -B -c 'import sys; print("\n".join(sys.path))'
 Assert (-not ($paths | Where-Object { $_ -and -not $_.StartsWith($App, [StringComparison]::OrdinalIgnoreCase) })) 'this Python looks for code only in the program folder'
-$found = & $Python -c 'from local_call_assistant.desktop import installed; print(installed.program_folder())'
+$found = & $Python -B -c 'from local_call_assistant.desktop import installed; print(installed.program_folder())'
 Assert ($found -eq $App) "the program knows where the installer put it ($found)"
 
 # The speech parts, as the first start downloads them: fixed versions, every file checked.
 Invoke-Checked (Join-Path $Program 'uv\uv.exe') @('pip', 'install', '--python', $Python, '--target', $Parts,
     '--require-hashes', '--only-binary', ':all:', '-r', (Join-Path $Program 'requirements.txt'))
-Invoke-Checked $Python @('-c', 'import faster_whisper, av, ctranslate2; print("faster-whisper", faster_whisper.__version__, "imports")')
+Invoke-Checked $Python @('-B', '-c', 'import faster_whisper, av, ctranslate2; print("faster-whisper", faster_whisper.__version__, "imports")')
 Assert-DataUntouched 'after the speech parts were downloaded'
 # The program makes its folders the first time it is used. From here on nothing may
 # change in the folder with recordings and settings.
-Invoke-Checked $Python @('-m', 'local_call_assistant', 'status')
+Invoke-Checked $Python @('-B', '-m', 'local_call_assistant', 'status')
 New-Item -ItemType Directory -Path (Join-Path $Parts 'empty') | Out-Null  # an empty folder is no reason to refuse
-$before = Get-Digest $data
-Assert ($before -match 'keep\.txt' -and $before -match 'folder \\manifests') 'the data folder has something in it to compare'
-Invoke-Checked $Python @('-m', 'local_call_assistant', 'status')
+# The speech parts are beside the program and no part of an update: from here on they
+# stay the same, byte for byte, whatever an update does.
+$partsBefore = Get-Digest $Parts
+$dataDigest = Get-Digest $data
+Assert ($dataDigest -match 'keep\.txt' -and $dataDigest -match 'folder \\manifests') 'the data folder has something in it to compare'
+Invoke-Checked $Python @('-B', '-m', 'local_call_assistant', 'status')
 Assert-DataUntouched 'after the program was used again'
 
 # While something of the program runs, nothing is updated or removed. A recording runs
 # in exactly such a process, and the installer must never end it.
-$busy = Start-Process -FilePath $Python -ArgumentList '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
+$busy = Start-Process -FilePath $Python -ArgumentList '-B', '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 2
 try {
-    Assert-Refused 'while the program runs'
+    Assert-Refused 'while the program runs' 'In use: .*python\.exe'
     Assert (-not $busy.HasExited) 'and what ran goes on running'
 } finally { Stop-Process -Id $busy.Id -Force }
 $busy.WaitForExit()
 Assert (-not (Get-Process -Name pythonw -ErrorAction SilentlyContinue)) 'and nothing was opened afterwards: this did not close anything'
 Assert-Whole 'after those refusals'
 
+# The same while its uv runs: that is how a download of the speech parts looks from outside.
+$info = New-Object Diagnostics.ProcessStartInfo (Join-Path $Program 'uv\uv.exe'), 'pip compile -'
+$info.UseShellExecute = $false
+$info.CreateNoWindow = $true
+$info.RedirectStandardInput = $true  # it waits for a list that never comes
+$info.RedirectStandardOutput = $true
+$info.RedirectStandardError = $true
+$download = [Diagnostics.Process]::Start($info)
+Start-Sleep -Seconds 2
+try {
+    Assert (-not $download.HasExited) 'uv runs'
+    Assert-Refused 'while uv runs' 'In use: .*uv\.exe'
+    Assert (-not $download.HasExited) 'and it goes on running'
+} finally {
+    if (-not $download.HasExited) { $download.Kill() }
+    $download.WaitForExit()
+}
+Assert-Whole 'after those refusals'
+
+# A recording that runs. It is the page of the installed program with a made-up tone in
+# the place of the microphone (trial_program.py), and it gets a data folder of its own.
+function Get-Recording {
+    # Seconds recorded, pieces of sound delivered and bytes in its data folder, as the
+    # stand-in says them. Nothing if it does not record.
+    if ((Get-Said) -match '^recording (\d+) (\d+) (\d+)$') { [long]$Matches[1], [long]$Matches[2], [long]$Matches[3] }
+}
+function Get-Said {
+    # What the stand-in says about its recording; it writes that file once a second.
+    for ($try = 0; $try -lt 20; $try++) {
+        try { $said = Get-Content -LiteralPath $says -Raw -ErrorAction Stop } catch { $said = '' }
+        if ($said) { return $said }
+        Start-Sleep -Milliseconds 100
+    }
+    ''
+}
+function Start-Open([string]$DataName) {
+    # The stand-in, open without a recording, with a data folder of its own. Whoever
+    # calls this sets $env:LCA_HOME back and sees to it that the program has ended.
+    $env:LCA_HOME = Join-Path $env:RUNNER_TEMP $DataName
+    New-Item -ItemType Directory -Path $env:LCA_HOME | Out-Null
+    [IO.File]::WriteAllText((Join-Path $env:LCA_HOME 'keep.txt'), 'must stay')
+    if (Test-Path -LiteralPath $says) { Remove-Item -LiteralPath $says -Force }
+    $standIn = Start-Process -FilePath $Python -ArgumentList '-B', ('"{0}"' -f (Join-Path $PSScriptRoot 'trial_program.py')), ('"{0}"' -f $says), 'open' -PassThru -WindowStyle Hidden
+    $null = $standIn.Handle
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Said) -ne 'open' -and (Get-Date) -lt $deadline -and -not $standIn.HasExited) { Start-Sleep -Milliseconds 500 }
+    if ((Get-Said) -ne 'open') {
+        $ended = $standIn.HasExited
+        if (-not $ended) { Stop-Process -Id $standIn.Id -Force }
+        throw "FAILED: the installed program is not open (it says '$(Get-Said)'; ended by itself: $ended)"
+    }
+    'ok: the installed program is open' | Out-Host
+    $standIn
+}
+function Get-Started {
+    # What runs from the folder of the installation.
+    @(Get-Process -Name python, pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($App, [StringComparison]::OrdinalIgnoreCase) })
+}
+$ownData = $env:LCA_HOME
+$env:LCA_HOME = Join-Path $env:RUNNER_TEMP 'lca-recording'
+New-Item -ItemType Directory -Path $env:LCA_HOME | Out-Null
+$says = Join-Path $env:RUNNER_TEMP 'says.txt'
+$open = Start-Process -FilePath $Python -ArgumentList '-B', ('"{0}"' -f (Join-Path $PSScriptRoot 'trial_program.py')), ('"{0}"' -f $says) -PassThru -WindowStyle Hidden
+try {
+    $deadline = (Get-Date).AddSeconds(90)
+    while (-not ((Get-Recording) -and (Get-Recording)[0] -ge 1) -and (Get-Date) -lt $deadline -and -not $open.HasExited) { Start-Sleep -Milliseconds 500 }
+    $first = Get-Recording
+    Assert ($first -and $first[0] -ge 1) "a recording runs in the installed program ($(Get-Said))"
+    $appDigest = Get-Digest $App
+    $code = Invoke-Setup 'recording.log'
+    Assert ($code -eq $Refused) "while a recording runs, the update is refused (exit code $code)"
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'recording.log') 'Its answer: 3' 'the program answered that it records'
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'recording.log') 'A recording is running' 'and the update says that a recording is running'
+    $between = Get-Recording
+    Assert ($between -and $between[0] -gt $first[0] -and $between[1] -gt $first[1] -and $between[2] -gt $first[2]) "and the recording went on meanwhile, with sound arriving and written ($(Get-Said))"
+    $code = Invoke-Removal
+    Start-Sleep -Seconds 5
+    Assert ($code -ne 0) "and so is the removal (exit code $code)"
+    Assert-Said $RemovalLog 'A recording is running' 'and the removal says that a recording is running'
+    Assert ((Get-Digest $App) -eq $appDigest) 'nothing in the program folder changed'
+    $last = Get-Recording
+    Assert (-not $open.HasExited -and $last -and $last[0] -gt $between[0] -and $last[1] -gt $between[1] -and $last[2] -gt $between[2]) "and the recording still goes on, with sound arriving and written ($(Get-Said))"
+} finally {
+    if (-not $open.HasExited) { Stop-Process -Id $open.Id -Force }
+    $open.WaitForExit()
+    $env:LCA_HOME = $ownData
+}
+Assert (-not (Get-Process -Name pythonw -ErrorAction SilentlyContinue)) 'and nothing was opened afterwards'
+Assert-Whole 'after those refusals'
+Assert-DataUntouched 'after those refusals'
+
 # The same when somebody keeps recordings inside the program folder, also half a set.
 $own = Join-Path $Parts 'my calls'
 New-Item -ItemType Directory -Path (Join-Path $own 'recordings') -Force | Out-Null
 [IO.File]::WriteAllText((Join-Path $own 'recordings\call.wav'), 'invented')
 [IO.File]::WriteAllText((Join-Path $own 'config.toml'), '')
-Assert-Refused 'with recordings inside the program folder'
+Assert-Refused 'with recordings inside the program folder' 'kept inside the program folder'
 Remove-Item -LiteralPath $own -Recurse -Force
 Assert-Whole 'after those refusals'
 
 # Only one installer, update or removal at a time, and meanwhile the program does not start.
-$seen = & $Python -c 'from local_call_assistant.desktop import installed; print(installed.being_maintained())'
+$seen = & $Python -B -c 'from local_call_assistant.desktop import installed; print(installed.being_maintained())'
 Assert ($seen -eq 'False') 'no installer at work: the program may start'
 $held = [Threading.Mutex]::new($false, $Bundle.MaintenanceMutex)
 try {
-    $seen = & $Python -c 'from local_call_assistant.desktop import installed; print(installed.being_maintained())'
+    $seen = & $Python -B -c 'from local_call_assistant.desktop import installed; print(installed.being_maintained())'
     Assert ($seen -eq 'True') 'the program sees the lock of the installer'
-    Assert-Refused 'while another installation is at work'
+    Assert-Refused 'while another installation is at work' 'Another installation, update or removal'
 } finally { $held.Dispose() }
 Assert-Whole 'after those refusals'
 
 # Windows lists the program in this folder: a copy of it somewhere else is not taken
 # for the installation, whatever it says about itself.
 $copy = Join-Path $env:RUNNER_TEMP 'a copy'
-New-Version (Join-Path $copy 'program') 'theirs.txt' $Good
+New-Item -ItemType Directory -Path (Join-Path $copy 'program') -Force | Out-Null
+[IO.File]::WriteAllText((Join-Path $copy 'program\theirs.txt'), 'a copy of the program')
 $theirs = Get-Digest $copy
 Assert-UpdateRefused 'for a copy in another folder' @(('/DIR="{0}"' -f $copy))
 Assert ((Get-Digest $copy) -eq $theirs) 'and nothing in that copy was changed'
@@ -262,93 +383,122 @@ Assert-UpdateRefused 'for a second installation in an empty folder' @(('/DIR="{0
 Assert (-not (Test-Path -LiteralPath $elsewhere)) 'and nothing was put there'
 Assert ((Get-ItemProperty -LiteralPath $Key).'Inno Setup: App Path' -eq $App) 'and Windows still lists the program where it is'
 
-# Files of an earlier update that cannot be deleted: nothing is moved before they are gone.
-New-Item -ItemType Directory -Path (Join-Path $App 'program.old') | Out-Null
-[IO.File]::WriteAllText((Join-Path $App 'program.old\rest.txt'), 'left over')
-[IO.File]::WriteAllText($Note, "$($Bundle.AppId)$($NewLine)waste$NewLine")
-$whole = Get-Digest $App
-$stuck = [IO.File]::Open((Join-Path $App 'program.old\rest.txt'), 'Open', 'Read', 'None')
-try {
-    $code = Invoke-Setup 'stuck.log'
-    Assert ($code -eq $Refused) "with files of an earlier update that cannot go, the update is refused (exit code $code)"
-} finally { $stuck.Dispose() }
-Assert ((Get-Digest $App) -eq $whole) 'and nothing in the program folder changed'
-Assert-DataUntouched 'after that refusal'
-
-# The same folder without the installer's note that it is its waste: it could be
-# somebody's work, so it is not deleted, and removing the program does not delete it either.
-Remove-Item -LiteralPath $Note -Force
-Assert-Refused 'with a folder of the name for waste that the installer did not make'
-Remove-Item -LiteralPath (Join-Path $App 'program.old') -Recurse -Force
-# A file with the name of the note that is not the note is not written over.
-[IO.File]::WriteAllText($Note, 'my own notes')
-Assert-Refused 'with a file of the name of the note that the installer did not write'
-Remove-Item -LiteralPath $Note -Force
+# A plain file with the name of one of the installer's folders is somebody's: it is
+# named, and neither deleted nor taken for a folder that is missing.
+[IO.File]::WriteAllText($OldProgram, 'mine')
+Assert-Refused 'with a file where the installer needs a folder' 'There is a file where'
+Assert ((Get-Content -LiteralPath $OldProgram -Raw) -eq 'mine') 'and that file is still there'
+Remove-Item -LiteralPath $OldProgram -Force
+# Nor is a folder of such a name deleted that is no version of this program: it could
+# be somebody's copy of recordings, or of settings.
+New-Item -ItemType Directory -Path (Join-Path $NewProgram 'recordings') -Force | Out-Null
+[IO.File]::WriteAllText((Join-Path $NewProgram 'recordings\call.wav'), 'invented')
+Assert-Refused 'with a folder of somebody else under the name for a new version' 'did not put there'
+Assert ((Get-Content -LiteralPath (Join-Path $NewProgram 'recordings\call.wav') -Raw) -eq 'invented') 'and what is in it is still there'
+Remove-Item -LiteralPath $NewProgram -Recurse -Force
+New-Item -ItemType Directory -Path $GoneProgram | Out-Null
+[IO.File]::WriteAllText((Join-Path $GoneProgram 'config.toml'), 'theirs')
+Assert-Refused 'with a folder of somebody else under the name for a removal' 'did not put there'
+Assert ((Get-Content -LiteralPath (Join-Path $GoneProgram 'config.toml') -Raw) -eq 'theirs') 'and what is in it is still there'
+Remove-Item -LiteralPath $GoneProgram -Recurse -Force
+# The same for something of the installer with something else beside it, deeper down,
+# and for the folder of the program itself.
+New-Item -ItemType Directory -Path (Join-Path $NewProgram 'backup\recordings') -Force | Out-Null
+[IO.File]::WriteAllText((Join-Path $NewProgram 'requirements.txt'), 'looks like ours')
+[IO.File]::WriteAllText((Join-Path $NewProgram 'backup\recordings\call.wav'), 'invented')
+Assert-Refused 'with something of somebody else beside something of the installer' 'did not put there'
+Assert ((Get-Content -LiteralPath (Join-Path $NewProgram 'backup\recordings\call.wav') -Raw) -eq 'invented') 'and what is in it is still there'
+Remove-Item -LiteralPath $NewProgram -Recurse -Force
+[IO.File]::WriteAllText((Join-Path $Program 'my settings.toml'), 'theirs')
+Assert-Refused 'with a file of somebody else in the folder of the program' 'did not put there'
+Assert ((Get-Content -LiteralPath (Join-Path $Program 'my settings.toml') -Raw) -eq 'theirs') 'and that file is still there'
+Remove-Item -LiteralPath (Join-Path $Program 'my settings.toml') -Force
 Assert-Whole 'after those refusals'
 
-# What an earlier update left is acted on only when it is clear which version is whole.
-# Not clear: the version here cannot be read, so it may or may not be whole.
-New-Version $Aside 'older.txt' $Good
-$whole = Get-Digest $App
-$unreadable = [IO.File]::Open((Join-Path $Program $Mark), 'Open', 'Read', 'None')
-try {
-    $code = Invoke-Setup 'unreadable.log'
-    Assert ($code -eq $Refused) "with a version that cannot be read next to an older one, the update is refused (exit code $code)"
-} finally { $unreadable.Dispose() }
-Assert ((Get-Digest $App) -eq $whole) 'and nothing in the program folder changed'
-Remove-Item -LiteralPath $Aside -Recurse -Force
+# What a power cut can leave. The installer that follows each time brings a version that
+# does not pass its check, so it is seen which version is in the place afterwards.
+# The mark is inside the program's own folders: at the top of a version, a file that the
+# installer did not bring is taken for somebody's.
+$marked = Join-Path $Program 'app\marked.txt'
+$missing = Join-Path $Program 'app\local_call_assistant\cli.py'
+# It went off exactly between the two names: the version before has its other name, and
+# nothing is in its place.
+[IO.File]::WriteAllText($marked, 'the version from before')
+Rename-Item -LiteralPath $Program -NewName 'program.old'
+Assert-NotUpdated 'after a power cut between the two names'
+Assert ((Get-Content -LiteralPath $marked -Raw) -eq 'the version from before') 'and the version from before is back in its place'
+# It went off right after the change, and the new version is damaged: a file is missing.
+Copy-Item -LiteralPath $Program -Destination $OldProgram -Recurse
+Remove-Item -LiteralPath $marked, $missing -Force
+Assert-NotUpdated 'with a damaged version in the place and the one from before beside it'
+Assert ((Test-Path -LiteralPath $marked) -and (Test-Path -LiteralPath $missing)) 'and a damaged new version never costs the good one from before'
+# The same when its list of files is cut off: such a list does not get to say that all is well.
+Copy-Item -LiteralPath $Program -Destination $OldProgram -Recurse
+Remove-Item -LiteralPath $marked -Force
+[IO.File]::WriteAllLines($List, [string[]](Get-Content -LiteralPath $List -TotalCount 10))
+Assert-NotUpdated 'with a version whose list of files is cut off'
+Assert (Test-Path -LiteralPath $marked) 'and the version from before is back'
+# It went off right after the change, and the new version is whole: only clearing away
+# the one before was left to do.
+Copy-Item -LiteralPath $Program -Destination $OldProgram -Recurse
+Remove-Item -LiteralPath $marked, (Join-Path $OldProgram 'python\python.exe') -Force
+Assert-NotUpdated 'with a whole version in the place and a rest of the one before'
+Assert ((Test-Path -LiteralPath $Python) -and -not (Test-Path -LiteralPath $marked)) 'and the whole version stayed'
+# Two versions, and neither passes its check: nothing is touched. A file that cannot be
+# read for a moment is no proof that a version is damaged.
+Copy-Item -LiteralPath $Program -Destination $OldProgram -Recurse
+Remove-Item -LiteralPath (Join-Path $OldProgram 'app\local_call_assistant\cli.py') -Force
+Rename-Item -LiteralPath $missing -NewName 'cli.away'
+Assert-UpdateRefused 'with two versions of which neither is whole'
+Assert-Said $RefusedLog 'neither passes its check' 'and it says that neither passes its check'
+Rename-Item -LiteralPath (Join-Path (Split-Path -Parent $missing) 'cli.away') -NewName 'cli.py'
+Remove-Item -LiteralPath $OldProgram -Recurse -Force
 Assert-Whole 'after that refusal'
-Assert-DataUntouched 'after that refusal'
+# It went off while the program was being removed, and somebody wants it again.
+Rename-Item -LiteralPath $Program -NewName 'program.gone'
+Assert-NotUpdated 'after a removal that was cut off'
+Assert (Test-Path -LiteralPath $Python) 'and the program has its name back'
+# The same when its programs were being deleted already: they are kept aside until all
+# of them are free, and come back.
+Rename-Item -LiteralPath $Program -NewName 'program.gone'
+$aside = Join-Path $GoneProgram 'python\python.exe'
+Copy-Item -LiteralPath $aside -Destination "$aside.keep"
+Remove-Item -LiteralPath $aside -Force
+Assert-NotUpdated 'after a removal that was cut off while it deleted'
+Assert ((Test-Path -LiteralPath $Python) -and -not (Test-Path -LiteralPath "$Python.keep")) 'and the program is whole again under its name'
+# Nothing is left but a new version that never took its place, as after a power cut
+# between copying and the change of names. It is whole and loads, so it is all there is
+# and takes the place, before anything is copied again.
+[IO.File]::WriteAllText($marked, 'all that is left')
+Rename-Item -LiteralPath $Program -NewName 'program.new'
+Assert-NotUpdated 'with nothing but a whole new version that never took its place'
+Assert ((Test-Path -LiteralPath $Python) -and (Get-Content -LiteralPath $marked -Raw) -eq 'all that is left') 'and that version has the place'
+Remove-Item -LiteralPath $marked -Force
+Assert-Whole 'after what a power cut can leave'
+Invoke-Checked $Python @('-B', '-m', 'local_call_assistant', 'status')
+Assert-DataUntouched 'after the program was used again'
 
-# Not clear either: the version here says that it is whole but lost a file without which
-# it does not start, and an older whole one is aside. That one may be the last that
-# works, so both stay.
-New-Version $Aside 'older.txt' $Good
-Rename-Item -LiteralPath (Join-Path $Program 'python\pythonw.exe') -NewName 'pythonw.exe.gone'
-Assert-UpdateRefused 'with a version that lost a file next to an older whole one'
-Rename-Item -LiteralPath (Join-Path $Program 'python\pythonw.exe.gone') -NewName 'pythonw.exe'
-Remove-Item -LiteralPath $Aside -Recurse -Force
-Assert-Whole 'after that refusal'
-
-# Not clear either: the version here does not say that it is whole, and the one moved
-# aside does not say what it is.
-$said = Get-Content -LiteralPath (Join-Path $Program $Mark) -Raw
-Remove-Item -LiteralPath (Join-Path $Program $Mark) -Force
-New-Version $Aside 'older.txt' 'something else'
-Assert-UpdateRefused 'with two versions of which none says that it is whole'
-Remove-Item -LiteralPath $Aside -Recurse -Force
-# Not clear either: a mark with more in it than a mark has, or a folder of its name.
-[IO.File]::WriteAllText((Join-Path $Program $Mark), ($said + 'and more'))
-Assert-UpdateRefused 'with a version whose mark says more than a mark does'
-Remove-Item -LiteralPath (Join-Path $Program $Mark) -Force
-New-Item -ItemType Directory -Path (Join-Path $Program $Mark) | Out-Null
-Assert-UpdateRefused 'with a folder where the mark should be'
-Remove-Item -LiteralPath (Join-Path $Program $Mark) -Force
-[IO.File]::WriteAllText((Join-Path $Program $Mark), $said)
-Assert-Whole 'after that refusal'
-
-# Clear: this version is whole, and an older one was only not cleared away. The older
-# one must never come back, not even when the next update fails and is undone.
-New-Version $Aside 'older.txt' $Good
-[IO.File]::WriteAllText((Join-Path $Program 'mark.txt'), 'the version in use')
+# An update that fails while it copies its files: Windows undoes what was copied, and
+# the version in use was never away.
+[IO.File]::WriteAllText((Join-Path $Program 'app\mark.txt'), 'the version in use')
 $code = Invoke-Setup 'failed.log' @() $FailingSetup
 Assert ($code -ne 0) "an update that cannot finish says so (exit code $code)"
 Assert ((Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'failed.log') -Raw) -match 'Rolling back changes') 'it had copied its files and was undone'
-Assert ((Get-Content -LiteralPath (Join-Path $Program 'mark.txt') -Raw) -eq 'the version in use') 'the version in use is back, as it was'
-Assert (-not (Test-Path -LiteralPath (Join-Path $Program 'older.txt'))) 'the older version did not come back'
+Assert ((Get-Content -LiteralPath (Join-Path $Program 'app\mark.txt') -Raw) -eq 'the version in use') 'the version in use is in its place, as it was'
 Assert-Whole 'after the failed update'
 Assert-DataUntouched 'after the failed update'
-Invoke-Checked $Python @('-m', 'local_call_assistant', 'status')
+Invoke-Checked $Python @('-B', '-m', 'local_call_assistant', 'status')
 Assert-DataUntouched 'after the program was used again'
 
 # The same when every file was copied and one of them is not as it was built: by then
-# Windows undoes nothing any more, so the installer does it itself and says so. That
-# installer calls itself a later version; Windows must list the version before again.
+# Windows undoes nothing any more, so the installer puts the version before back in its
+# place itself and says so. That installer calls itself a later version; Windows must
+# list the version before again.
 $listed = Get-ItemProperty -LiteralPath $Key
 $code = Invoke-Setup 'failed-late.log' @() $FailingAtTheEndSetup
 Assert ($code -eq $NotCompleted) "an update with a file that is not as it was built says so (exit code $code)"
 Assert ((Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'failed-late.log') -Raw) -match 'Not in place as it was built') 'it had copied its files and checked them'
-Assert ((Get-Content -LiteralPath (Join-Path $Program 'mark.txt') -Raw) -eq 'the version in use') 'the version in use is back, as it was'
+Assert ((Get-Content -LiteralPath (Join-Path $Program 'app\mark.txt') -Raw) -eq 'the version in use') 'the version in use is back, as it was'
 $now = Get-ItemProperty -LiteralPath $Key
 Assert ($now.DisplayVersion -eq $listed.DisplayVersion -and $now.DisplayVersion -ne '9.9.9.9') "Windows lists the version before again ($($now.DisplayVersion))"
 Assert ((Get-Value $now 'MajorVersion') -eq (Get-Value $listed 'MajorVersion') -and (Get-Value $now 'MinorVersion') -eq (Get-Value $listed 'MinorVersion')) 'also by its numbers'
@@ -365,7 +515,7 @@ $code = Invoke-Setup 'website.log' @('/TASKS=desktopicon')
 Assert ($code -eq 0) "the update next to a link of the same name went through (exit code $code)"
 Assert ((Get-Content -LiteralPath $website -Raw) -match 'example\.org') 'the link to a website of the same name was left alone'
 Assert (-not (Test-Path -LiteralPath $desktop)) 'and no icon was put next to it'
-Assert (-not (Test-Path -LiteralPath (Join-Path $Program 'mark.txt'))) 'nothing of the version before is left'
+Assert (-not (Test-Path -LiteralPath (Join-Path $Program 'app\mark.txt'))) 'nothing of the version before is left'
 Assert-Whole 'after that update'
 Assert-DataUntouched 'after that update'
 Remove-Item -LiteralPath $website -Force
@@ -375,39 +525,177 @@ $link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
 $link.TargetPath = $Notepad
 $link.Save()
 
-# A failed update can lose the line in the Windows app list. The folder then says
-# itself whose it is, and the next installation puts the line back.
+# What Windows lists decides whose the folder is. A newer version is not replaced by an
+# older one.
+$listed = Get-ItemProperty -LiteralPath $Key
+Set-ItemProperty -LiteralPath $Key -Name 'DisplayVersion' -Value '9.9.9.9'
+try {
+    Assert-UpdateRefused 'with a newer version in the Windows app list'
+    Assert ((Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'refused.log') -Raw) -match 'A newer version is already installed') 'and it says that a newer version is installed'
+} finally {
+    Set-ItemProperty -LiteralPath $Key -Name 'DisplayVersion' -Value $listed.DisplayVersion
+}
+# An installation that Windows lists in another folder is neither updated nor removed
+# from here: the removal would take the line of that other installation with it.
+# The folder is named, or the installer would go where Windows lists the program.
+$listedIn = 'Inno Setup: App Path'
+Set-ItemProperty -LiteralPath $Key -Name $listedIn -Value (Join-Path $env:RUNNER_TEMP 'elsewhere')
+try {
+    Assert-Refused 'with an installation that Windows lists in another folder' 'in another folder' @(('/DIR="{0}"' -f $App))
+} finally {
+    Set-ItemProperty -LiteralPath $Key -Name $listedIn -Value (Get-Value $listed $listedIn)
+}
+Assert (-not (Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'elsewhere'))) 'and nothing was put into that other folder'
+# And a folder with things in it that Windows does not list at all is somebody's.
+function Invoke-Reg([string[]]$Arguments) {
+    # Not called with &: reg.exe says on its error output that all went well.
+    (Start-Process -FilePath 'reg.exe' -ArgumentList $Arguments -Wait -PassThru -WindowStyle Hidden).ExitCode
+}
+$kept = Join-Path $env:RUNNER_TEMP 'listed.reg'
+$code = Invoke-Reg @('export', ('"{0}"' -f ($Key -replace '^HKCU:', 'HKCU')), ('"{0}"' -f $kept), '/y')
+Assert ($code -eq 0 -and (Test-Path -LiteralPath $kept)) 'the line in the Windows app list is kept aside'
 Remove-Item -LiteralPath $Key -Recurse -Force
+try {
+    $appDigest = Get-Digest $App
+    $code = Invoke-Setup 'unlisted.log'
+    Assert ($code -eq $Refused) "a folder that Windows does not list is not installed into (exit code $code)"
+    Assert ((Get-Digest $App) -eq $appDigest) 'and nothing in it changed'
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'unlisted.log') 'Windows does not list' 'and it says that Windows does not list the program there'
+    Assert (-not (Test-Path -LiteralPath $Key)) 'and it wrote no line into the Windows app list'
+} finally {
+    $code = Invoke-Reg @('import', ('"{0}"' -f $kept))
+}
+Assert ($code -eq 0 -and (Get-ItemProperty -LiteralPath $Key).DisplayVersion -eq $listed.DisplayVersion) 'Windows lists the program again, as before'
+Assert-Whole 'after those refusals'
+Assert-DataUntouched 'after those refusals'
 
-# Not clear: the whole version is under its other name, and in its place is something
-# that no installation began. It could be somebody's work, so nothing is touched.
-Rename-Item -LiteralPath $Program -NewName 'program.before'
-New-Item -ItemType Directory -Path (Join-Path $Program 'app') | Out-Null
-[IO.File]::WriteAllText((Join-Path $Program 'app\half.txt'), 'half written, or somebody''s work')
-Assert-Refused 'with something in the place of the program that no installation began'
+# Windows does not give the folder its name back after the proof that nothing runs.
+# The program is open, without a recording, so it is asked to end and ends. Then the
+# person is told exactly that, nothing is started that is not there, and the next run
+# puts the folder back under its name.
+# A mark tells the version from before apart from one the installer brings.
+$markName = 'app\from-before.txt'
+[IO.File]::WriteAllText((Join-Path $Program $markName), 'before the folder lost its name')
+$wholeBefore = Get-Digest $Program
+$open = Start-Open 'lca-open'
+try {
+    $code = Invoke-Setup 'name.log' @() $LosesTheNameSetup
+    Assert ($code -eq $Refused) "an update that does not get the name of the folder back stops there (exit code $code)"
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'name.log') 'did not give the folder of .+ its name back' 'and it says exactly that'
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'name.log') 'open it again afterwards' 'and that it has to be opened again afterwards, because nobody does that then'
+    Assert ($open.WaitForExit(30000) -and $open.ExitCode -eq 0) 'the program was asked to end, and ended by itself'
+    Assert (-not (Test-Path -LiteralPath $Program)) 'nothing is in the place of the program'
+    Assert ((Get-Digest $OldProgram) -eq $wholeBefore -and (Test-Path -LiteralPath (Join-Path $OldProgram $markName))) 'the version is whole under its other name, byte for byte'
+    Start-Sleep -Seconds 3
+    Assert (-not (Get-Started)) 'and nothing was started that is not there'
+    Assert ((Get-Content -LiteralPath (Join-Path $env:LCA_HOME 'keep.txt') -Raw) -eq 'must stay') 'what was in its data folder is still there'
+} finally {
+    if (-not $open.HasExited) { Stop-Process -Id $open.Id -Force }
+    $open.WaitForExit()
+    $env:LCA_HOME = $ownData
+}
+Assert ((Get-Digest $Parts) -eq $partsBefore) 'the speech parts are the same, byte for byte'
+Assert-DataUntouched 'after the folder lost its name'
 
-# Clear: an update was cut off. The installer had noted that it began; the version
-# before is whole under its other name, and what the installer began is in its place.
-# The next update puts that in order.
-[IO.File]::WriteAllText($Note, "$($Bundle.AppId)$($NewLine)filling$NewLine")
+# The next update puts that in order, and holds its lock while it works.
 $lockSeen = $false
-$run = Start-Process -FilePath $Setup -ArgumentList (Get-Arguments 'update.log' @('/TASKS=desktopicon')) -PassThru
-$null = $run.Handle
-while (-not $run.HasExited) {
+$update = Start-Process -FilePath $Setup -ArgumentList (Get-Arguments 'update.log' @('/TASKS=desktopicon')) -PassThru
+$null = $update.Handle
+while (-not $update.HasExited) {
     $lock = $null
     if ([Threading.Mutex]::TryOpenExisting($Bundle.MaintenanceMutex, [ref]$lock)) { $lockSeen = $true; $lock.Dispose() }
     Start-Sleep -Milliseconds 50
 }
-Assert ($run.ExitCode -eq 0) "the update over a cut-off one went through (exit code $($run.ExitCode))"
+Assert ($update.ExitCode -eq 0) "the update after that went through (exit code $($update.ExitCode))"
 Assert $lockSeen 'the installer held its lock while it worked'
 $lock = $null
 Assert (-not [Threading.Mutex]::TryOpenExisting($Bundle.MaintenanceMutex, [ref]$lock)) 'and let it go afterwards'
-Assert (-not (Test-Path -LiteralPath (Join-Path $Program 'app\half.txt'))) 'nothing half written is left'
 Assert-Whole 'after the update'
 Assert (-not (Get-Process -Name pythonw -ErrorAction SilentlyContinue)) 'the program was not opened: it was not open before'
 Assert ((Get-Target $desktop) -eq $Notepad) 'the icon of somebody else on the desktop was left alone'
 Assert-DataUntouched 'after the update'
 Assert ((Get-Target (Get-Icon 'Programs')).StartsWith($App, [StringComparison]::OrdinalIgnoreCase)) 'the Start menu icon is there'
+
+# The same at the very end: the new version does not pass its check, and Windows does
+# not give the version from before its name back. The person is told exactly that, the
+# version from before is whole under its other name, Windows lists it again, and the
+# next run puts it back.
+$shownBefore = (Get-ItemProperty -LiteralPath $Key).DisplayVersion
+Assert (-not (Test-Path -LiteralPath (Join-Path $Program $markName))) 'the update before this brought a version without the mark'
+[IO.File]::WriteAllText((Join-Path $Program $markName), 'before the folder lost its name at the end')
+$wholeBefore = Get-Digest $Program
+$open = Start-Open 'lca-open-late'
+try {
+    $code = Invoke-Setup 'name-late.log' @() $LosesTheNameAtTheEndSetup
+    Assert ($code -eq $NotCompleted) "an update that fails and does not get the name back says that it did not take its place (exit code $code)"
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'name-late.log') 'Not in place as it was built' 'it had copied its files and checked them'
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'name-late.log') 'did not give the folder of .+ its name back' 'it says that the folder did not get its name back'
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'name-late.log') 'open it again afterwards' 'and that it has to be opened again afterwards'
+    Assert ($open.WaitForExit(30000) -and $open.ExitCode -eq 0) 'the program was asked to end, and ended by itself'
+    Assert (-not (Test-Path -LiteralPath $Program)) 'nothing is in the place of the program'
+    Assert ((Get-Digest $OldProgram) -eq $wholeBefore -and (Test-Path -LiteralPath (Join-Path $OldProgram $markName))) 'the version from before is whole under its other name, byte for byte'
+    Assert ((Test-Path -LiteralPath (Join-Path $NewProgram 'python\python.exe')) -and -not (Test-Path -LiteralPath (Join-Path $NewProgram $markName))) 'and the new one is kept beside it: nothing more was deleted'
+    Assert ((Get-ItemProperty -LiteralPath $Key).DisplayVersion -eq $shownBefore) "Windows lists the version from before again ($shownBefore)"
+    Start-Sleep -Seconds 3
+    Assert (-not (Get-Started)) 'and nothing was started that is not there'
+    Assert ((Get-Content -LiteralPath (Join-Path $env:LCA_HOME 'keep.txt') -Raw) -eq 'must stay') 'what was in its data folder is still there'
+} finally {
+    if (-not $open.HasExited) { Stop-Process -Id $open.Id -Force }
+    $open.WaitForExit()
+    $env:LCA_HOME = $ownData
+}
+Assert ((Get-Digest $Parts) -eq $partsBefore) 'the speech parts are the same, byte for byte'
+Assert-DataUntouched 'after the folder lost its name at the end'
+# The next run puts the version from before back first. It is one that fails at the end
+# too, so what is in the place afterwards is that version and no new one.
+$code = Invoke-Setup 'name-back.log' @() $FailingAtTheEndSetup
+Assert ($code -eq $NotCompleted) "the next run brings a version that does not pass either (exit code $code)"
+Assert ((Get-Digest $Program) -eq $wholeBefore -and (Test-Path -LiteralPath (Join-Path $Program $markName))) 'and the version from before is back in its place, byte for byte'
+Assert-Whole 'after that run'
+Assert-DataUntouched 'after that run'
+
+# An update that does not happen closes the open program and opens it again, so nothing
+# is lost by trying. What it opens is the program itself, with a data folder of its own
+# here. It gets -B from the installer, so it writes nothing next to the code. (What the
+# program writes into its speech parts while it works is not looked at here: this one
+# has not finished its first start, so it does not load them.)
+$open = Start-Open 'lca-reopened'
+$state = Join-Path $env:LCA_HOME 'app.json'
+$answer = Join-Path $env:RUNNER_TEMP 'reopened-answer.txt'
+$reopened = @()
+try {
+    $code = Invoke-Setup 'reopened.log' @() $FailingAtTheEndSetup
+    Assert ($code -eq $NotCompleted) "an update that fails at the end, with the program open, says that it did not take its place (exit code $code)"
+    Assert ($open.WaitForExit(30000) -and $open.ExitCode -eq 0) 'the program was asked to end, and ended by itself'
+    Assert-Said (Join-Path $env:RUNNER_TEMP 'reopened.log') 'so it is opened again' 'the installer opened it again'
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not $reopened -and (Get-Date) -lt $deadline) {
+        $reopened = @(Get-Started | Where-Object { $_.ProcessName -eq 'pythonw' })
+        if (-not $reopened) { Start-Sleep -Milliseconds 250 }
+    }
+    foreach ($one in $reopened) { $null = $one.Handle }
+    Assert ($reopened.Count -gt 0) 'and the program of the version from before runs again'
+    # It has come up when it has written down where its page is.
+    $deadline = (Get-Date).AddSeconds(120)
+    while (-not (Test-Path -LiteralPath $state) -and -not ($reopened | Where-Object { $_.HasExited }) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    Assert ((Test-Path -LiteralPath $state) -and -not ($reopened | Where-Object { $_.HasExited })) 'it came up: it wrote down where its page is'
+    # Asked to end the way the installer asks, it says that it ends, and ends.
+    $asked = Wait-Ended (Start-Process -FilePath (Join-Path $Program 'python\pythonw.exe') -ArgumentList '-B', '-m', 'local_call_assistant.desktop', '--quit', '--answer', ('"{0}"' -f $answer) -PassThru)
+    Assert ($asked -eq 0 -and (Get-Content -LiteralPath $answer -Raw).Trim() -eq '0') "asked to end, it answers that it ends (exit code $asked)"
+    foreach ($one in $reopened) {
+        Assert ($one.WaitForExit(60000) -and $one.ExitCode -eq 0) 'and it ended by itself, without an error'
+    }
+    Assert ((Get-Content -LiteralPath (Join-Path $env:LCA_HOME 'keep.txt') -Raw) -eq 'must stay') 'what was in its data folder is still there'
+} finally {
+    foreach ($left in @($open) + $reopened) {
+        if (-not $left.HasExited) { Stop-Process -Id $left.Id -Force }
+        $left.WaitForExit()
+    }
+    $env:LCA_HOME = $ownData
+}
+Assert ((Get-Digest $Program) -eq $wholeBefore) 'the program folder is the same as before, byte for byte'
+Assert-Whole 'after the program was opened again'
+Assert-DataUntouched 'after the program was opened again'
 
 # An icon that cannot be written is no reason to fail: a folder has its name.
 $start = Get-Icon 'Programs'
@@ -423,6 +711,24 @@ $code = Invoke-Setup 'again.log'
 Assert ($code -eq 0) "and once more, with room for the icon (exit code $code)"
 Assert ((Get-Target $start).StartsWith($App, [StringComparison]::OrdinalIgnoreCase)) 'the Start menu icon is back'
 Assert-DataUntouched 'after all updates'
+
+# A version that a power cut left under another name, with something still running from
+# it: the removal would delete that folder, so it waits too.
+Copy-Item -LiteralPath $Program -Destination $OldProgram -Recurse
+$busy = Start-Process -FilePath (Join-Path $OldProgram 'python\python.exe') -ArgumentList '-B', '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 2
+try {
+    $appDigest = Get-Digest $App
+    $code = Invoke-Removal
+    Start-Sleep -Seconds 5
+    Assert ($code -ne 0) "with something running from a version under another name, the removal says that it did not happen (exit code $code)"
+    Assert-Said $RemovalLog 'In use: .*program\.old' 'and it says what is in use'
+    Assert ((Get-Digest $App) -eq $appDigest) 'nothing in the program folder changed'
+    Assert (-not $busy.HasExited) 'and what ran goes on running'
+} finally { Stop-Process -Id $busy.Id -Force }
+$busy.WaitForExit()
+Remove-Item -LiteralPath $OldProgram -Recurse -Force
+Assert-Whole 'after that refusal'
 
 # Remove it. The uninstaller goes on in a copy of itself; the folder tells when it is through.
 $code = Invoke-Removal

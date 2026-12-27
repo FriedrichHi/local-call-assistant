@@ -10,6 +10,8 @@ import ctypes
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -17,7 +19,7 @@ import pytest
 
 from local_call_assistant import cli
 from local_call_assistant.config import CONFIG_ENV, load_config
-from local_call_assistant.desktop import installed, starter
+from local_call_assistant.desktop import first_start, installed, starter
 from local_call_assistant.web import app as app_module
 from local_call_assistant.web.app import ALREADY_RUNNING, BEING_MAINTAINED
 
@@ -42,17 +44,24 @@ def test_installer_and_program_mean_the_same_lock_and_the_same_answers() -> None
     # Windows must never close the program by itself: that could cut off a recording.
     assert "CloseApplications=no" in script and "PrivilegesRequired=lowest" in script
     sections = re.findall(r"^\[(\w+)\]$", script, re.MULTILINE)
-    assert sections == ["Setup", "Messages", "Tasks", "Files", "Icons", "Run", "UninstallDelete", "Code"]
+    assert sections == ["Setup", "Messages", "Tasks", "Files", "Icons", "Run", "InstallDelete",
+                        "UninstallDelete", "Code"]
+    # The installer never ends a process. The program is asked, and refuses while it records.
+    assert "taskkill" not in script.lower() and "TerminateProcess" not in script
     # Nothing of the user's is deleted: only these folders of the program go.
     # What desktop/starter.py takes. -B: Python writes nothing into the program folder.
     assert "'-B -m local_call_assistant.desktop --quit --answer \"'" in script
     removed = re.findall(r'^Type: filesandordirs; Name: "\{app\}\\([^"]+)"', script, re.MULTILINE)
     assert sorted(removed) == ["cache", "parts", "parts.old", "parts.part", "program",
-                               "program.before", "program.old"]
+                               "program.gone", "program.new", "program.old"]
+    # What Windows leaves when it is cut off while it copies: cleared before installing
+    # and when removing.
     assert re.findall(r'^Type: files; Name: "\{app\}\\([^"]+)"', script, re.MULTILINE) == [
-        "update-in-progress.txt"]
-    # The folders the program knows itself by are the ones the installer makes.
-    assert f'DestDir: "{{app}}\\{installed.PROGRAM_FOLDER}"' in script
+        "is-*.tmp", "is-*.tmp"]
+    # The folder the program knows itself by is the one the installer makes. A new
+    # version is copied beside it, never over the one in use.
+    assert f'DestDir: "{{app}}\\{installed.PROGRAM_FOLDER}.new"' in script
+    assert f'DestDir: "{{app}}\\{installed.PROGRAM_FOLDER}"' not in script
     build = (PACKAGING / "Build-Installer.ps1").read_text(encoding="utf-8")
     assert f"$stage = Join-Path $stageRoot '{installed.PROGRAM_FOLDER}'" in build
     assert f"'{installed.CODE_FOLDER}\\local_call_assistant'" in build
@@ -243,25 +252,192 @@ def test_a_version_counts_only_after_every_file_was_checked() -> None:
     script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
     files = script.split("[Files]")[1].split("[Icons]")[0]
     sources = re.findall(r'^Source: "([^"]+)"; (.*)$', files, re.MULTILINE)
-    # The list with the checksums is the last entry and is not copied; the mark is no
-    # file of the installer at all, so a version cannot have it before it was checked.
+    # The list with the checksums is the last entry and is not copied by Windows.
     assert sources[-1] == (r"{#Stage}\{#Manifest}", "Flags: dontcopy")
-    assert "installation.txt" not in files
-    assert script.count("SaveStringToFile(ProgramDir() + Complete") == 1
-    assert "if Whole() and WriteMark() then" in script and "GetSHA256OfFile(Path)" in script
-    # Every write the installer makes itself is read back before it counts.
-    assert "and (Mark(ProgramDir()) = GoodMark);" in script and "and (Noted(Which) = Add);" in script
-    assert script.count("SaveStringToFile") == 2
-    # What is half written, and what has the name for waste, is cleared only if the
-    # installer's own note says that it made it. The note is never written over.
-    assert script.count("(Here = NoMark) and Noted(Filling) and (not Running())") == 2
-    assert "if (not Result) and Noted(Waste) then" in script
-    assert "if NoteInTheWay() then\n    Exit;" in script
-    # Removing deletes folders by name, so it asks the same question first.
-    assert script.count("What := Plan();") == 1 and "if (Result = '') and Installing then\n  begin\n    // Only now" in script
+    # The installer writes no file of its own: no mark and no note that could be wrong.
+    assert "SaveStringToFile" not in script
+    # Each file against its checksum, and a list that was cut off does not pass.
+    assert "GetSHA256OfFile(Path)" in script and "'end ' + IntToStr(Count)" in script
+    # The new version is checked in its place, against the installer's list and its own;
+    # a version that is found there later, against its own.
+    assert "Result := Free and RenameSoon(Part(Coming), Part('')) and Loads();" in script
+    assert "Result := Whole(Part(''), List)" in script
+    assert "if Whole(Part(''), Part(FileList)) and Imports() then" in script
+    # Windows renames the folder of a running program, so a rename proves nothing: the
+    # programs in it must open for writing. Where the folder is first, so that a program
+    # that runs never loses it, and once more under the other name.
+    assert ("Result := Unused(Part(''), Patience) and RenameSoon(Part(''), Part(Name));\n"
+            "  if Result and (not Unused(Part(Name), Patience)) then") in script
+    assert r"Folder + '\uv\uv.exe'" in script  # a download of the speech parts counts too
     # Not one of the exit codes Inno Setup uses itself.
     assert int(re.search(r"NotCompleted = (\d+);", script).group(1)) > 8
     build = (PACKAGING / "Build-Installer.ps1").read_text(encoding="ascii")
     assert "'files.txt'" in build and "'/DManifest=files-wrong.txt'" in build
+    assert '"end $($listed.Count)"' in build and "'/DLosesTheName=1'" in build
+    assert "#ifndef LosesTheName" in script
     test = (PACKAGING / "Test-Installer.ps1").read_text(encoding="ascii")
-    assert "'update-in-progress.txt'" in test
+    for name in ("program.old", "program.new", "program.gone"):
+        assert f"'{name}'" in test
+    assert "'/DLosesTheNameAtTheEnd=1'" in build and "#ifndef LosesTheNameAtTheEnd" in script
+    workflow = (REPOSITORY / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
+    for setup in ("-FailingSetup", "-FailingAtTheEndSetup", "-LosesTheNameSetup",
+                  "-LosesTheNameAtTheEndSetup"):
+        assert f"{setup} (" in workflow and f"]$" + f"{setup[1:]}" in test
+
+
+def test_a_version_under_another_name_comes_back_only_if_it_is_whole() -> None:
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    repair = script.split("function Repair(): Integer;")[1].split("\nfunction ")[0]
+    # After a power cut two versions can be there. One takes the place again only after
+    # its own list was checked, and if neither passes, nothing is moved or deleted.
+    assert "Result := Whole(Folder, Folder + FileList);" in script
+    assert "and Sound(Part(Going)) then" in repair
+    # The damaged one is moved aside with both looks at what runs, like every version.
+    assert repair.index("if not Sound(Part(Before)) then") < repair.index("MoveAside(Coming)")
+    assert "RenameSoon(Part(''), Part(Coming))" not in repair
+    assert "Result := Unclear;" in repair and "Found = Unclear" in script
+    for line in repair.splitlines():
+        if "RenameSoon(Part(Before), Part(''))" in line:
+            break
+    else:
+        raise AssertionError("the version before is never put back")
+    # The programs a removal kept aside get their names back before that check. A copy
+    # whose program is there is never deleted: which of the two is good is not known.
+    assert "PutBackIn(Folder + '\\python');" in script and "'\\*.keep'" in script
+    put_back = script.split("procedure PutBackIn(Dir: String);")[1].split("\nfunction ")[0]
+    assert "DeleteFile" not in put_back
+    # What a removal or a version before left goes only after a new version has taken
+    # the place, and after an update that failed only a version that is in its place
+    # counts as put back.
+    why = script.split("function WhyNotNow(")[1].split("\nprocedure ")[0]
+    assert "Discard(Part(Going))" not in why and "Discard(Part(Before))" not in why
+    assert "else if DirExists(Part(Before)) or (not DirExists(Part(''))) then" in script
+    # A new version that is all that is left takes the place, if it is whole. It is kept
+    # even if it does not load, but then nobody is told that a version that works is back.
+    assert "and DirExists(Part(Coming)) and Sound(Part(Coming)) then" in repair
+    assert "else if not Imports() then" in repair and "Unproven := True;" in repair
+    assert script.index("if Unproven then") < script.index("still there and works as it did")
+    test = (PACKAGING / "Test-Installer.ps1").read_text(encoding="ascii")
+    assert "'with nothing but a whole new version that never took its place'" in test
+
+
+def test_only_its_own_folders_are_deleted_whole() -> None:
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    ours = script.split("function Ours(Folder: String): Boolean;")[1].split("\nfunction ")[0]
+    # A folder with one of the program's names is deleted whole at some point, here or
+    # when removing. Anything at its top that the installer does not bring is somebody's
+    # and a reason to stop, for all four names.
+    for kept in ("recordings", "manifests", "consent", "config.toml", "backup"):
+        assert f"'{kept}'" not in ours
+    # A folder is not taken for one of the installer's files, nor a file for a folder.
+    folders, files = ours.split("if IsFolder then")[1].split("if not Known then")[0].split("else")
+    for name in ("python", "app", "uv"):
+        assert f"(Name = '{name}')" in folders and f"(Name = '{name}')" not in files
+    assert "(Name = 'files.txt')" in files and ".txt" not in folders and "'.tmp'" in files
+    assert ("  for I := 0 to 3 do\n"
+            "    if (Result = '') and (not Ours(Part(Names[I]))) then") in script
+    # Every name at the top of a version counts as the installer's.
+    build = (PACKAGING / "Build-Installer.ps1").read_text(encoding="ascii")
+    for name in ("requirements.txt", "requirements-gpu.txt", "call-assistant.ico",
+                 "LICENSE.txt", "third-party.md", "files.txt", "python", "app", "uv"):
+        assert f"'{name}'" in build or f"'{name}\\" in build or f"{name}'" in build, name
+        assert f"(Name = '{name.lower()}')" in ours, name
+    # The note of the installer before this one: such an installation can be updated.
+    # Only with the two lines that installer wrote; any other file of that name is somebody's.
+    assert "((Name = 'installation.txt') and EarlierNote(Folder + '\\' + Found.Name))" in ours
+    assert "(GetArrayLength(Lines) = 2) and (Lines[0] = '{#AppId}')" in script
+    # The test tries a copy of recordings, settings alone, something of somebody else
+    # beside something of the installer, and a file in the folder of the program itself.
+    test = (PACKAGING / "Test-Installer.ps1").read_text(encoding="ascii")
+    for tried in ("'recordings\\call.wav'", "(Join-Path $GoneProgram 'config.toml')",
+                  "'backup\\recordings\\call.wav'", "(Join-Path $Program 'my settings.toml')"):
+        assert tried in test, tried
+
+
+def test_a_first_installation_that_failed_leaves_a_way_to_clear_up() -> None:
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    take_back = script.split("function TakeBack(): Boolean;")[1].split("\nprocedure ")[0]
+    # The line in the Windows app list goes last, and only when the folder is gone:
+    # with it the next run of the installer is let into the folder.
+    assert take_back.index("if DirExists(ExpandConstant('{app}')) then") < take_back.index(
+        "RegDeleteKeyIncludingSubkeys(HKA, UninstallKey);")
+    # The removal has two files and works only with both: both go, or both stay.
+    assert take_back.index("CanGo(ExpandConstant('{app}\\unins000.exe')) and CanGo(") < take_back.index(
+        "DeleteFile(ExpandConstant('{app}\\unins000.exe'));")
+    assert "LeftOver := not TakeBack();" in script
+
+
+def test_what_the_installer_opens_again_writes_nothing() -> None:
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    # The program was open, the update did not happen: it is opened again, and after
+    # that the program folder and the speech parts are as they were, byte for byte.
+    assert "'-B -m local_call_assistant.desktop'" in script
+    # The Python of the installation reads no settings from outside, so the test passes
+    # -B itself wherever it starts that Python.
+    test = (PACKAGING / "Test-Installer.ps1").read_text(encoding="ascii")
+    assert "PYTHONDONTWRITEBYTECODE" not in test
+    for line in test.splitlines():
+        if ("Invoke-Checked $Python" in line or "& $Python" in line
+                or "-FilePath $Python" in line):
+            assert "'-B'" in line or "$Python -B " in line, line
+
+
+def test_the_scripts_have_no_two_names_that_differ_only_in_capitals() -> None:
+    # PowerShell takes $Before and $before for the same variable: one would overwrite
+    # the other without a word.
+    for name in ("Test-Installer.ps1", "Build-Installer.ps1", "Show-Installer.ps1"):
+        text = (PACKAGING / name).read_text(encoding="ascii")
+        spellings: dict[str, set[str]] = {}
+        for found in re.findall(r"\$([A-Za-z_][A-Za-z0-9_]*)", text):
+            spellings.setdefault(found.lower(), set()).add(found)
+        twice = sorted(sorted(names) for names in spellings.values() if len(names) > 1)
+        assert not twice, f"{name}: {twice}"
+
+
+def test_the_pictures_of_the_installer_are_taken_on_github_only() -> None:
+    # Show-Installer.ps1 installs and removes the program and presses keys.
+    show = (PACKAGING / "Show-Installer.ps1").read_text(encoding="ascii")
+    test = (PACKAGING / "Test-Installer.ps1").read_text(encoding="ascii")
+    for script in (show, test):
+        # A machine that somebody set up for GitHub at home is not GitHub's machine.
+        guard = "$env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'"
+        assert script.index(guard) < script.index("Start-Process")
+        assert "foreach ($other in 'LCA_CONFIG', 'HF_HUB_CACHE')" in script
+    assert "$env:LCA_HOME = Join-Path $env:RUNNER_TEMP" in show
+    assert "$env:HF_HOME = Join-Path $env:RUNNER_TEMP" in show
+    # A registry key is only made where there is none: making it again would empty it.
+    made = [line for line in show.splitlines() if "New-Item -Path" in line]
+    assert len(made) == 2 and all("if (-not (Test-Path -LiteralPath $" in line for line in made)
+    workflow = (REPOSITORY / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
+    pictures = workflow.split("- name: Pictures of the installer's pages")[1]
+    # Only the two steps for the pictures may fail without the run failing. They come
+    # after the checks and after the installer is kept, and have a time of their own.
+    assert workflow.count("continue-on-error") == pictures.count("continue-on-error: true") == 2
+    assert "timeout-minutes: 12" in pictures.split("- name:")[0]
+    assert "timeout-minutes: 5" in pictures.split("- name: Keep the pictures")[1]
+    assert (workflow.index("Test-Installer.ps1") < workflow.index("name: LocalCallAssistant-Setup")
+            < workflow.index("Show-Installer.ps1"))
+
+
+def test_the_check_of_a_new_version_needs_no_speech_parts() -> None:
+    # An installation that has not downloaded its speech parts yet is not damaged.
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    found = re.search(r"'-B -c \"import ([a-z_., ]+)\"'", script)
+    assert found
+    code = (f"import sys; import {found.group(1)}; "
+            "sys.exit(len({'numpy', 'av', 'faster_whisper', 'ctranslate2', 'sounddevice', "
+            "'huggingface_hub', 'onnxruntime'} & set(sys.modules)))")
+    assert subprocess.run([sys.executable, "-B", "-c", code], check=False).returncode == 0
+
+
+def test_the_stand_in_for_the_open_program_uses_names_that_exist() -> None:
+    # packaging/windows/trial_program.py only runs on GitHub's machine, with the
+    # installed program. It reaches into these, so a new name is noticed here.
+    source = (PACKAGING / "trial_program.py").read_text(encoding="ascii")
+    compile(source, "trial_program.py", "exec")
+    for owner, name in ((app_module, "system_backend"), (app_module, "_add_recorder"),
+                        (app_module, "Desktop"), (app_module, "serve"),
+                        (starter, "_sign_in"), (starter, "_post"), (starter, "_write_state"),
+                        (starter, "_remove_own"), (starter, "STATE_FILE"),
+                        (first_start.FirstStart, "here")):
+        assert hasattr(owner, name) and f".{name}" in source, name
