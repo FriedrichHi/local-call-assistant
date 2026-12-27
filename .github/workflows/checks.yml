@@ -18,9 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux oldest Python, os: ubuntu-latest, python: '3.11' }
-          - { name: Linux newest Python, os: ubuntu-latest, python: '3.14' }
-          - { name: Windows, os: windows-latest, python: '3.12' }
+          - { name: Linux oldest Python, os: ubuntu-latest, python: '3.11', extras: test }
+          - { name: Linux newest Python, os: ubuntu-latest, python: '3.14', extras: test }
+          - { name: Windows, os: windows-latest, python: '3.14', extras: 'test,transcription,recording' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -30,9 +30,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      # Without the extras: no speech model, name model, sound device or account. Tests that need
-      # one of those libraries skip themselves.
-      - run: python -m pip install -e ".[test]"
+      # No speech model, name model, sound device or account. On Linux without the extras too: tests
+      # that need one of those libraries skip themselves. On Windows with them, as people use it.
+      - run: python -m pip install -e ".[${{ matrix.extras }}]"
       - run: python -m pytest -q -rs
 
   # The installation from the README, with the tests that need its libraries. Still no model.

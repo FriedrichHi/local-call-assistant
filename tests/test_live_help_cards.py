@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytest.importorskip("numpy")  # the live text needs it
+
 from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, LiveHelpConfig, _from_dict
 from local_call_assistant.consent import Consent, ConsentError, ConsentState, LiveHelp, confirmed_now
