@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -335,7 +334,8 @@ def test_the_same_words_said_again_later_are_kept_twice():
 
 
 def test_measuring_refuses_to_run_online(monkeypatch):
-    constants = pytest.importorskip("huggingface_hub").constants
+    pytest.importorskip("huggingface_hub")
+    from huggingface_hub import constants
     monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
     with pytest.raises(measure.NotOffline):
         measure._offline()
