@@ -133,7 +133,7 @@ German. Following the law, contracts and workplace rules stays your responsibili
 
 ## What leaves your computer
 
-Call content stays local by default. A missing or changed destination holds the affected transfer until you confirm again. Check the settings and restart after changing them.
+Call content stays local by default. For summaries, a second computer and the notes folder, a missing or changed destination holds the transfer until you confirm again. Check the settings and restart after changing them.
 
 | Destination or feature | What can leave and when |
 |---|---|
