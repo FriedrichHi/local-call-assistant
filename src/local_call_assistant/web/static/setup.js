@@ -146,7 +146,8 @@
         el("li", { text: "You see what is downloaded, how large it is, from where and under which license." }),
         el("li", { text: "Only after your yes it is downloaded and tried out." })),
       el("p", { class: "soft", text: "Your recordings and your settings stay as they are." }),
-      actions(button("Not now", later), button("Go on", choices, true)),
+      // No way back from the first page, so the main button comes first here.
+      actions(button("Go on", choices, true), button("Not now", later)),
       picture(),
       where());
   }

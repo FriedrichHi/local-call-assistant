@@ -169,9 +169,10 @@ def test_without_internet_it_says_so_and_goes_on_the_next_time(bench: Bench) -> 
     setup = bench.setup()
     state = run(setup)
     problem = state["problem"]
-    assert "not connected to the internet" in problem["what"] and "pypi.org" in problem["what"]
     assert "recordings and settings were not touched" in problem["kept"]
-    assert problem["do"].startswith("Check the connection") and problem["action"] == "retry"
+    assert problem["what"] == "The download did not get through."
+    assert problem["do"].startswith("Check whether this computer is online and whether something blocks pypi.org")
+    assert problem["action"] == "retry"
     assert state["steps"][0]["state"] == "failed" and state["needed"]
     assert not (bench.folder / "parts").exists()
     bench.say({})
@@ -190,7 +191,7 @@ def test_a_model_that_does_not_arrive_leaves_the_parts_and_asks_again(bench: Ben
     bench.say({"model": "ConnectionError: could not resolve huggingface.co"})
     setup = bench.setup()
     state = run(setup)
-    assert "huggingface.co" in state["problem"]["what"]
+    assert "something blocks huggingface.co" in state["problem"]["do"]
     assert [step["state"] for step in state["steps"]] == ["done", "done", "done", "failed"]
     assert state["reason"] == first_start.UNFINISHED and state["parts"]["here"]
     bench.say({})

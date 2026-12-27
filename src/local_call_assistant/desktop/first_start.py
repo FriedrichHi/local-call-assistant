@@ -219,10 +219,9 @@ def another_run() -> Problem:
 def problem_for(kind: str, step: str, megabytes: int = 0, detail: str = "") -> Problem:
     source = MODEL_FROM.split("/")[0] if step in (MODEL, CHECK) else PARTS_FROM
     if kind == OFFLINE:
-        return Problem(f"The download did not get through. Either this computer is not "
-                       f"connected to the internet, or something blocks {source}.", KEPT,
-                       "Check the connection, then try again. " + AGAIN,
-                       detail=detail)
+        return Problem("The download did not get through.", KEPT,
+                       f"Check whether this computer is online and whether something blocks "
+                       f"{source}, then try again. " + AGAIN, detail=detail)
     if kind == DISK:
         room = f" It needs about {megabytes} MB." if megabytes else ""
         return Problem("There is not enough room on the disk." + room, KEPT,

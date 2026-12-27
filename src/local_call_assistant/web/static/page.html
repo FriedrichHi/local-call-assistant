@@ -146,7 +146,7 @@
     <section class="setting" data-setting="summaries">
       <div class="head"><h3 id="label-summaries">Summaries</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-summaries" aria-label="More about summaries">i</button></div>
       <p class="soft">Lets Claude write a short summary of a transcript.</p>
-      <p class="risk"><b>Good to know:</b> <span id="set-summaries-note">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and each recording can still be left out.</span></p>
+      <p class="risk"><b>Good to know:</b> <span id="set-summaries-note">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer, which also sends usage data about itself. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and each recording can still be left out.</span></p>
       <div class="more" id="more-summaries" hidden><p>Each recording has its own tick box, so one call can be left out.</p><p>What the filter takes out, and what it misses, is described in docs/summaries.md of the project.</p></div>
       <label class="check"><input id="set-summaries" type="checkbox"> <span>Let Claude write a summary of a recording</span></label>
       <p class="default" id="default-summaries"></p>
