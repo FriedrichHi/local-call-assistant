@@ -37,15 +37,26 @@ class Model:
     name: str
     megabytes: int  # the download, as Hugging Face lists it
     about: str
+    # Seconds the measured call took with a graphics card and on the processor.
+    # None: not measured, and the page says so. Never a number that was worked out.
+    card_seconds: int | None = None
+    processor_seconds: int | None = None
 
+
+# The times are measured, not estimated: one invented call of this length, on the
+# computer named below, on 2026-12-27. With the card: one run each, the model already on
+# the disk. On the processor: the slower of two runs (large-v3: one run). large-v3 with
+# the card is missing, because another program was using the card.
+MEASURED_CALL_SECONDS = 939
+MEASURED_ON = "one laptop with an NVIDIA RTX 4060 (8 GB) and a 14-core processor"
 
 # Sizes read from huggingface.co on 2026-12-26.
 MODELS = (
-    Model("tiny", 75, "fastest, many mistakes"),
-    Model("base", 141, "fast, rough"),
-    Model("small", 464, "good on a processor"),
-    Model("medium", 1460, "better, wants a graphics card"),
-    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick"),
+    Model("tiny", 75, "smallest, many mistakes", 30, 68),
+    Model("base", 141, "fast, rough", 23, 137),
+    Model("small", 464, "good on a processor", 45, 371),
+    Model("medium", 1460, "better, wants a graphics card", 145, 973),
+    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick", None, 2614),
 )
 
 # What only the file can change, in the words the page shows.

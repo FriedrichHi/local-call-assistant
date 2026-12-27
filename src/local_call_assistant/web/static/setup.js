@@ -63,7 +63,7 @@
 
   /** A small button that opens an explanation in place, and closes it again. */
   function info(about, id, ...paragraphs) {
-    const more = el("div", { class: "more", id, hidden: true }, ...paragraphs.map((text) => el("p", { text })));
+    const more = el("div", { class: "more", id, hidden: true }, ...paragraphs.filter(Boolean).map((text) => el("p", { text })));
     const button = el("button", { type: "button", class: "info", "aria-expanded": "false", "aria-controls": id,
       "aria-label": "More about " + about, text: "i" });
     button.addEventListener("click", () => {
@@ -159,9 +159,25 @@
 
   // ----- 2: choices ----------------------------------------------------------------------------
 
+  /** How long the measured call took, in words that are no more exact than one measurement. */
+  const took = (seconds) => {
+    if (seconds < 60) return "about " + Math.max(5, Math.round(seconds / 5) * 5) + " seconds";
+    const minutes = Math.round(seconds / 60);
+    return "about " + minutes + (minutes === 1 ? " minute" : " minutes");
+  };
+
+  /** What a model means for a person: how long one call took. Only what was measured. */
+  function measured(one) {
+    if (!state.measured || (one.card_seconds == null && one.processor_seconds == null)) return null;
+    const card = one.card_seconds != null ? took(one.card_seconds) + " with a graphics card" : "not measured with a graphics card yet";
+    const processor = one.processor_seconds != null ? took(one.processor_seconds) + " without" : "not measured without one yet";
+    return el("span", { class: "soft", text: "A " + Math.round(state.measured.call_seconds / 60) + "-minute call: " + card + ", " + processor + "." });
+  }
+
   function choices() {
     const about = info("the speech model", "setup-model-more",
-      "The model turns sound into text, on this computer. A larger one makes fewer mistakes, needs more room and takes longer.",
+      "The model turns sound into text, on this computer. A larger one makes fewer mistakes, needs more room and usually takes longer.",
+      state.measured ? "The times were measured on " + state.measured.on + ", with one invented call. On another computer they are different." : "",
       "You can choose another one later in Settings. From " + state.model_from + ", " + state.model_license + " license.");
     const picks = el("div", { role: "radiogroup", "aria-labelledby": "setup-model" }, ...state.models.map((one) => {
       const input = el("input", { type: "radio", name: "setup-model", value: one.name, checked: one.name === choice.model });
@@ -170,13 +186,14 @@
         el("b", {}, one.name + ", " + size(one.megabytes) + " ",
           one.name === state.suggested && el("span", { class: "tag", text: "Suggested for this computer" }), " ",
           one.here && el("span", { class: "tag", text: "Already on this computer" })),
-        el("span", { class: "soft", text: one.about.charAt(0).toUpperCase() + one.about.slice(1) + "." })));
+        el("span", { class: "soft", text: one.about.charAt(0).toUpperCase() + one.about.slice(1) + "." }),
+        measured(one)));
     }));
     show(1, "Your choices",
       el("p", { class: "soft", text: "Each has a suggestion, and nothing is downloaded on this page." }),
       el("section", { class: "setting" },
         el("div", { class: "head" }, el("h2", { id: "setup-model", text: "Speech model" }), about.button),
-        el("p", { class: "soft", text: "It writes the transcripts. Larger is more accurate and slower." }),
+        el("p", { class: "soft", text: "It writes the transcripts. Larger is more accurate and usually slower." }),
         about.more, picks),
       cardSetting(),
       actions(button("Back", welcome), button("Go on to the summary", summary, true)),

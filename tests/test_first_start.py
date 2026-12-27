@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from local_call_assistant import settings
 from local_call_assistant.desktop import first_start, installed
 from local_call_assistant.desktop.first_start import FirstStart
 
@@ -479,3 +480,18 @@ def test_the_sizes_are_the_ones_the_launcher_shows() -> None:
     assert numbers("Gpu") == (first_start.GPU_MEGABYTES, first_start.GPU_DISK_MEGABYTES)
     assert first_start.suggested_model(None) == "small"
     assert first_start.suggested_model({"megabytes": 6000}) == "medium"
+
+
+def test_the_model_choice_only_names_times_that_were_measured(bench: Bench) -> None:
+    state = bench.setup().state()
+    assert state["measured"] == {"call_seconds": settings.MEASURED_CALL_SECONDS,
+                                 "on": settings.MEASURED_ON}
+    shown = {one["name"]: (one["card_seconds"], one["processor_seconds"]) for one in state["models"]}
+    assert shown == {m.name: (m.card_seconds, m.processor_seconds) for m in settings.MODELS}
+    # The largest model could not be measured with the card, so it has no number there.
+    # The page then says "not measured", and never works a number out.
+    assert shown["large-v3"][0] is None and shown["large-v3"][1]
+    page = (REPOSITORY / "src" / "local_call_assistant" / "web" / "static" / "setup.js").read_text(
+        encoding="utf-8")
+    assert "not measured with a graphics card yet" in page and "not measured without one yet" in page
+    assert "The times were measured on " in page and "one invented call" in page
