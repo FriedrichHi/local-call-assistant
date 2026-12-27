@@ -490,9 +490,9 @@ def test_the_model_choice_only_names_times_that_were_measured(bench: Bench) -> N
                                  "on": settings.MEASURED_ON}
     shown = {one["name"]: (one["card_seconds"], one["processor_seconds"]) for one in state["models"]}
     assert shown == {m.name: (m.card_seconds, m.processor_seconds) for m in settings.MODELS}
-    # The largest model could not be measured with the card, so it has no number there.
-    # The page then says "not measured", and never works a number out.
-    assert shown["large-v3"][0] is None and shown["large-v3"][1]
+    # Every model is measured both ways by now. One that is added later without a time
+    # gets "not measured" on the page, which never works a number out.
+    assert all(card and processor for card, processor in shown.values())
     page = (REPOSITORY / "src" / "local_call_assistant" / "web" / "static" / "setup.js").read_text(
         encoding="utf-8")
     assert "not measured with a graphics card yet" in page and "not measured without one yet" in page

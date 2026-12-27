@@ -45,8 +45,9 @@ class Model:
 
 # The times are measured, not estimated: one invented call of this length, on the
 # computer named below, on 2026-12-27. With the card: one run each, the model already on
-# the disk. On the processor: the slower of two runs (large-v3: one run). large-v3 with
-# the card is missing, because another program was using the card.
+# the disk (large-v3: the slower of two runs, 171 and 167 seconds, with nothing else on
+# the card; with another program on the card it took 48 minutes, which is not counted).
+# On the processor: the slower of two runs (large-v3: one run).
 MEASURED_CALL_SECONDS = 939
 MEASURED_ON = "one laptop with an NVIDIA RTX 4060 (8 GB) and a 14-core processor"
 
@@ -56,7 +57,7 @@ MODELS = (
     Model("base", 141, "fast, rough", 23, 137),
     Model("small", 464, "good without a graphics card", 45, 371),
     Model("medium", 1460, "better, wants a graphics card", 145, 973),
-    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick", None, 2614),
+    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick", 171, 2614),
 )
 
 # What only the file can change, in the words the page shows.
