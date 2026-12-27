@@ -175,6 +175,7 @@ def test_without_internet_it_says_so_and_goes_on_the_next_time(bench: Bench) -> 
     assert problem["do"].startswith("Check whether this computer is online and whether something blocks pypi.org")
     assert problem["action"] == "retry"
     assert state["steps"][0]["state"] == "failed" and state["needed"]
+    assert state["steps"][0]["text"] == "Not finished."  # no longer "Downloading ..."
     assert not (bench.folder / "parts").exists()
     bench.say({})
     assert run(setup)["problem"] is None and not setup.state()["needed"]

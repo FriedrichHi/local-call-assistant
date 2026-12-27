@@ -49,6 +49,10 @@ dl.facts dt, dl.facts dd { margin: 0; padding: .7rem 0; border-top: 1px solid va
 dl.facts dt { padding-right: 1.25rem; font-weight: 600; }
 dl.facts dd { color: var(--soft); }
 .path { font-family: ui-monospace, Consolas, monospace; font-size: .9em; overflow-wrap: anywhere; color: var(--ink); }
+span.path { display: block; }  /* a folder stands on its own line, not in the sentence after it */
+/* While the setup is not done, its note says why no transcripts are written. The note
+   about the switch would give a second reason for the same thing. */
+body:has(#setup-note:not([hidden])) #stored-only { display: none; }
 dl.facts dd button { display: block; min-height: 2.75rem; max-width: 100%; margin: .5rem 0 0; white-space: normal; }
 
 ol.steps { list-style: none; margin: 1.25rem 0; padding: 0; }

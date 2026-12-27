@@ -153,7 +153,9 @@ $arguments = @(
     "/DPythonVersion=$($Bundle.Python.Version)", "/DStage=$stageRoot", "/DMegabytes=$megabytes",
     "/DPartsMegabytes=$($Parts.Packages.Megabytes)",
     "/DSmallestModel=$(($Parts.Models.Megabytes | Measure-Object -Minimum).Minimum)",
-    "/DLargestModel=$(($Parts.Models.Megabytes | Measure-Object -Maximum).Maximum)",
+    "/DGpuMegabytes=$($Parts.Gpu.Megabytes)",
+    # In the words of the page, and with a point whatever this computer's language is.
+    "/DLargestModel=$((($Parts.Models.Megabytes | Measure-Object -Maximum).Maximum / 1024).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)) GB",
     '/Qp'
 )
 & $Compiler @arguments "/O$Out" $script

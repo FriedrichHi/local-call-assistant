@@ -241,8 +241,8 @@
   function noteModel() {
     const chosen = known && known.models.find((model) => model.name === byId("set-model").value);
     byId("set-model-note").textContent = chosen && !chosen.here && !known.transcription_elsewhere
-      ? "This model is not on this computer yet. It is downloaded from huggingface.co (" + size(chosen.megabytes)
-        + ") the first time a recording is transcribed."
+      ? "This model is not on this computer yet. The next transcript with it downloads " + size(chosen.megabytes)
+        + " from huggingface.co, without asking again."
       : "";
   }
 
@@ -363,7 +363,7 @@
     byId("app-notice").textContent = answer.notice;
     byId("app-notice").hidden = !answer.notice;
     byId("settings-closing").textContent = answer.ends_with_window
-      ? "Closing this window ends the program, once nothing is being recorded or written. Quit does the same at once."
+      ? "Closing the program's window ends the program once nothing is being recorded or written. Quit asks before it stops and saves a recording or interrupts other work."
       : "The program keeps running when this window is closed. Quit ends it.";
   }
 

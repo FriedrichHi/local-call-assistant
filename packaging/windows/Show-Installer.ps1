@@ -115,6 +115,11 @@ $EdgeRules = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 if (-not (Test-Path -LiteralPath $EdgeRules)) { New-Item -Path $EdgeRules -Force | Out-Null }
 New-ItemProperty -Path $EdgeRules -Name HideFirstRunExperience -Value 1 -PropertyType DWord -Force | Out-Null
 (New-Object -ComObject Shell.Application).MinimizeAll()
+# The desktop still draws icons that an earlier step made and deleted again. Told that
+# something changed, it draws what is there.
+Add-Type -Namespace Lca -Name Desktop -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int what, uint how, IntPtr first, IntPtr second);'
+[Lca.Desktop]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+Start-Sleep -Seconds 2
 
 # In the light look: a first installation, and the program as it opens from the last page.
 Set-Look 1

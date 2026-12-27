@@ -481,6 +481,8 @@ class FirstStart:
             for step in self._steps:
                 if step.state == RUNNING:
                     step.state = FAILED if problem else DONE
+                    if problem:  # what it was doing is over; the box below it says why
+                        step.text, step.percent = "Not finished.", None
 
     # ----- the steps -------------------------------------------------------------------------
     def _enough_room(self, plan: Plan) -> None:

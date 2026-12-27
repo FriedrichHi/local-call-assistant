@@ -54,7 +54,7 @@ MEASURED_ON = "one laptop with an NVIDIA RTX 4060 (8 GB) and a 14-core processor
 MODELS = (
     Model("tiny", 75, "smallest, many mistakes", 30, 68),
     Model("base", 141, "fast, rough", 23, 137),
-    Model("small", 464, "good on a processor", 45, 371),
+    Model("small", 464, "good without a graphics card", 45, 371),
     Model("medium", 1460, "better, wants a graphics card", 145, 973),
     Model("large-v3", 2948, "most accurate, needs a graphics card to be quick", None, 2614),
 )

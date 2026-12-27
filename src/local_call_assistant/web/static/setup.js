@@ -262,7 +262,7 @@
       el("p", { class: "soft", text: "The sizes are rounded. Every speech part has a fixed version and is checked against a checksum before it is used. The speech model has no fixed version: it is taken as " + state.model_from + " has it at that moment." }),
       el("h2", { text: "Where it goes" }),
       el("dl", { class: "facts" },
-        el("dt", { text: "Speech parts" }), el("dd", { class: "path", text: state.where.parts }),
+        el("dt", { text: "Speech and recording parts" }), el("dd", { class: "path", text: state.where.parts }),
         el("dt", { text: "Speech model" }), el("dd", {}, el("span", { class: "path", text: state.where.models }), " Other programs that use such models share this folder."),
         el("dt", { text: "Your recordings and settings" }), el("dd", {}, el("span", { class: "path", text: state.where.recordings }), " Recordings are not touched. A settings file is only made if there is none yet.")),
       actions(button("Back", choices), button(total ? "Download and set up (" + size(total) + ")" : "Set up", begin, true)),
@@ -470,7 +470,7 @@
         el("dt", { text: "Recordings, transcripts and summaries" }), el("dd", {}, el("span", { class: "path", text: places.recordings }), " ", open),
         el("dt", { text: "Settings" }), el("dd", { class: "path", text: places.settings }),
         el("dt", { text: "Speech models" }), el("dd", {}, el("span", { class: "path", text: places.models }), " Other programs that use such models share this folder."),
-        places.parts && el("dt", { text: "Speech parts" }), places.parts && el("dd", { class: "path", text: places.parts })),
+        places.parts && el("dt", { text: "Speech and recording parts" }), places.parts && el("dd", { class: "path", text: places.parts })),
       el("p", { class: "soft", text: "The program does not encrypt these folders, so use the disk encryption of Windows." }),
       el("h3", { text: "What runs in the background" }),
       el("p", { text: endsWithWindow

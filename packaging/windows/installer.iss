@@ -2,7 +2,7 @@
 ;
 ; Built by Build-Installer.ps1, which gathers the files and passes AppName, AppId,
 ; Publisher, MaintenanceMutex, PlainVersion, WindowsVersion, PythonVersion, Stage,
-; Megabytes, PartsMegabytes, SmallestModel and LargestModel.
+; Megabytes, PartsMegabytes, GpuMegabytes, SmallestModel and LargestModel (in words).
 ; For the installers that Test-Installer.ps1 uses to see an update fail, also Variant
 ; with FailsHalfway, with another Manifest, with LosesTheName or with LosesTheNameAtTheEnd.
 ; Those are never given out.
@@ -95,7 +95,7 @@ FinishedHeadingLabel={#AppName} is installed
 FinishedLabel=You find it in the Start menu. The first time you open it, it leads you through the setup.
 FinishedLabelNoIcons=You find it in the Start menu. The first time you open it, it leads you through the setup.
 ClickFinish=
-ConfirmUninstall=Remove %1 from this computer?%n%nIf it is open, it is closed first. A recording that is running is never cut off. Your recordings, transcripts and settings stay.
+ConfirmUninstall=Remove %1 from this computer?%n%nIf it is open, it is closed first. While it records a call, nothing is removed. Your recordings, transcripts and settings stay.
 UninstallStatusLabel=Removing the program and its icons.
 UninstalledAll=%1 is removed.
 
@@ -1203,7 +1203,7 @@ begin
     else if WasUpdate then
     begin
       WizardForm.FinishedHeadingLabel.Caption := '{#AppName} was not updated';
-      WizardForm.FinishedLabel.Caption := 'The version from before is still there and works as it did. Your recordings and settings were not changed.';
+      WizardForm.FinishedLabel.Caption := 'The version from before is still there and works as it did. Your recordings and settings were not changed.' + Gap + 'To try again, start this installer again. If it happens again, restart the computer first.';
     end;
     // The labels have the size of the words they had before.
     WizardForm.FinishedHeadingLabel.AdjustHeight;
@@ -1281,12 +1281,12 @@ begin
   if FileExists(Part('\python\python.exe')) then
     Existing := 'There is already a version here' + NewLine +
       Space + 'It is replaced. Your recordings, transcripts and settings stay.' + NewLine +
-      Space + 'If it is open, it closes now and opens again afterwards.' + NewLine +
-      Space + 'While it records a call or is at work on one, nothing is changed.' + NewLine + NewLine;
+      Space + 'When you choose Install, it closes if it is open, and opens again afterwards.' + NewLine +
+      Space + 'If it records a call or is at work on one, the update stops and changes nothing.' + NewLine + NewLine;
   Result := Existing +
     'What' + NewLine +
-    Space + '{#AppName} {#PlainVersion}, with its own Python {#PythonVersion}' + NewLine +
-    Space + 'A Python you already have is not used and not changed.' + NewLine + NewLine +
+    Space + '{#AppName} {#PlainVersion}' + NewLine +
+    Space + 'It brings what it needs (its own Python {#PythonVersion}) and changes no other program.' + NewLine + NewLine +
     'Where' + NewLine +
     Space + ExpandConstant('{app}') + NewLine +
     Space + 'About {#Megabytes} MB, only for your user' + NewLine +
@@ -1295,11 +1295,11 @@ begin
     'Icons' + NewLine +
     Space + Icons + NewLine + NewLine +
     'Starts by itself' + NewLine +
-    Space + 'No. It runs only while you have it open.' + NewLine + NewLine +
+    Space + 'No. It runs while you have it open, and until what you started there is done.' + NewLine + NewLine +
     'Goes online' + NewLine +
     Space + 'Not now. The first time you open it, it asks before it downloads' + NewLine +
-    Space + 'what transcripts need: speech parts ({#PartsMegabytes} MB) and a speech model' + NewLine +
-    Space + '({#SmallestModel} to {#LargestModel} MB, your choice).' + NewLine + NewLine +
+    Space + 'what recording and transcripts need: {#PartsMegabytes} MB, a speech model of your choice' + NewLine +
+    Space + '({#SmallestModel} MB to {#LargestModel}), and {#GpuMegabytes} MB more for an NVIDIA graphics card.' + NewLine + NewLine +
     'Removing it' + NewLine +
     Space + 'Windows'' settings, Apps, Installed apps' + NewLine +
     Space + 'Your recordings stay. Removing the program never deletes them.';

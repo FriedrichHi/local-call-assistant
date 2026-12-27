@@ -455,3 +455,8 @@ def test_the_installer_pages_follow_the_shared_guide() -> None:
     assert "Open the folder with your recordings now?" not in script
     pictures = (PACKAGING / "Show-Installer.ps1").read_text(encoding="ascii")
     assert "$MessageTitle = $Bundle.Name" in pictures
+    # The summary names everything the first start can download, the graphics card parts too.
+    build = (PACKAGING / "Build-Installer.ps1").read_text(encoding="ascii")
+    assert '"/DGpuMegabytes=$($Parts.Gpu.Megabytes)"' in build and "{#GpuMegabytes} MB more" in script
+    # An update that did not work says on its last page what to do, not only in a message.
+    assert "To try again, start this installer again." in script
