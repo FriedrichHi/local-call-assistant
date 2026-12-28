@@ -313,7 +313,8 @@ class FirstStart:
         if isinstance(found.get("transcription"), bool):
             known["transcription"] = found["transcription"]
         model = found.get("model")
-        if isinstance(model, str) and model in {known_model.name for known_model in settings.MODELS}:
+        if isinstance(model, str) and (
+                model in settings.DOWNLOADABLE or model in settings.KNOWN and settings.model_is_here(model)):
             known["model"] = model
         return known
 
@@ -340,7 +341,7 @@ class FirstStart:
 
     def state(self) -> dict[str, Any]:
         card = self.card()
-        here = {m.name: settings.model_is_here(m.name) for m in settings.MODELS}
+        models = settings.model_choices()
         with self._lock:  # one moment: the record is written under this lock too (_finish)
             record = self.record()
             reason = self.reason(record)
@@ -352,8 +353,8 @@ class FirstStart:
                 "held": self.held, "running": self.running(),
                 "card": card, "suggested": suggested_model(card),
                 "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
-                            "here": here[m.name], "card_seconds": m.card_seconds,
-                            "processor_seconds": m.processor_seconds} for m in settings.MODELS],
+                            "here": here, "card_seconds": m.card_seconds,
+                            "processor_seconds": m.processor_seconds} for m, here in models],
                 "measured": {"call_seconds": settings.MEASURED_CALL_SECONDS,
                              "on": settings.MEASURED_ON},
                 "parts": {"megabytes": PARTS_MEGABYTES, "disk": PARTS_DISK_MEGABYTES,
@@ -363,9 +364,9 @@ class FirstStart:
                 # For every choice the page offers, what it would download: the summary
                 # shows these numbers and sends them back with the yes (begin).
                 "plans": {m.name: {
-                    "card": asdict(self._plan(m, card is not None, fresh, gpu_here, here[m.name])),
-                    "no_card": asdict(self._plan(m, False, fresh, gpu_here, here[m.name])),
-                } for m in settings.MODELS},
+                    "card": asdict(self._plan(m, card is not None, fresh, gpu_here, here)),
+                    "no_card": asdict(self._plan(m, False, fresh, gpu_here, here)),
+                } for m, here in models},
                 "choice": asdict(self._choice) if self._choice else None,
                 "model_from": MODEL_FROM, "model_license": MODEL_LICENSE,
                 "where": {"parts": str(self.parts), "models": str(settings.model_cache()),
@@ -396,10 +397,16 @@ class FirstStart:
         """What this choice downloads, as things are on this computer right now."""
         record = self.record()
         fresh = self.reason(record) in (MISSING, OUTDATED)
-        model = next(m for m in settings.MODELS if m.name == choice.model)
+        model = settings.KNOWN.get(choice.model)
+        if model is None:
+            raise SetupError(Problem("That speech model is not one of the list.",
+                                     "Nothing was changed.", "Choose one of the models shown.",
+                                     action=NONE))
+        here = settings.model_is_here(choice.model)
+        if not here and choice.model not in settings.DOWNLOADABLE:
+            raise SetupError(more_than_shown())
         return self._plan(model, choice.graphics_card, fresh,
-                          self._gpu_here(record) and not fresh,
-                          settings.model_is_here(choice.model))
+                          self._gpu_here(record) and not fresh, here)
 
     # ----- starting and stopping ---------------------------------------------------------
     def begin(self, model: str, graphics_card: bool, megabytes: int | None = None) -> int:
@@ -408,10 +415,6 @@ class FirstStart:
         megabytes is the download the page showed for it. If that is not what the run
         would download now, nothing starts: a yes counts for what was shown.
         """
-        if not any(model == known.name for known in settings.MODELS):
-            raise SetupError(Problem("That speech model is not one of the list.",
-                                     "Nothing was changed.", "Choose one of the models shown.",
-                                     action=NONE))
         with self._lock:
             choice = Choice(model, graphics_card and self.card() is not None)
             plan = self.plan(choice)
@@ -574,7 +577,7 @@ class FirstStart:
 
     def _get_model(self, choice: Choice, plan: Plan) -> dict[str, Any]:
         here = not plan.model  # as the yes saw it: then nothing may be downloaded here
-        megabytes = next(m.megabytes for m in settings.MODELS if m.name == choice.model)
+        megabytes = settings.KNOWN[choice.model].megabytes
         self._say(MODEL, RUNNING, "Already on this computer" if here else
                   f"Downloading {choice.model}, {megabytes} MB from {MODEL_FROM}",
                   None if here else 0)

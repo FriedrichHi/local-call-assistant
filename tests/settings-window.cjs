@@ -24,6 +24,7 @@ async function openWindow(change = {}, desktop = false) {
   const file = { ...structuredClone(FILE), ...change };
   const app = { started: "a", notice: "", desktop };
   const replies = [];
+  const timers = new Map();
   const requests = [];
   const confirmation = { accept: true, inert: null };
   const sent = [];
@@ -57,13 +58,18 @@ async function openWindow(change = {}, desktop = false) {
       body: { matches: () => false } },
     window: { addEventListener(event, handler) { windowHandlers[event] = handler; } },
     Option: function Option(text, value) { return { text, value, dataset: {} }; },
-    setTimeout: queueMicrotask, clearTimeout, alert: assert.fail,
+    setTimeout(fn, delay) {
+      if (delay === 750 || delay === 1500) { timers.set(fn, fn); return fn; }
+      queueMicrotask(fn);
+    },
+    clearTimeout(id) { timers.delete(id); }, alert: assert.fail,
     location: { reload() { app.reloaded = true; } },
     confirm() { confirmation.inert = find("settings-form").inert; return confirmation.accept; },
     fetch: async (address, options) => {
       if (address.startsWith("/api/app/settings/")) {
         const action = address.split("/").pop();
-        (app.actions ||= []).push([action, JSON.parse(options.body)]);
+        (app.actions ||= []).push([action, options.body ? JSON.parse(options.body) : null]);
+        if (action === "speech") return { status: 200, json: async () => structuredClone(file.speech) };
         const response = { notice: { warn: true }, check: { lines: ["Found"], can_try: true },
           trial: { message: "It works." } };
         return { status: 200, json: async () => response[action] };
@@ -87,6 +93,8 @@ async function openWindow(change = {}, desktop = false) {
   await settle();
   return {
     find, file, sent, slow, app, replies, requests, confirmation, settle,
+    async poll() { for (const fn of [...timers.keys()]) { timers.delete(fn); await fn(); } },
+    pick(name, value) { find("set-" + name).value = value; find("set-" + name).fire("change"); },
     turn(name, on) { find("set-" + name).checked = on; find("set-" + name).fire("change"); },
     async save() { find("settings-form").fire("submit"); await settle(); },
     async comeBack() { windowHandlers.focus(); await settle(); },
@@ -250,4 +258,119 @@ test("the trial takes another press and the picker sends just a number", async (
   page.find("claude-choice").fire("change");
   await page.save();
   assert.deepEqual(page.app.saved, { values: {}, program: 93, anyway: false });
+});
+
+const tiny = { name: "tiny", megabytes: 75, about: "smallest", here: false };
+const running = { running: true, model: "tiny", run: 3, have: 15, megabytes: 75, percent: 20, message: "Downloading tiny." };
+
+test("only Download starts a speech download and Save waits for the try-out", async () => {
+  const page = await openWindow({ models: [...FILE.models, { ...tiny }] });
+  const button = page.find("model-download");
+  assert.match(page.find("set-model").options[0].text, /small \(installed\)/);
+  assert.match(page.find("set-model").options[1].text, /tiny \(75 MB to download\)/);
+  page.pick("model", "tiny");
+  assert.equal(button.textContent, "Download tiny, 75 MB");
+  assert.match(page.find("set-model-note").textContent, /75 MB.*Systran.*huggingface.co.*MIT/);
+  assert.equal(page.find("settings-save").disabled, true);
+  assert.match(page.find("save-model").textContent, /Download/);
+  await page.save();
+  assert.deepEqual(page.sent, []);
+  assert.deepEqual(page.app.actions, [["notice", {}]]);
+  page.file.speech = running;
+  button.fire("click");
+  await page.settle();
+  assert.deepEqual(page.app.actions.at(-1), ["speech", { model: "tiny" }]);
+  assert.match(page.find("speech-size").textContent, /20%.*15 of 75 MB/);
+  assert.equal(page.find("speech-progress").value, 20);
+  assert.equal(page.find("names-download").disabled, true);
+  page.file.models[1].here = true;
+  page.file.speech = { ...running, message: "Waiting for the recording." };
+  await page.comeBack();
+  assert.equal(page.find("settings-save").disabled, true);
+  assert.match(page.find("speech-state").textContent, /Waiting/);
+  page.file.speech = { ...running, running: false, ok: true, message: "Choose Save to use it." };
+  await page.poll();
+  assert.equal(page.find("settings-save").disabled, false);
+  assert.equal(button.hidden, true);
+  assert.equal(page.find("speech-state").textContent, "Choose Save to use it.");
+  await page.save();
+  assert.deepEqual(page.sent, [{ model: "tiny" }]);
+  assert.match(html, /<progress id="speech-progress"/);
+  assert.match(html, /id="speech-state" aria-live="polite"/);
+});
+
+test("a fresh window can cancel the live model download and start it again", async () => {
+  const page = await openWindow({ speech: running, live_model: tiny, transcription_elsewhere: true });
+  assert.equal(page.find("speech-cancel").hidden, false);
+  assert.equal(page.find("live-job").children.at(-1), page.find("speech-job"));
+  page.file.speech = { ...running, running: false, message: "Cancelled." };
+  page.find("speech-cancel").fire("click");
+  await page.settle();
+  assert.deepEqual(page.app.actions.find(([name]) => name === "speech"), ["speech", { cancel: 3 }]);
+  assert.equal(page.find("speech-state").textContent, "Cancelled.");
+  assert.equal(page.find("live-download").textContent, "Download tiny, 75 MB");
+  page.file.speech = running;
+  page.find("live-download").fire("click");
+  await page.settle();
+  assert.deepEqual(page.app.actions.at(-1), ["speech", { model: "tiny" }]);
+});
+
+test("English only warns even with detection and the other computer has its own models", async () => {
+  const page = await openWindow({ models: [...FILE.models, { name: "tiny.en", here: true }, tiny] });
+  page.pick("model", "tiny.en");
+  assert.match(page.find("set-model-note").textContent, /Other languages come out wrong/);
+  page.pick("language", "en");
+  assert.equal(page.find("set-model-note").textContent, "");
+  page.file.transcription_elsewhere = true;
+  await page.comeBack();
+  page.pick("model", "tiny");
+  assert.equal(page.find("model-download").hidden, true);
+  await page.save();
+  assert.equal(page.sent[0].model, "tiny");
+});
+
+test("setup keeps one radio group, separates installed models and counts no download for them", async () => {
+  const script = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/setup.js"), "utf8");
+  for (const installed of [true, false]) {
+    const models = [{ ...tiny, here: installed }, { name: "small", about: "good", megabytes: 464, here: false }];
+    const state = { suggested: "small", models, where: {}, needed: true, parts: {}, model_from: "huggingface.co/Systran",
+      plans: { tiny: { no_card: { model: false, megabytes: 0 } } } };
+    const made = (tag) => ({
+      tag, attrs: {}, children: [], textContent: "", handlers: {},
+      setAttribute(key, value) { this.attrs[key] = value; },
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; },
+      addEventListener(event, fn) { this.handlers[event] = fn; }, focus() {},
+    });
+    const elements = {};
+    const get = (id) => elements[id] ||= made("div");
+    const document = { getElementById: get, createElement: made,
+      body: { classList: { contains: () => false, add() {} }, matches: () => false } };
+    vm.runInNewContext(script, { document, window: { scrollTo() {} }, sessionStorage: { getItem() {} },
+      fetch: async () => ({ status: 200, json: async () => state }) });
+    await new Promise((resolve) => setImmediate(resolve));
+    const walk = (node) => [node, ...(node.children || []).flatMap(walk)];
+    const all = () => walk(get("setup-body"));
+    const press = (label) => all().find((node) => node.textContent === label).handlers.click();
+    press("Go on");
+    const groups = all().filter((node) => node.attrs?.role === "radiogroup");
+    assert.equal(groups.length, 1);
+    const headings = groups[0].children.filter((node) => node.tag === "h3").map((node) => node.textContent);
+    assert.deepEqual(headings, installed ? ["On this computer", "To download"] : ["To download"]);
+    const radios = all().filter((node) => node.attrs?.type === "radio");
+    assert.deepEqual(radios.map((node) => node.attrs.name), ["setup-model", "setup-model"]);
+    assert.equal(radios[1].attrs.checked, "");
+    const words = () => all().map((node) => node.textContent ?? node).join(" ");
+    assert.match(words(), /Suggested for this computer/);
+    assert.match(words(), /464 MB/);
+    if (installed) {
+      assert.match(words(), /Installed, no download/);
+      assert.match(words(), /not measured/);
+      assert.doesNotMatch(words(), /75 MB/);
+      radios[0].handlers.change();
+      press("Go on to the summary");
+      assert.match(words(), /Nothing has to be downloaded/);
+      assert.doesNotMatch(words(), /75 MB/);
+    } else assert.match(words(), /75 MB/);
+  }
 });

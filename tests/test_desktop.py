@@ -16,6 +16,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from conftest import install_model
 
 from local_call_assistant.capture import CaptureError
 from local_call_assistant.cli import build_pipeline
@@ -671,7 +672,7 @@ def test_only_a_model_that_was_not_here_at_all_counts_as_downloaded_by_the_setup
     def download_model(model: str, local_files_only: bool = False) -> str:
         if local_files_only:
             raise FileNotFoundError("not complete on this computer")
-        return str(tmp_path / "snapshot")
+        return str(install_model(model, 483_546_902))
 
     library = types.ModuleType("faster_whisper")
     library.download_model = download_model
@@ -679,9 +680,9 @@ def test_only_a_model_that_was_not_here_at_all_counts_as_downloaded_by_the_setup
     monkeypatch.setattr(prepare.settings, "model_folder", lambda model: tmp_path / model)
     monkeypatch.setattr(prepare, "PROGRESS_SECONDS", 0.01)
     quiet = prepare.Progress(None)
-    assert prepare.fetch_model("small", quiet) == (str(tmp_path / "snapshot"), True)
+    assert prepare.fetch_model("small", quiet) == (str(settings.model_snapshot("small")), True)
     (tmp_path / "tiny").mkdir()  # another program began this one
-    assert prepare.fetch_model("tiny", quiet) == (str(tmp_path / "snapshot"), False)
+    assert prepare.fetch_model("tiny", quiet) == (str(settings.model_snapshot("tiny")), False)
 
 
 def test_why_a_download_failed_is_told_apart() -> None:
@@ -775,3 +776,28 @@ def test_shutdown_disposes_idle_package(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module.signal, "signal", lambda *args: None)
     app_module.serve(config, build_pipeline(config), open_browser=False)
     assert disposed
+
+
+def test_prepare_uses_the_same_complete_snapshot_and_never_fetches_extras(tmp_path, monkeypatch):
+    folder = install_model("tiny.en")
+    quiet = prepare.Progress(None)
+    assert prepare.fetch_model("tiny.en", quiet, False) == (str(folder), False)
+    (folder / "tokenizer.json").unlink()
+    with pytest.raises(prepare.ModelNotHere):
+        prepare.fetch_model("tiny.en", quiet)
+    install_model("tiny", 40)
+    with pytest.raises(prepare.ModelNotHere):
+        prepare.fetch_model("tiny", quiet, False)
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_prepare_for_settings_only_tries_the_model(tmp_path, monkeypatch, existing):
+    folder = install_model("tiny")
+    tried = []
+    monkeypatch.setattr(prepare, "try_out", lambda path, device: tried.append((path, device)))
+    file = tmp_path / "config.toml"
+    if existing:
+        file.write_text("# kept")
+    assert prepare.main(["--model", "tiny", "--home", str(tmp_path), "--no-settings"]) == 0
+    assert tried == [(str(folder), "cuda")]
+    assert file.read_text() == "# kept" if existing else not file.exists()

@@ -170,7 +170,7 @@
     <p><strong>Plane</strong> Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text.</p>
     <p><strong>Cloud storage</strong> Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw.</p>
     <p><strong>Signed-in devices</strong> Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete.</p>
-    <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download the name model when you ask. A summary after a call or its preview can also download it. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
+    <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download speech models and the name model when you ask. A summary after a call or its preview can also download the name model. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
     <p><strong>Windows setup and updates</strong> Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates from the source folder contact the configured Git remote or GitHub for the project page and ZIP.</p>
     <p>GitHub: if you allow the daily look for new versions, or press Check for updates, the program asks GitHub for the newest version's description. Get the update downloads the installer from there. GitHub sees your internet address. Nothing from your calls and no number of yours is sent.</p>
     <p>The installer still lacks Authenticode. It is separate from the update signature. Even with it, Windows may show a warning.</p>
@@ -249,7 +249,7 @@
       <p class="soft">Turns every recording you confirmed into text.</p>
       <p id="set-transcription-where" class="soft"></p>
       <p id="set-live-state" class="soft"></p>
-      <div class="more" id="more-transcription" hidden><p>When this is off, a recording is stored without a final transcript.</p><p>The first time a transcript is written, the speech model is downloaded from huggingface.co if it is not on this computer yet.</p></div>
+      <div class="more" id="more-transcription" hidden><p>When this is off, a recording is stored without a final transcript.</p><p>If the settings file names a missing model, the next transcript can download it from huggingface.co without asking again.</p></div>
       <label class="check"><input id="set-transcription" type="checkbox"> <span>Write a final transcript after saving a recording</span></label>
       <p class="default" id="default-transcription"></p>
     </section>
@@ -258,7 +258,17 @@
       <p class="soft">A larger model makes fewer mistakes and usually takes longer.</p>
       <div class="more" id="more-model" hidden><p>tiny and base are for trying things out. small is good without a graphics card. medium and large-v3 want a graphics card to be quick.</p><p>Models are kept in one folder for all programs that use them. "What runs and where" below names it.</p></div>
       <select id="set-model" aria-labelledby="label-model"></select>
-      <p id="set-model-note" class="soft"></p>
+      <p id="set-model-note" class="soft" role="status"></p>
+      <button type="button" class="speech-get" id="model-download" hidden></button>
+      <div id="model-job">
+        <div id="speech-job">
+          <p id="speech-state" aria-live="polite"></p>
+          <progress id="speech-progress" max="100" aria-label="Speech model download" hidden></progress>
+          <p id="speech-size" class="soft"></p>
+          <span id="speech-spoken" class="sr" aria-live="polite"></span>
+          <button type="button" id="speech-cancel" hidden>Cancel</button>
+        </div>
+      </div>
       <p class="default" id="default-model"></p>
     </section>
     <section class="setting" data-setting="language">
@@ -295,6 +305,8 @@
       <p class="soft">Shows a rough draft of what is said while a recording runs. It is written on this computer.</p>
       <div class="more" id="more-live" hidden><p>It works during the whole call, so a slow computer falls behind or leaves words out, and says so. The recording never waits for it. It uses the choice under "Runs on".</p><p>The draft itself is kept in memory only and is gone when the recording ends. A transcript is written afterwards only if "Transcripts" is on. "Hide" empties the panel, for example before you share your screen.</p><p>Loading the speech model can contact huggingface.co. Nothing that is said goes along.</p></div>
       <p id="set-live-note" class="soft"></p>
+      <button type="button" class="speech-get" id="live-download" hidden></button>
+      <div id="live-job"></div>
       <label class="check"><input id="set-live" type="checkbox"> <span>Show live text while recording</span></label>
       <p class="default" id="default-live"></p>
     </section>
@@ -386,6 +398,7 @@
   </form>
   <div class="stay">
     <p id="settings-message" class="message" role="status"></p>
+    <p id="save-model" class="message" role="status"></p>
     <div class="actions">
       <button type="button" id="settings-cancel">Cancel</button>
       <button class="primary" id="settings-save" form="settings-form">Save</button>

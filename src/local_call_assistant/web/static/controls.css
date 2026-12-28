@@ -33,6 +33,9 @@ dialog ul { padding-left: 1.2rem; }
 #help-checks { margin-top: 1rem; border-top: 1px solid var(--rule); padding-top: .6rem; }
 #help-checks button, #help-checks select, #names-progress { max-width: 100%; white-space: normal; }
 #names-progress { display: block; width: 100%; margin: .6rem 0; accent-color: var(--accent); }
+.speech-get { max-width: 100%; white-space: normal; }
+#speech-progress { width: 100%; accent-color: var(--accent); }
+#speech-job p:empty, #save-model:empty { display: none; }
 #help-lines:empty { display: none; }
 #help-lines li + li { margin-top: .35rem; }
 

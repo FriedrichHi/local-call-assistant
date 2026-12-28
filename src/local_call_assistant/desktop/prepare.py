@@ -13,14 +13,14 @@ from __future__ import annotations
 import argparse
 import errno
 import json
+import os
 import sys
 import threading
-import time
 from contextlib import nullcontext
 from pathlib import Path
 
 from local_call_assistant import settings
-from local_call_assistant.config import config_path, default_runtime_root
+from local_call_assistant.config import default_runtime_root
 
 STEP_MODEL, STEP_CHECK = "model", "check"
 PROGRESS_SECONDS = 0.5
@@ -40,12 +40,44 @@ class Progress:
         self._path = path
         self._lock = threading.Lock()
 
+    def report_size(self, model: str, have: int, total: int | None) -> None:
+        if total:
+            percent = min(99, round(100 * have / total))
+            self.say(STEP_MODEL, f"Speech model {model}: {have} of {total} MB", percent)
+        else:
+            self.say(STEP_MODEL, f"Speech model {model}: {have} MB")
+
     def say(self, step: str, text: str, percent: int | None = None) -> None:
         if self._path is None:
             return
         line = json.dumps({"step": step, "state": "running", "text": text, "percent": percent})
         with self._lock, self._path.open("a", encoding="utf-8") as stream:
             stream.write(line + "\n")
+
+
+class SettingsProgress(Progress):
+    """Ask the parent before each try-out. Only the parent owns the write end."""
+
+    def __init__(self) -> None:
+        super().__init__(None)
+        self._go = threading.Event()
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self) -> None:
+        try:
+            while os.read(0, 1) == b"1":
+                self._go.set()
+        finally:
+            os._exit(1)  # parent gone
+
+    def report_size(self, model: str, have: int, total: int | None) -> None:
+        print(have, flush=True)
+
+    def say(self, step: str, text: str, percent: int | None = None) -> None:
+        if step == STEP_CHECK:
+            print("check", flush=True)
+            self._go.wait()
+            self._go.clear()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,22 +89,31 @@ def main(argv: list[str] | None = None) -> int:
                         help="do not try the graphics card")
     parser.add_argument("--no-download", action="store_true",
                         help="use the model only if it is on this computer already")
+    parser.add_argument("--no-settings", action="store_true", help="leave the settings file alone")
+    parser.add_argument("--wait-for-check", action="store_true", help="wait for the page before trying")
     args = parser.parse_args(argv)
-    progress = Progress(Path(args.progress) if args.progress else None)
+    if args.no_settings and args.model not in settings.DOWNLOADABLE:
+        parser.error("Choose a speech model from the download list.")
+    progress = (SettingsProgress() if args.wait_for_check else
+                Progress(Path(args.progress) if args.progress else None))
     root = Path(args.home) if args.home else default_runtime_root()
     try:
         result = prepare(args.model, root, progress, try_graphics_card=not args.no_graphics_card,
-                         may_download=not args.no_download)
+                         may_download=not args.no_download, save_settings=not args.no_settings)
     except Exception as error:  # noqa: BLE001 - reported in plain words by the launcher
+        if args.wait_for_check:
+            print(kind_of(error))
+            return 1
         print(json.dumps({"ok": False, "kind": kind_of(error),
                           "error": f"{type(error).__name__}: {error}"[:500]}))
         return 1
-    print(json.dumps({"ok": True, **result}))
+    print("ready" if args.wait_for_check else json.dumps({"ok": True, **result}))
     return 0
 
 
 def prepare(model: str, root: Path, progress: Progress, *,
-            try_graphics_card: bool, may_download: bool = True) -> dict[str, object]:
+            try_graphics_card: bool, may_download: bool = True,
+            save_settings: bool = True) -> dict[str, object]:
     folder, downloaded = fetch_model(model, progress, may_download)
     device, problem = "cpu", None
     if try_graphics_card:
@@ -85,7 +126,7 @@ def prepare(model: str, root: Path, progress: Progress, *,
         if failure is not None:
             raise RuntimeError(f"the speech model does not run on this computer: {failure}")
     return {"model": model, "device": device, "graphics_card_problem": problem,
-            "downloaded": downloaded, "settings": write_settings(root, model)}
+            "downloaded": downloaded, "settings": write_settings(root, model) if save_settings else "kept"}
 
 
 def fetch_model(model: str, progress: Progress, may_download: bool = True) -> tuple[str, bool]:
@@ -94,23 +135,38 @@ def fetch_model(model: str, progress: Progress, may_download: bool = True) -> tu
     A model that was partly here already (another program began it) is completed, but it
     does not count as this setup's: removing the program must not take it away.
     """
+    if model in settings.KNOWN:
+        snapshot = settings.model_snapshot(model)
+        if snapshot is not None:
+            return str(snapshot), False
+        if not may_download or model not in settings.DOWNLOADABLE:
+            raise ModelNotHere(model)
+
     from faster_whisper import download_model
 
-    try:
-        folder = download_model(model, local_files_only=True)
-        if (Path(folder) / "model.bin").is_file():  # not only the start of a download
-            return folder, False
-    except Exception:  # noqa: BLE001 - not on this computer yet, whatever the library calls it
-        pass
+    if model not in settings.KNOWN:
+        try:
+            folder = download_model(model, local_files_only=True)
+            if (Path(folder) / "model.bin").is_file():
+                return folder, False
+        except Exception:  # noqa: BLE001 - library has no cached copy
+            pass
     if not may_download:
         raise ModelNotHere(f"the speech model {model} is not on this computer")
-    megabytes = next((m.megabytes for m in settings.MODELS if m.name == model), None)
+    known = settings.DOWNLOADABLE.get(model)
+    megabytes = known.megabytes if known else None
     was_here = settings.model_folder(model).exists()
     done = threading.Event()
     watcher = threading.Thread(target=_report, args=(model, megabytes, progress, done), daemon=True)
     watcher.start()
     try:
-        return download_model(model), not was_here
+        folder = download_model(model)
+        if model in settings.KNOWN:
+            snapshot = settings.model_snapshot(model)
+            if snapshot is None:
+                raise RuntimeError("The speech model download is incomplete.")
+            folder = str(snapshot)
+        return folder, not was_here
     finally:
         done.set()
         watcher.join()
@@ -119,12 +175,7 @@ def fetch_model(model: str, progress: Progress, may_download: bool = True) -> tu
 def _report(model: str, megabytes: int | None, progress: Progress, done: threading.Event) -> None:
     folder = settings.model_folder(model)
     while not done.wait(PROGRESS_SECONDS):
-        have = _megabytes_in(folder)
-        if megabytes:
-            percent = min(99, round(100 * have / megabytes))
-            progress.say(STEP_MODEL, f"Speech model {model}: {have} of {megabytes} MB", percent)
-        else:
-            progress.say(STEP_MODEL, f"Speech model {model}: {have} MB")
+        progress.report_size(model, _megabytes_in(folder), megabytes)
 
 
 def _megabytes_in(folder: Path) -> int:

@@ -41,7 +41,8 @@ here has been proven on many real ones.
 Before your first call, open **Settings**, then **Live help**. Use **Clients and sources**
 to [make a list](docs/live-help-rule.md) of folders and Plane projects. Review what each
 call can use before you save. Saving leaves the live help switch alone. Press **Check live help**
-to see what is missing. Download the name model there (355 MB from huggingface.co,
+to see what is missing. Under **Live text** you can download its speech model.
+Download the name model under **Live help** (355 MB from huggingface.co,
 AFL-3.0) before using Ask or Web. Only **Try Claude with an invented sentence** contacts
 Anthropic during the check. [How the check works](docs/live-help-cards.md#before-a-call).
 
@@ -105,7 +106,7 @@ Start with a voice memo of your own, so that nobody has to be asked:
 
 ```bash
 lca ingest --only-me --min-age 0 "voice memo.wav"
-lca process          # the first time this downloads the speech model, about 0.5 GB
+lca process          # a missing model set in the file can download without asking, about 0.5 GB for small
 lca serve            # opens the page: play it, read the transcript, delete it
 ```
 
@@ -156,7 +157,7 @@ Call content stays local by default. For summaries, a second computer and the no
 | Plane | Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text. |
 | Cloud storage | Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw. |
 | Signed-in devices | Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete. |
-| Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download the name model when you ask. A summary after a call or its preview can also download it. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
+| Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download speech models and the name model when you ask. A summary after a call or its preview can also download the name model. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
 | Windows setup and updates | Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates from the source folder contact the configured Git remote or GitHub for the project page and ZIP. |
 | Installed program | GitHub: if you allow the daily look for new versions, or press Check for updates, the program asks GitHub for the newest version's description. Get the update downloads the installer from there. GitHub sees your internet address. Nothing from your calls and no number of yours is sent. |
 | Windows warning | The installer still lacks Authenticode. It is separate from the update signature. Even with it, Windows may show a warning. |

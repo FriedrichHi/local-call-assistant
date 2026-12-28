@@ -176,7 +176,10 @@
 
   /** What a model means for a person: how long one call took. Only what was measured. */
   function measured(one) {
-    if (!state.measured || (one.card_seconds == null && one.processor_seconds == null)) return null;
+    if (one.card_seconds == null && one.processor_seconds == null) {
+      return el("span", { class: "soft", text: "Time not measured." });
+    }
+    if (!state.measured) return null;
     const card = one.card_seconds != null ? took(one.card_seconds) + " with a graphics card" : "not measured with a graphics card yet";
     const processor = one.processor_seconds != null ? took(one.processor_seconds) + " without" : "not measured without one yet";
     return el("span", { class: "soft", text: "A " + Math.round(state.measured.call_seconds / 60) + "-minute call: " + card + ", " + processor + "." });
@@ -186,17 +189,23 @@
     const about = info("the speech model", "setup-model-more",
       "The model turns sound into text, on this computer. A larger one makes fewer mistakes, needs more room and usually takes longer.",
       state.measured ? "The times were measured on " + state.measured.on + ", with one invented call. On another computer they are different." : "",
-      "You can choose another one later in Settings. From " + state.model_from + ", " + state.model_license + " license.");
-    const picks = el("div", { role: "radiogroup", "aria-labelledby": "setup-model" }, ...state.models.map((one) => {
-      const input = el("input", { type: "radio", name: "setup-model", value: one.name, checked: one.name === choice.model });
-      input.addEventListener("change", () => { choice.model = one.name; });
-      return el("label", { class: "pick" }, input, el("span", {},
-        el("b", {}, one.name + ", " + size(one.megabytes) + " ",
-          one.name === state.suggested && el("span", { class: "tag", text: "Suggested for this computer" }), " ",
-          one.here && el("span", { class: "tag", text: "Already on this computer" })),
-        el("span", { class: "soft", text: one.about.charAt(0).toUpperCase() + one.about.slice(1) + "." }),
-        measured(one)));
-    }));
+      "You can choose another one later in Settings. Downloads come from " + state.model_from + ", " + state.model_license + " license.");
+    const picks = el("div", { role: "radiogroup", "aria-labelledby": "setup-model" });
+    for (const here of [true, false]) {
+      const group = state.models.filter((one) => one.here === here);
+      if (!group.length) continue;
+      picks.append(el("h3", { text: here ? "On this computer" : "To download" }));
+      for (const one of group) {
+        const input = el("input", { type: "radio", name: "setup-model", value: one.name, checked: one.name === choice.model });
+        input.addEventListener("change", () => { choice.model = one.name; });
+        picks.append(el("label", { class: "pick" }, input, el("span", {},
+          el("b", {}, one.name + " ",
+            here ? el("span", { class: "installed", text: "Installed, no download" }) : size(one.megabytes),
+            one.name === state.suggested && el("span", { class: "tag", text: "Suggested for this computer" })),
+          el("span", { class: "soft", text: one.about.charAt(0).toUpperCase() + one.about.slice(1) + "." }),
+          measured(one))));
+      }
+    }
     show(1, "Your choices",
       el("p", { class: "soft", text: "Each has a suggestion, and nothing is downloaded on this page." }),
       el("section", { class: "setting" },
@@ -247,6 +256,8 @@
     const rows = downloads();
     const { megabytes: total, disk } = plan();
     const chosen = model(choice.model);
+    const sites = [...new Set(rows.map((row) => row.from.split("/")[0]))];
+    const connection = sites.length ? " Downloads carry nothing from your calls. Your internet address is visible to " + sites.join(" and ") + "." : "";
     const list = el("dl", { class: "facts" });
     for (const row of rows) {
       list.append(el("dt", { text: row.what }),
@@ -263,11 +274,13 @@
       el("dt", { text: "Starts by itself" }), el("dd", { text: state.ends_with_window !== false
         ? "Nothing. The program runs while its window is open, and ends when its work is done."
         : "Nothing. Started this way, the program runs until you choose Quit." }),
-      el("dt", { text: "Leaves this computer" }), el("dd", { text: "Nothing from your calls, unless summaries, live help, a second computer, the page on your phone, or notes in a synced folder are switched on. This setup switches none of them on. The two downloads carry nothing from your calls; " + state.parts.from + " and " + state.model_from.split("/")[0] + " see your internet address." }));
+      el("dt", { text: "Leaves this computer" }), el("dd", { text: "Nothing from your calls, unless summaries, live help, a second computer, the page on your phone, or notes in a synced folder are switched on. This setup switches none of them on." + connection }));
     show(2, "Summary",
       el("p", { class: "soft", text: "Nothing is downloaded before you choose the button below." }),
       el("h2", { text: "What is downloaded" }), list,
-      el("p", { class: "soft", text: "The sizes are rounded. Every speech part has a fixed version and is checked against a checksum before it is used. The speech model has no fixed version: it is taken as " + state.model_from + " has it at that moment." }),
+      total > 0 && el("p", { class: "soft", text: "The sizes are rounded."
+        + (plan().parts || plan().gpu ? " Each speech part has a fixed version and is checked before use." : "")
+        + (plan().model ? " The speech model is the version available from " + state.model_from + " at the time." : "") }),
       el("h2", { text: "Where it goes" }),
       el("dl", { class: "facts" },
         el("dt", { text: "Speech and recording parts" }), el("dd", { class: "path", text: state.where.parts }),
@@ -413,7 +426,10 @@
       const { status, answer } = await ask("/api/app/setup");
       if (mine !== screen) return;
       if (status === 200) state = answer;
-      then();
+      if (!model(choice.model)) {
+        choice.model = state.suggested;
+        choices();
+      } else then();
     };
   }
 
@@ -507,7 +523,7 @@
     if (mine !== opening || at !== screen) return false;
     if (status !== 200) return false;
     state = answer;
-    if (!choice) choice = { model: state.suggested, card: Boolean(state.card) };
+    if (!choice || !model(choice.model)) choice = { model: state.suggested, card: Boolean(state.card) };
     // A run that another window started is shown with its own choice, not with this window's.
     if (state.running && state.choice) choice = { model: state.choice.model, card: state.choice.graphics_card };
     if (state.running) { progress(); watch(); } else if (state.result && state.held) finish(); else welcome();

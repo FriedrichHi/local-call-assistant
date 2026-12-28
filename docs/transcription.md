@@ -12,7 +12,19 @@ enabled = true
 model = "small"
 ```
 
-The model is downloaded from Hugging Face on first use and cached locally. Later runs
+In **Settings → Speech model**, installed models come first. You can download
+`tiny`, `base`, `small`, `medium` and `large-v3` from Systran on huggingface.co
+(MIT license). Press **Download** to get one and try it out. **Save** switches
+to it. **Live text** also offers a download for its own model, set under `[live]`.
+
+Setup and Settings also show `tiny.en`, `base.en`, `small.en`, `medium.en`,
+`large-v2` and `large-v3-turbo` if a complete copy is already here. The `.en`
+models are English only. Other languages come out wrong even with detection on.
+We do not recommend `large-v3-turbo`. It was fast in our test below but repeated
+whole sentences. These six have no times for the call used in setup.
+
+If you set a missing model in the file, the next transcript or live text can
+download it from Hugging Face without asking again. Later runs
 ask there whether it is still current, and download a newer one if there is one;
 `HF_HUB_OFFLINE=1` in the environment stops that.
 
@@ -60,7 +72,7 @@ English clip, model already downloaded, time for load plus transcription:
 | large-v3 | CPU int8 | 380 s | correct |
 
 With a GPU, `large-v3` is the most accurate model at about a third of real
-time. Real German and English calls have not been measured yet. First use of
-a model downloads it (small about 0.5 GB, large-v3 about 3 GB). On Windows
+time. Real German and English calls have not been measured yet. A first download can
+be large (small about 0.5 GB, large-v3 about 3 GB). On Windows
 without symlink rights, the Hugging Face cache stores copies instead of links
 and warns about it; that only costs disk space.

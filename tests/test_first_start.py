@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import install_model
 
 from local_call_assistant import settings
 from local_call_assistant.desktop import first_start, installed
@@ -518,3 +519,22 @@ def test_settings_start_from_what_the_setup_chose(bench: Bench) -> None:
                           ({"model": []}, {}), ({"model": {}, "transcription": False}, {"transcription": False})):
         file.write_text(json.dumps({**record, "chosen": chosen}))
         assert setup.chosen() == known
+
+
+def test_an_extra_needs_no_download_and_cannot_be_chosen_after_it_disappears(bench):
+    folder = install_model("tiny.en")
+    setup = bench.setup(card=None)
+    state = setup.state()
+    assert state["suggested"] == "small"
+    assert state["models"][0]["name"] == "tiny.en"
+    plan = state["plans"]["tiny.en"]["no_card"]
+    assert plan == {"parts": True, "gpu": False, "model": False, "megabytes": 92,
+                    "disk": 330, "program_disk": 330}
+    assert run(setup, "tiny.en")["result"]["model"] == "tiny.en"
+    assert "--no-download" in bench.calls()[-1]
+    assert setup.chosen()["model"] == "tiny.en"
+    assert setup.state()["plans"]["tiny.en"]["no_card"]["megabytes"] == 0
+    (folder / "config.json").unlink()
+    assert "tiny.en" not in setup.state()["plans"]
+    with pytest.raises(first_start.SetupError):
+        setup.begin("tiny.en", False, 0)
