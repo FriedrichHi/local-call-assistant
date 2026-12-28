@@ -25,7 +25,7 @@ import numpy as np
 
 RATE = 16_000  # the recorder's sample rate (recording/timeline.py)
 SIDES = ("microphone", "computer")  # left and right, in the recorder's order
-MAX_LINES = 40  # what the page shows; older draft lines are dropped
+MAX_LINES = 40  # what the page shows, even with live help on
 # Drafts still busy with a pass after their recording ended count too. A model that hangs
 # can then hold at most this many threads and windows of audio, never one per recording.
 MAX_WORKERS = 2
@@ -58,6 +58,9 @@ class LiveTranscript:
         self._clock = clock
         self._lock = threading.Lock()
         self._audio = {side: np.zeros(0, dtype=np.float32) for side in SIDES}
+        self._retain = False
+        self._revision = 0
+        self._first_sample = 0
         self._received = 0  # samples per side since the start
         self._lines: list[Line] = []
         self._done_until = 0.0  # seconds of audio the last pass covered
@@ -70,6 +73,15 @@ class LiveTranscript:
         self._thread: threading.Thread | None = None
 
     # ----- the recorder's side --------------------------------------------------
+    def reset_help(self, allowed: bool, since: float) -> None:
+        """Forget the old draft, including overlapping audio and passes still decoding."""
+        with self._lock:
+            self._revision += 1
+            self._retain = allowed
+            self._first_sample = int(since * RATE)
+            self._lines.clear()
+            self._audio = {side: np.zeros(0, dtype=np.float32) for side in SIDES}
+
     def feed(self, stereo: bytes) -> None:
         """A copy of audio just written: little-endian int16, two channels. Never blocks long."""
         usable = len(stereo) - len(stereo) % 4  # whole frames only: two channels of two bytes
@@ -78,10 +90,13 @@ class LiveTranscript:
         with self._lock:
             if self._stop.is_set():
                 return
+            # Audio still settling in the recorder at the yes predates permission.
+            skip = max(0, self._first_sample - self._received)
+            self._received += len(frames)
+            frames = frames[skip:]
             for index, side in enumerate(SIDES):
                 joined = np.concatenate([self._audio[side], frames[:, index]])
                 self._audio[side] = joined[-self._window:]
-            self._received += len(frames)
 
     def start(self) -> None:
         if not _workers.acquire(blocking=False):
@@ -163,6 +178,7 @@ class LiveTranscript:
         """One pass over the newest stretch of each side. Called by the thread, or a test."""
         with self._lock:
             audio = {side: samples.copy() for side, samples in self._audio.items()}
+            revision = self._revision
             received = self._received
             until = received / RATE
         if not any(len(samples) for samples in audio.values()):
@@ -180,12 +196,13 @@ class LiveTranscript:
                     fresh.append(Line(side, offset + start, offset + end, text.strip()))
         window_start = until - max(len(s) for s in audio.values()) / RATE
         with self._lock:
-            if self._stop.is_set():
+            if self._stop.is_set() or revision != self._revision:
                 return
             kept = [line for line in self._lines if line.start < window_start]
             fresh = [line for line in fresh if not _already_kept(line, kept)]
             self._lines = sorted(kept + fresh, key=lambda line: (line.start, line.side))
-            self._lines = self._lines[-MAX_LINES:]
+            if not self._retain:
+                self._lines = self._lines[-MAX_LINES:]
             self._skipped += max(0.0, window_start - self._done_until)
             self._done_until, self._done_samples = until, received
             self._passes += 1

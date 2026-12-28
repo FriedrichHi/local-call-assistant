@@ -444,8 +444,12 @@ class Handler(BaseHTTPRequestHandler):
         generation = body.get("generation")
         if generation is not None and type(generation) is not int:
             raise RequestError("the request is malformed")
-        self._json(self.server.service.live_help_ask(_text(body, "job_id"), generation,
-                                                     _ticked(body)))
+        # Older pages send only the job, generation and ticks.
+        extended = any(key in body for key in ("question", "span", "follow", "revision"))
+        self._json(self.server.service.live_help_ask(
+            _text(body, "job_id"), generation, _ticked(body), _text(body, "question"),
+            _text(body, "span"), _text(body, "follow"),
+            _text(body, "revision") if extended else None))
 
     def post_live_help_web_words(self) -> None:
         self._live_help_on()

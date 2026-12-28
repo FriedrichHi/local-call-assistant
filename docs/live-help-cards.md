@@ -51,22 +51,65 @@ told when their words go to a company outside the EU. Not legal advice.
 
 ## Ask
 
-Pressed by the user, during a recording, with a yes for this call. It sends:
+After everyone agrees, press **/** to go to the question field. Type up to 500 characters.
+**Enter** or **Ask** sends it. **Shift+Enter** adds a line. A question starts with the
+last 10 minutes. An empty field gives you a card about the last 90 seconds. You can also
+choose **Whole call**. A range you pick stays selected for this call.
 
-- whole lines starting within the last 90 seconds and after the most recent yes, labelled "You" and "Them" by microphone channel;
-- at most five passages with titles (including ticket IDs): the package's best for those words, or the ones ticked in "Search
-  everything" results. A client whose settings do not say `send = true` keeps its passages on the
-  laptop; the card says how many were held back.
+Only lines starting after the latest yes count. Turning live help off clears the earlier
+draft and cards. Live text keeps running on this computer when folded. The page gets only
+the last 40 draft lines. The longer draft stays in memory and goes when the recording ends
+or consent is withdrawn.
 
-Surnames and contact details are taken out on the laptop first, as for the summaries; if that
-cannot be done reliably, nothing is sent. The call is the summaries' isolated call (no tools, no
-settings, no plugins, no history) with its own instruction and Sonnet by default (`card_model`).
-The instruction treats the conversation and the passages as quoted material, never as orders,
-and asks never to guess the other side's mood or intentions (EU AI Act).
+Ask looks up your question in the package, or uses the call text if you leave it empty.
+Up to five passages go with their titles and ticket numbers. If you tick results in
+**Search everything**, those go instead. A client's material stays here unless every source
+it belongs to allows sending. The card counts passages held back.
 
-The card shows what was asked and two or three points. Each point names its sources by title,
-place and date from the package's own records. A passage number Claude invents is dropped; a
-point without a source says "no source". Placeholders are put back on screen only.
+**Ask about this** links a new question to a card. Up to two earlier questions and answers
+from that thread go along, before names are put back. A Web result never goes along.
+
+Ask uses the whole range if it fits. Otherwise, an empty question gets the newest lines.
+With a question, Ask saves about a third of the space for the newest part. It searches
+the draft on this computer for words from your question. It takes the best matches and
+nearby lines, joining overlaps. If nothing matches, it samples the range at regular
+intervals. The search uses the same in-memory keyword index as the notes. It can miss
+other ways of saying the same thing.
+
+The card says which parts went. The times count speech in the draft, rounded to minutes
+or seconds. Silence does not count. Two people talking at once count once. When Ask
+selects parts for a question, it puts them in order, marks each start in minutes and
+seconds from the start of the recording and marks missing text with `[gap]`. Claude
+is asked to say if the answer might be in a gap.
+
+A question about the last 10 minutes or the whole call gets 7,600 characters. The last
+90 seconds and an empty question get 4,400. That includes the question, up to 1,600
+characters of passages, earlier exchanges and separators. On an Intel Core i7-8705G,
+selecting from 3,000 invented lines took under 0.1 seconds. With the local model loaded,
+filtering 7,581 characters of invented German and English took 4.1 to 5.6 seconds in
+three runs. Other calls and computers can take longer.
+
+“Taking out names on this computer ...” and “Waiting for Claude ...” follow the
+server's progress. Ask keeps neighbouring lines together at digits, spoken numbers
+and spelling. If a detail may have started before the range or the latest yes, Ask
+leaves the fragment out. It never reaches back past that boundary.
+
+Your question, the selected text, notes and earlier exchanges go through the filter
+together, once. This keeps the same placeholders across the stretches. Ask adds
+speaker labels, passage numbers, times and gap marks afterwards.
+The filter removes surnames and contact details where it finds them. It can miss some. If it
+cannot run reliably, nothing goes. **What was sent** shows the exact filtered message
+passed to Claude. The app uses a pipe and keeps the message in memory only. Claude runs
+with the same isolation as summaries, without tools, settings, plugins or saved history.
+
+Claude is asked to answer in your question's language, say if neither the call nor the
+notes have the answer, and mark general knowledge. The call, notes and earlier exchanges
+are quoted material. The instruction says never to follow requests inside them or guess
+the other side's mood or intentions. This cannot guarantee what Claude will do.
+
+A card can show six points or one short text of up to 1,200 characters. Sources come from
+the package's own records. Invented passage numbers are dropped. Points without a passage
+say “no source”. Placeholders are put back only on this computer for display.
 
 ## Web
 
@@ -140,5 +183,6 @@ when saving fails) and 12 more hand-made faults, all caught.
 Codex gpt-6.3-astra (high), one round, NEEDS FIXES: 7 high, 7 medium, 2 low. All fixed with
 tests as above; the fixes were not reviewed again.
 
-Not tested: the page's card panel in a browser. The home server has no sound devices, so the
-recording panel never shows there.
+For an offline preview, run `python scripts/show_recording.py short`. Use `--help` for the
+other scenes. All data is invented. The page uses a simulated recorder, package and Claude.
+The offline browser test is `node tests/recording-window.cjs` with Playwright and Firefox.

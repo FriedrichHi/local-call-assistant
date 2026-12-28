@@ -19,10 +19,6 @@
 .package .scroll { max-height: 24rem; overflow: auto; margin: .6rem 0; }
 .package input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--live-accent); }
 body:not(.live-help) .for-live-help { display: none !important; }
-.live-help-choice { margin-top: .8rem; }
-.live-help-choice button[aria-pressed=true] { background: #fff; color: #a3261d; font-weight: 600; }
-.recording input[type=text] { background: var(--live-surface); color: var(--live-ink); }
-.cards { margin-top: .8rem; }
 .card-item { background: var(--live-surface); color: var(--live-ink); border-radius: .5rem; padding: .6rem .8rem; margin: .5rem 0; }
 .card-item p { margin: .2rem 0; }
 .card-item .meta { color: var(--live-soft); font-size: .85rem; }
@@ -39,3 +35,95 @@ body.package-unknown #recordings, body.package-unknown #detail, body.package-unk
 body.package-on #help-warning, body.package-unknown #help-warning,
 body.package-on #app-settings, body.package-unknown #app-settings,
 body.package-on #settings, body.package-unknown #settings { display: none !important; }
+
+/* The field and answers come first by keyboard. The recorder stays at the top. */
+body:has(#recording:not([hidden])) > :is(header, main, #setup-note, #offline, #app-notice) { display: none; }
+.recording {
+  --gutter: max(.75rem, calc((100% - 46rem) / 2));
+  display: flex; flex-direction: column; height: 100dvh; margin: 0;
+  overflow-y: auto; overflow-wrap: anywhere; scroll-padding-top: 7rem;
+}
+.recording > * { flex: none; margin-inline: var(--gutter); min-width: 0; }
+.recording p { margin-block: 0; }
+.recording button, .recording select, .recording input[type=text] {
+  min-height: 2.125rem; font-size: .9rem; line-height: 1.25; padding: .38rem .75rem; max-width: 100%;
+}
+.recording button { font-weight: 600; }
+.recording .small { color: var(--soft); font-size: .875rem; line-height: 1.4; }
+#rec-bar {
+  position: sticky; top: 0; z-index: 1; order: -4; margin: 0;
+  padding: .4rem var(--gutter); background: var(--surface); border-bottom: 1px solid var(--rule);
+}
+.bar-row, .bar-actions, #call-tools, .live-help-choice, #help-choices, .levels, .device-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;
+}
+.bar-row { justify-content: space-between; font-size: .95rem; }
+#rec-clock, #rec-countdown { font-variant-numeric: tabular-nums; }
+#rec-icon { color: var(--alert); }
+[data-mode=paused] .now, [data-mode=waiting] .now { color: var(--wait); }
+[data-mode=warning] .now { color: var(--bad); }
+[data-mode=starting] .now, [data-mode=saving] .now { color: var(--accent); }
+#rec-bar:not([data-mode=recording]) #rec-icon { color: inherit; }
+.meters { display: grid; color: var(--soft); font-size: .75rem; line-height: 1.3; }
+.meters label { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+.meters meter { width: 3.5rem; }
+#rec-trouble { margin-top: .35rem; font-size: .9rem; color: var(--bad); max-height: 22dvh; overflow: auto; }
+#rec-action { margin-left: .35rem; }
+.levels { order: -3; align-items: start; gap: .75rem; padding-block: .4rem; }
+.sound-side { flex: 1 1 16rem; min-width: 0; font-size: .9rem; }
+.device-row { justify-content: space-between; flex-wrap: nowrap; }
+.device-row button { flex: none; }
+.sound-side .actions { margin-top: .25rem; }
+.sound-side [role=alert] { color: var(--bad); }
+.live-help-choice { order: -2; padding-block: .55rem; font-size: .875rem; color: var(--soft); }
+#overflows:empty, #follow-name:empty { display: none; }
+#follow-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+.live-help-choice button { padding: .3rem .45rem; }
+#help-change { padding-inline: 0; }
+#live-help-now { min-width: 0; }
+#live-help-note::placeholder { opacity: 1; color: var(--soft); }
+.live-help-choice button[aria-pressed=true] { background: var(--mint); }
+#help-choices { flex: 1 1 auto; }
+#live-help-note { flex: 1 1 8rem; min-width: 7rem; }
+#ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .5rem; }
+#call-question {
+  width: 100%; padding: .6rem .75rem; font: inherit; line-height: 1.4; resize: vertical;
+  max-height: 25dvh; border: 1px solid var(--soft); border-radius: 6px; background: var(--surface); color: var(--ink);
+}
+#call-question::placeholder { color: var(--soft); opacity: 1; }
+#ask-span { width: auto; min-width: 0; }
+#live-help-ask { padding-inline: 1.3rem; min-height: 2.75rem; font-size: 1rem; }
+#ask-info, #cards-message:not(:empty) { margin-top: .4rem; }
+#cards-message { color: var(--ink); }
+#call-tools { gap: .25rem; margin-block: .5rem; }
+#call-tools button { padding-inline: .55rem; }
+#call-package, #live { max-height: 36dvh; overflow-y: auto; padding: .35rem; }
+#call-package .package { margin: 0; padding: .65rem; }
+#call-package fieldset { min-width: 0; }
+#call-package .package td strong { overflow-wrap: anywhere; }
+#cards-list { order: 2; flex: 1 1 auto; overflow-y: auto; overflow-anchor: none; padding: 0 .25rem; }
+#cards-list:not(:empty) { min-height: 10rem; }
+.card-item { border: 1px solid var(--rule); line-height: 1.45; }
+.card-item p { margin: .35rem 0; white-space: pre-wrap; }
+.card-item summary { min-height: 1.8rem; cursor: pointer; color: var(--accent); }
+.card-item .sent { font: .9rem/1.45 ui-monospace, monospace; }
+#call-reminder { order: 3; padding-block: .5rem; }
+@media (max-width: 42rem) {
+  #ask-row { grid-template-columns: auto minmax(0, 1fr); }
+  #call-question { grid-column: 1 / -1; }
+  #ask-span { justify-self: start; }
+  .bar-actions { width: 100%; justify-content: space-between; }
+  .bar-row { gap: .2rem; }
+  .live-help-choice { gap: .35rem; }
+  #live-help-now { flex: 0 1 auto; }
+  .live-help-choice:has(#help-choices[hidden]) { flex-wrap: nowrap; }
+  .live-help-choice button { flex-shrink: 0; }
+  .bar-actions button { padding-inline: .65rem; }
+}
+@media (max-width: 24rem) {
+  .recording { --gutter: .5rem; }
+  .bar-row, .bar-actions button { font-size: .85rem; }
+  .bar-actions { gap: .2rem; }
+  .bar-actions button { padding-inline: .45rem; }
+  .meters meter { width: 2.25rem; }
+}

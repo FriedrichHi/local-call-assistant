@@ -617,3 +617,17 @@ def test_windows_lists_and_replaces_out_of_process_only_during_capture(wasapi, m
     assert not library.ended
     first.close()
     assert calls[0].is_set() and wasapi.devices() == original
+
+
+def test_disk_warning_before_the_existing_stop_limit(desk: Desk, monkeypatch: pytest.MonkeyPatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(recorder_module, "DISK_CHECK_SECONDS", 0)
+    free = SimpleNamespace(free=recorder_module.DISK_RESERVE_BYTES * 1.5)
+    monkeypatch.setattr(recorder_module.shutil, "disk_usage", lambda _: free)
+    desk.recorder.start(AGREED, {})
+    deadline = time.monotonic() + 3
+    while not desk.recorder.status()["low_space"]:
+        assert time.monotonic() < deadline
+        time.sleep(.02)
+    assert desk.recorder.status()["state"] == "recording"

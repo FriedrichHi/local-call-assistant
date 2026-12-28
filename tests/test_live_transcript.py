@@ -660,3 +660,41 @@ def test_replay_checks_consent_before_reading(spool, recorded, external, tmp_pat
     assert cli.main(args) == 2
     if not external:
         assert cli.main([*args, "--consent-confirmed"]) == 2
+
+
+def test_history_is_only_for_this_yes_and_page_stays_short():
+    model = Model()
+    live = LiveTranscript(model, window_seconds=1)
+    live.feed(stereo(2))
+    live.reset_help(True, 3)
+    live.feed(stereo(1))  # still settling when the answer changed
+    live.step()
+    assert not model.calls
+    for _ in range(MAX_LINES+10):
+        live.feed(stereo(1))
+        live.step()
+    assert len(live.recent(float("inf"))[0]) == MAX_LINES + 10
+    assert len(live.snapshot()["lines"]) == MAX_LINES
+    live.reset_help(False, 53)
+    assert not live.lines()
+    live.feed(stereo(1))
+    live.step()
+    live.reset_help(True, 54)
+    assert not live.lines()
+    live.feed(stereo(1))
+    live.step()
+    assert len(live.lines()) == 1
+    live.close()
+    assert not live.lines()
+
+
+def test_old_pass_cannot_return_after_off_and_on():
+    def transcribe(samples):
+        live.reset_help(False, 1)
+        live.reset_help(True, 1)
+        return [(0, 1, "old")]
+
+    live = LiveTranscript(transcribe)
+    live.feed(stereo(1))
+    live.step()
+    assert not live.lines()

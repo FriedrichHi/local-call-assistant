@@ -46,10 +46,46 @@
 </section>
 <div id="setup-note" class="note" hidden><p>Recording and transcripts are not set up yet.<span class="waits"> End the package for the call first, then set them up.</span></p><button type="button" id="setup-now">Set up now</button></div>
 <section id="recording" class="recording" aria-label="Recording in progress" hidden>
-  <p class="now"><span class="dot" aria-hidden="true"></span> <strong id="rec-state">Recording</strong> <span id="rec-clock">00:00</span></p>
-  <div class="levels">
+  <div id="cards" class="for-live-help cards">
+    <div id="ask-row">
+      <textarea id="call-question" rows="2" maxlength="500" autocomplete="off" spellcheck="false"
+        aria-keyshortcuts="/" aria-describedby="ask-info cards-message" aria-label="Ask something about this call or your notes"
+        placeholder="Ask something about this call or your notes"></textarea>
+      <button type="button" class="primary" id="live-help-ask">Ask</button>
+      <select id="ask-span" aria-label="How far back since the latest yes">
+        <option value="90">Last 90 seconds</option>
+        <option value="600">Last 10 minutes</option>
+        <option value="all">Whole call</option>
+      </select>
+    </div>
+    <p id="ask-info" class="small"></p>
+    <p id="cards-message" class="small" role="status"></p>
+  </div>
+  <div class="for-live-help" id="cards-list" aria-label="Answers, newest first" role="region"></div>
+  <div id="rec-bar">
+    <div class="bar-row">
+      <span class="now"><span id="rec-icon" aria-hidden="true">●</span> <strong role="status" id="rec-state">Recording</strong></span>
+      <span id="rec-clock" role="timer">00:00</span>
+      <div class="meters">
+        <label>Mic <meter id="level-microphone" max="1" value="0"></meter></label>
+        <label>Speakers <meter id="level-computer" max="1" value="0"></meter></label>
+      </div>
+      <div class="bar-actions">
+        <button id="sound" type="button" aria-expanded="false" aria-controls="sound-devices">Sound</button>
+        <button id="rec-pause" type="button">Pause</button>
+        <button id="rec-stop" type="button" class="primary">Stop and save</button>
+      </div>
+    </div>
+    <div id="rec-trouble" hidden>
+      <span id="rec-warning" role="alert"></span>
+      <span id="rec-countdown" role="timer"></span>
+      <button type="button" id="rec-action">Check sound</button>
+    </div>
+  </div>
+  <div class="levels" id="sound-devices" hidden>
+    <span id="overflows" class="small"></span>
     <div class="sound-side">
-      <label>Microphone <meter id="level-microphone" max="1" value="0"></meter></label>
+      <span class="meta">Microphone</span>
       <div class="device-row">
         <div>
           <strong id="using-microphone"></strong>
@@ -67,7 +103,7 @@
       <p id="result-microphone" aria-live="polite"></p>
     </div>
     <div class="sound-side">
-      <label>Speakers <meter id="level-computer" max="1" value="0"></meter></label>
+      <span class="meta">Speakers</span>
       <div class="device-row">
         <div>
           <strong id="using-computer"></strong>
@@ -85,31 +121,26 @@
       <p id="result-computer" aria-live="polite"></p>
     </div>
   </div>
-  <p id="rec-warning" role="alert"></p>
-  <p id="rec-countdown" role="timer"></p>
-  <div class="actions">
-    <button id="rec-pause" type="button">Pause</button>
-    <button id="rec-stop" type="button" class="stop">Stop and save</button>
-  </div>
-  <p class="small">Keep this page open. Someone new joined? Pause, ask them, then continue.</p>
   <div id="live-help-choice" class="for-live-help live-help-choice">
-    <p id="names-problem" class="message error" role="status"></p>
-    <p class="small"><strong>Live help:</strong> <span id="live-help-now">off</span></p>
-    <div class="actions">
-      <button type="button" data-choice="off">Off</button>
+    <span id="live-help-now" role="status"></span>
+    <button type="button" id="help-change" class="link" aria-controls="help-choices" hidden>Change</button>
+    <button type="button" data-choice="off" hidden>Off</button>
+    <div id="help-choices">
       <button type="button" data-choice="asked">Everyone agreed just now</button>
       <button type="button" data-choice="already">I already have everyone's consent</button>
+      <input id="live-help-note" type="text" maxlength="200" autocomplete="off"
+        aria-label="Note (optional), for example: by email on 20 Dec" placeholder="Note (optional)">
     </div>
-    <label class="remark small"><span>Note (optional), for example: by email on 20 Dec</span>
-      <input id="live-help-note" type="text" maxlength="200" autocomplete="off"></label>
   </div>
-  <div id="cards" class="for-live-help cards">
-    <p class="small">Ask uses up to 90 seconds of speech after your latest yes and up to five passages with titles. Ask and Web need the name model from Settings.</p>
-    <div class="actions">
-      <button type="button" id="live-help-ask">Ask</button>
-      <button type="button" id="web-start">Web</button>
-      <button type="button" id="cards-hide" class="quiet">Hide cards</button>
-    </div>
+  <div id="call-tools">
+    <span id="follow-name" class="small"></span>
+    <button type="button" id="follow-clear" hidden>Cancel follow-up</button>
+    <button type="button" id="search-open" class="for-live-help" aria-controls="call-package" aria-expanded="false">Search everything</button>
+    <button type="button" id="web-start" class="for-live-help">Web</button>
+    <button type="button" id="cards-hide" class="for-live-help quiet">Hide cards</button>
+    <button type="button" id="live-hide" class="quiet" aria-expanded="false" aria-controls="live">Live text: running</button>
+  </div>
+  <div id="web-panel" class="for-live-help">
     <form id="web-form" hidden>
       <label class="remark small"><span>Words for Claude. Edit before sending. Claude chooses the actual search.</span>
         <input id="web-words" type="text" maxlength="200" autocomplete="off"></label>
@@ -118,15 +149,14 @@
         <button type="button" id="web-cancel" class="quiet">Cancel</button>
       </div>
     </form>
-    <p id="cards-message" class="small" role="status"></p>
-    <div id="cards-list"></div>
   </div>
+  <div id="call-package" class="for-live-help" hidden></div>
   <div id="live" class="live" hidden>
-    <p class="now"><strong>Live text</strong> <span id="live-behind" class="small"></span>
-      <button id="live-hide" type="button" class="quiet">Hide</button></p>
+    <p class="small"><strong>Live text</strong> <span id="live-behind"></span></p>
     <p class="small">A rough draft, only on this computer and not saved. Final transcription after saving has a separate switch.</p>
     <div id="live-lines" aria-live="off"></div>
   </div>
+  <p class="small" id="call-reminder">Keep this page open. Someone new joined? Pause, ask them, then continue.</p>
 </section>
 <p id="offline" class="banner" role="alert" hidden>No connection to the program. What you see may be out of date.</p>
 
@@ -162,7 +192,7 @@
     <p>Call content stays here by default. The list covers every feature, also those that are off on this computer. For summaries, the second computer and the notes folder, a missing or changed destination holds the transfer until you confirm again.</p>
     <p><strong>Claude summaries</strong> With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery.</p>
     <p><strong>Hermes summaries</strong> On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text.</p>
-    <p><strong>Ask</strong> With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings.</p>
+    <p><strong>Ask</strong> With live help agreed, Ask sends Claude your question and call text since the latest yes, with speaker labels where possible. Choose the last 90 seconds, the last 10 minutes or the whole call. If the text is too long, the newest part goes. With a question, Ask also sends matching parts or, if none match, samples from across the range. Up to five passages and titles can go too, including ticket names and IDs or results you ticked in Search everything. Client material needs permission in Settings. A follow-up includes up to two previous questions and answers. All of this goes through the filter first.</p>
     <p><strong>Web</strong> Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website.</p>
     <p><strong>Trying Claude</strong> Check live help runs on this computer. Only the separate trial sends an invented sentence to Anthropic through Claude. It counts towards your Claude use.</p>
     <p><strong>Claude usage data</strong> Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.</p>
@@ -178,6 +208,7 @@
     <p><strong>Optional scripts</strong> Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models.</p>
   </details>
 
+  <div id="package-place"></div>
   <section id="package" class="card package" aria-labelledby="package-title" hidden>
     <h2 id="package-title">Package for the call</h2>
     <p class="hint">Pages and tickets you can search during the call. Search runs here. Reading sources can contact Plane and cloud storage. When live help is on for the call, pressing Ask sends the best passages. Surnames and contact details are taken out first, but some can be missed.</p>
@@ -303,7 +334,7 @@
     <section class="setting" data-setting="live">
       <div class="head"><h3 id="label-live">Live text</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-live" aria-label="More about live text">i</button></div>
       <p class="soft">Shows a rough draft of what is said while a recording runs. It is written on this computer.</p>
-      <div class="more" id="more-live" hidden><p>It works during the whole call, so a slow computer falls behind or leaves words out, and says so. The recording never waits for it. It uses the choice under "Runs on".</p><p>The draft itself is kept in memory only and is gone when the recording ends. A transcript is written afterwards only if "Transcripts" is on. "Hide" empties the panel, for example before you share your screen.</p><p>Loading the speech model can contact huggingface.co. Nothing that is said goes along.</p></div>
+      <div class="more" id="more-live" hidden><p>It works during the whole call, so a slow computer falls behind or leaves words out, and says so. The recording never waits for it. It uses the choice under "Runs on".</p><p>The draft itself is kept in memory only and is gone when the recording ends. A transcript is written afterwards only if "Transcripts" is on. Folding Live text empties the panel. While live help is on, Ask can use draft lines since your latest yes, even when folded.</p><p>Loading the speech model can contact huggingface.co. Nothing that is said goes along.</p></div>
       <p id="set-live-note" class="soft"></p>
       <button type="button" class="speech-get" id="live-download" hidden></button>
       <div id="live-job"></div>
@@ -323,12 +354,12 @@
       <p class="soft">Searches your own pages and tickets during a call. Claude can write a short answer or search the web when you press a button.</p>
       <div class="risk">
         <p><b>Good to know:</b> Every call starts with live help off, until you answer that everyone agreed. Without that yes, live help sends nothing that is said.</p>
-        <p>With it, "Ask" sends Claude, an AI service from Anthropic, up to the last minute and a half of the call since your yes, as text, with which side said it where that is clear, and up to five passages of the pages and tickets you brought, or that you ticked under "Search everything", with their titles and ticket numbers. A client's pages are only sent if your list allows it. Surnames and contact details are taken out first, as far as the filter finds them. Everything else stays in, also what somebody says about health or money.</p>
+        <p>With it, Ask sends Claude your question and call text since your latest yes, with speaker labels where possible. Choose the last 90 seconds, the last 10 minutes or the whole call. If the text is too long, Ask sends the newest part. With a question it adds matching parts or samples. A follow-up includes up to two earlier questions and answers. Up to five passages can go too, with titles and ticket numbers, including results you tick in Search everything. A client's pages need permission in your list. Surnames and contact details are taken out first, as far as the filter finds them. Everything else stays in, also what somebody says about health or money.</p>
         <p>"Web" sends Claude the search words you confirm. Words that look private are only sent after you confirm them a second time. Claude decides what exactly it asks the search engine.</p>
         <p>Even before you agree, preparing a call and "Search everything" can fetch files from your cloud storage. If you set up Plane, they can send it your API key and workspace, project, and ticket IDs to get tickets and comments. These requests include nothing said on the call.</p>
         <p>"Ask" and "Web" need the name model before the call. Neither downloads it. A summary after a call can download it. The Claude program can send usage data about itself.</p>
       </div>
-      <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>Choose Clients and sources to make or change your list on this computer. "Ask" and "Web" also need the parts that find names, and the Claude program, signed in. While Claude answers, what "Ask" sends is in a temporary file. All of this is described in docs/live-help-cards.md.</p></div>
+      <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>Choose Clients and sources to make or change your list on this computer. "Ask" and "Web" also need the parts that find names, and the Claude program, signed in. Open “What was sent” on a card to see the filtered text. Cards stay in memory until you turn live help off or the call ends. All of this is described in docs/live-help-cards.md.</p></div>
       <label class="check"><input id="set-live_help" type="checkbox"> <span>Offer live help for my calls</span></label>
       <p id="set-live_help-note" class="soft" role="status"></p>
       <p class="default" id="default-live_help"></p>
