@@ -30,7 +30,7 @@ here has been proven on many real ones.
 | Add a sound or video file (wav, mp3, m4a, mp4, ogg, flac and others), transcribe it, read it on a local page | works on Linux; on Windows only the command line was tried |
 | Consent for each recording: held without it, can be withdrawn, can be deleted | works |
 | [Transcription](docs/transcription.md) with Whisper, on the processor or an NVIDIA graphics card | works |
-| **[Recording on Windows](docs/recording.md)**, microphone and computer sound together | **experimental**: tested with simulated devices only, not yet on real calls |
+| **[Recording on Windows](docs/recording.md)**, microphone and computer sound together | **experimental**. Device changes have been tested with simulated sound only |
 | [Summaries](docs/summaries.md) by Claude, after a filter for surnames and contact details | works, off by default; the filter **misses some**, see below |
 | **Live help during a call** on Windows: a [rough live text](docs/live-transcript.md), a search in [your own notes](docs/live-help-package.md), and [short answers and a web search](docs/live-help-cards.md) by Claude at the press of a button | **experimental**, off by default: tested with invented calls and stand-ins, not yet on a real call |
 | [Use from a phone](docs/phone.md) over a private network | tested in a browser at phone size, not on a real phone |
@@ -116,8 +116,10 @@ lca consent <ID> --everyone-agreed      # only if everyone did
 lca process
 ```
 
-Or do all of it on the page. On Windows the page also has a
-[record button](docs/recording.md); do the two checks described there before you rely on it.
+Or do all of it on the page. On Windows, check the microphone and speakers shown
+before you start. Wrong device? Press **Change** beside its level, even while
+paused. The call stays in one file. Try the [recording checks](docs/recording.md)
+before you rely on it.
 
 ## Consent
 

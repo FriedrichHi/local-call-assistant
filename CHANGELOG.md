@@ -4,6 +4,10 @@ There are no releases yet.
 
 ## Unreleased (0.2.0, now as beta 1)
 
+- **Change microphones or speakers during a Windows recording**, even while
+  paused. Both names appear before you start. This browser remembers devices
+  you chose and used. If both devices stop, you have a minute to choose another
+  before the recorder stops and saves.
 - Settings shows the version. The installer calls this one 0.2.0b1, and an older installer
   does not replace it: to go back, remove it first. Recordings, transcripts and settings stay;
   the speech parts are downloaded again.

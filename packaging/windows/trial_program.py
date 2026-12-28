@@ -53,6 +53,7 @@ class Tone:
         self.on_audio = on_audio
         self.told = told
         self.closed = threading.Event()
+        self.selected = {side: Device(side, side, True) for side in SIDES}
         for side in SIDES:
             threading.Thread(target=self._play, args=(side,), daemon=True).start()
 
@@ -73,6 +74,9 @@ class Tone:
 
     def overflows(self) -> int:
         return 0
+
+    def close_side(self, side: str) -> None:
+        raise NotImplementedError("the trial changes no device")
 
     def close(self) -> None:
         self.closed.set()

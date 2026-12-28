@@ -71,7 +71,15 @@ progress { width: 100%; margin-top: .75rem; accent-color: var(--accent); }
 .recording p { margin: 0; }
 .recording .now { font-size: 1.15rem; }
 .recording .small { font-size: .85rem; margin-top: .5rem; }
-.recording .levels { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; margin: .3rem 0; }
+.recording .levels { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; margin: .5rem 0; }
+.sound-side { flex: 1 1 18rem; min-width: 0; font-size: .94rem; overflow-wrap: anywhere; }
+.sound-side select { color: var(--ink); margin-top: .5rem; }
+.device-row { display: flex; align-items: center; gap: .5rem; justify-content: space-between; }
+.device-row > div { min-width: 0; }
+.sound-side button { flex: none; padding: .4rem .8rem; white-space: nowrap; }
+.sound-side .actions { margin: .4rem 0; }
+.sound-side [role=alert] { color: var(--gold); }
+.recording { max-height: 100dvh; overflow-y: auto; }
 .recording meter { width: 8rem; vertical-align: middle; }
 .recording button { background: none; border-color: #fff; color: #fff; }
 .recording button.stop { background: #fff; color: #a3261d; font-weight: 600; }
@@ -84,7 +92,8 @@ progress { width: 100%; margin-top: .75rem; accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .recording .dot { animation: none !important; } }
 select { width: 100%; min-height: 2.75rem; padding: .4rem; border: 1px solid var(--soft); border-radius: 4px; background: var(--surface); }
 #devices { margin-bottom: 1rem; }
-#devices summary { cursor: pointer; color: var(--soft); min-height: 1.5rem; }
+#devices { overflow-wrap: anywhere; }
+#devices p:empty { display: none; }
 
 fieldset { border: 0; padding: 0; margin: 1rem 0; }
 legend { font-weight: 600; padding: 0; margin-bottom: .3rem; }

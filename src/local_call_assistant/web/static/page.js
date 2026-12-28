@@ -249,7 +249,7 @@ async function submitAdd(event) {
 const recording = { status: { state: "unavailable", message: "" }, question: null, busy: false, problem: "", answeredAt: 0, liveHidden: false };
 const ANSWER_MS = 5000;
 const RUNNING = ["recording", "paused", "saving"];
-const SIDE_NAMES = { microphone: "your microphone", computer: "this computer's sound" };
+const sides = ["microphone", "computer"];
 
 /** A fresh, unanswered question for every recording. */
 function askForRecording() {
@@ -260,16 +260,158 @@ function askForRecording() {
   byId("record-why").hidden = false;
 }
 
+const choices = {};
+const pickers = {};
+let listRequest = 0;
+
+function remembered(side) {
+  try { return localStorage.getItem(`record-${side}`); }
+  catch { return null; } // private browsing can disable storage
+}
+
+function remember(side, id) {
+  try { localStorage.setItem(`record-${side}`, id); }
+  catch { /* the choice still works for this page */ }
+  choices[side] = id;
+}
+
+function fillDevices(select, devices, id) {
+  const preferred = devices.find(d => d.id === id) || devices.find(d => d.default);
+  const items = devices.map(d => el("option", {
+    value: d.id, text: d.name + (d.default ? " (default)" : ""),
+  }));
+  if (!preferred) items.unshift(el("option", { value: "", text: items.length ? "Choose a device" : "No device found" }));
+  select.replaceChildren(...items);
+  select.value = preferred?.id || "";
+  return preferred;
+}
+
 async function loadDevices() {
-  const found = await api("/api/recorder/devices");
-  for (const [side, devices] of Object.entries(found)) {
-    const select = byId(`device-${side}`);
-    const before = select.value;
-    select.replaceChildren(...devices.map((device) => el("option",
-      { value: device.id, text: device.name, selected: device.default })));
-    if (devices.some((device) => device.id === before)) select.value = before;
+  if (recording.status.state !== "idle") return;
+  const request = ++listRequest;
+  const before = { ...choices };
+  try {
+    const found = await api("/api/recorder/devices");
+    if (request !== listRequest || recording.status.state !== "idle") return;
+    byId("device-error").textContent = "";
+    for (const side of sides) {
+      if (before[side] !== choices[side]) continue;
+      const select = byId(`device-${side}`);
+      const devices = found[side];
+      const id = choices[side] || remembered(side);
+      const signature = JSON.stringify([devices, id]);
+      if (select.dataset.list === signature) continue;
+      // Preserve a selection made while this request was on its way.
+      select.dataset.list = signature;
+      const used = fillDevices(select, devices, id);
+      byId(`fallback-${side}`).textContent = id && used?.id !== id
+        ? (used ? `Your choice isn't available. Using ${used.name} instead.` : "Your choice isn't available.")
+        : "";
+    }
+  } catch (error) {
+    if (request === listRequest) byId("device-error").textContent = error.message;
   }
 }
+
+function closePicker(side, focus = true) {
+  delete pickers[side];
+  byId(`pick-${side}`).hidden = true;
+  const button = byId(`change-${side}`);
+  button.setAttribute("aria-expanded", "false");
+  byId(`result-${side}`).textContent = "";
+  if (focus) button.focus();
+}
+
+async function openPicker(side) {
+  const picker = pickers[side] = { job: recording.status.job_id };
+  const button = byId(`change-${side}`);
+  const select = byId(`next-${side}`);
+  const result = byId(`result-${side}`);
+  button.setAttribute("aria-expanded", "true");
+  byId(`pick-${side}`).hidden = false;
+  byId(`use-${side}`).disabled = true;
+  select.replaceChildren(el("option", { value: "", text: "Looking for devices…" }));
+  select.focus();
+  result.textContent = "";
+  try {
+    const found = await api("/api/recorder/devices");
+    if (pickers[side] !== picker) return;
+    const current = recording.status.devices[side];
+    fillDevices(select, found[side], current.id);
+    byId(`use-${side}`).disabled = !select.value;
+    if (!found[side].length) result.textContent = "No device found. Connect one and try again.";
+  } catch (error) {
+    if (pickers[side] === picker) result.textContent = error.message;
+  }
+}
+
+async function useDevice(side) {
+  const picker = pickers[side];
+  const id = byId(`next-${side}`).value;
+  if (!picker || !id || picker.job !== recording.status.job_id) return;
+  closePicker(side);
+  const result = byId(`result-${side}`);
+  const same = recording.status.devices[side].id === id && !recording.status.lost.includes(side);
+  result.textContent = same ? "Already using this device." : "Trying the new device…";
+  try {
+    await api("/api/recorder/change", { job_id: picker.job, side, device_id: id });
+  } catch (error) {
+    if (picker.job === recording.status.job_id && !pickers[side]) result.textContent = error.message;
+  }
+}
+
+function showDevice(side, status, before) {
+  const device = status.devices[side];
+  const lost = status.lost.includes(side);
+  const button = byId(`change-${side}`);
+  button.disabled = status.state === "saving";
+  byId(`using-${side}`).textContent = device.name;
+  let warning = "";
+  if (lost) warning = "This device has stopped.";
+  else if (status.silent.includes(side)) warning = side === "microphone"
+    ? "Your microphone has been silent. Check for mute or try another one."
+    : "This output has been silent. If you hear the call, try another one.";
+  const line = byId(`warning-${side}`);
+  if (warning !== line.textContent) line.textContent = warning;
+  const previous = before.job_id === status.job_id && before.devices?.[side];
+  const changed = previous && (previous.id !== device.id || (before.lost.includes(side) && !lost));
+  if (changed && (previous.id !== device.id || previous.changing)) remember(side, device.id);
+  if (pickers[side]) return;
+  const result = byId(`result-${side}`);
+  let message = previous ? result.textContent : "";
+  if (device.changing) message = "Trying the new device…";
+  else if (device.failure) message = device.failure + (lost ? "" : " Your choice hasn't changed.");
+  else if (lost) message = "";
+  else if (device.waiting) message = `Using ${device.name}. Nothing has played there yet.`;
+  else if (changed || previous?.changing || previous?.waiting || previous?.failure) message = `Using ${device.name}.`;
+  if (message !== result.textContent) result.textContent = message;
+}
+
+for (const side of sides) {
+  const select = byId(`device-${side}`);
+  select.addEventListener("change", () => {
+    choices[side] = select.value;
+    delete select.dataset.list;
+    byId(`fallback-${side}`).textContent = "";
+  });
+  select.addEventListener("pointerdown", loadDevices);
+  select.addEventListener("keydown", event => {
+    if (["Enter", " ", "F4", "ArrowDown", "ArrowUp"].includes(event.key)) loadDevices();
+  });
+  byId(`change-${side}`).addEventListener("click", () => pickers[side] ? closePicker(side) : openPicker(side));
+  byId(`next-${side}`).addEventListener("change", event => {
+    byId(`use-${side}`).disabled = !event.target.value;
+  });
+  byId(`cancel-${side}`).addEventListener("click", () => closePicker(side));
+  byId(`pick-${side}`).addEventListener("keydown", event => {
+    if (event.key === "Escape") { event.preventDefault(); closePicker(side); }
+  });
+  byId(`pick-${side}`).addEventListener("submit", event => {
+    event.preventDefault();
+    return useDevice(side);
+  });
+}
+window.addEventListener("focus", loadDevices);
 
 async function startRecording(event) {
   event.preventDefault();
@@ -277,12 +419,16 @@ async function startRecording(event) {
   byId("record-button").disabled = true;
   byId("record-message").textContent = "";
   try {
+    const selected = Object.fromEntries(sides.map(side => [side, byId(`device-${side}`).value]));
     await api("/api/recorder/start", {
       sequence: recording.status.sequence, state: recording.question.answer(), remark: recording.question.remark(),
       summary: recording.question.summary(),
       live_help: recording.question.liveHelp(), live_help_note: recording.question.liveHelpNote(),
-      microphone: byId("device-microphone").value, computer: byId("device-computer").value,
+      ...selected,
     });
+    for (const side of sides) {
+      if (selected[side] && choices[side] === selected[side]) remember(side, selected[side]);
+    }
   } catch (error) {
     byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
   } finally {
@@ -306,29 +452,39 @@ function showRecording(status) {
   recording.status = status;
   const running = RUNNING.includes(status.state);
   byId("recording").dataset.job = status.job_id || "";
+  if (status.job_id !== before.job_id || status.state === "saving") {
+    for (const side of sides) {
+      if (pickers[side]) closePicker(side, false);
+    }
+  }
   if (status.state !== before.state || status.sequence !== before.sequence) {
     recording.problem = "";
     // A form that was filled in before this recording must not start the next one.
     if (status.state !== "unavailable") askForRecording();
-    if (status.state === "idle") loadDevices().catch((error) => { byId("record-message").textContent = error.message; });
+    if (status.state === "idle") loadDevices();
   }
   byId("recording").hidden = !running;
   if (!running) showLive(null); // no draft text stays in the page after a recording
   const job = running ? status.job_id : null;
   if (job !== cardsView.job) resetCards(job); // a new or ended call: nothing of the last stays
   byId("record").hidden = running || status.state === "unavailable";
-  document.title = running ? `● ${status.state === "paused" ? "Paused" : "REC"} · Local Call Assistant` : "Local Call Assistant";
+  const waiting = status.state === "recording" && status.waiting_seconds != null; // no device left
+  document.title = running ? `● ${status.state === "paused" ? "Paused" : waiting ? "No device" : "REC"} · Local Call Assistant` : "Local Call Assistant";
   if (running) {
     byId("recording").classList.toggle("paused", status.state === "paused");
-    byId("rec-state").textContent = { recording: "Recording", paused: "Paused, nothing is recorded", saving: "Saving" }[status.state];
+    byId("rec-state").textContent = waiting ? "Waiting for a device" : { recording: "Recording", paused: "Paused, nothing is recorded", saving: "Saving" }[status.state];
     byId("rec-clock").textContent = clock(status.seconds);
-    for (const side of Object.keys(SIDE_NAMES)) {
+    for (const side of sides) {
+      showDevice(side, status, before);
       // Loudness is heard in steps of ten, so the bar shows it that way.
       byId(`level-${side}`).value = Math.max(0, 1 + Math.log10(Math.max(status.level[side], 0.001)) / 3);
     }
     byId("rec-pause").textContent = status.state === "paused" ? "Continue" : "Pause";
     byId("rec-pause").disabled = byId("rec-stop").disabled = status.state === "saving";
-    byId("rec-warning").textContent = recordingWarning(status);
+    const warning = recordingWarning(status);
+    if (byId("rec-warning").textContent !== warning) byId("rec-warning").textContent = warning;
+    byId("rec-countdown").textContent = status.waiting_seconds == null || status.state === "saving"
+      ? "" : `${status.waiting_seconds} seconds left.`;
     byId("names-problem").textContent = status.names_problem || "";
     showLiveHelpChoice(status.live_help);
     showCards(status.cards || [], status.live_help?.choice || "off");
@@ -517,9 +673,9 @@ function showLive(live) {
 function recordingWarning(status) {
   const lines = [recording.problem, status.message].filter(Boolean);
   if (status.overflows) lines.push(`The computer was too busy and lost some sound (${status.overflows} times). Close other programs if you can.`);
-  for (const side of status.lost) lines.push(`The device for ${SIDE_NAMES[side]} has stopped. Only the other side is being recorded.`);
-  if (status.silent.includes("microphone")) lines.push("Your microphone has been silent for a while. If you are speaking, another device is selected, or it is muted.");
-  if (status.silent.includes("computer")) lines.push("This computer has played nothing for a while. That is normal while the others are quiet; if you hear them, another output is selected.");
+  if (status.waiting_seconds != null && status.state !== "saving") {
+    lines.push("Nothing is being recorded right now. Choose a device within a minute or the recording will stop and save.");
+  }
   return lines.join(" ");
 }
 
@@ -993,7 +1149,6 @@ async function searchPackage(event) {
 byId("file").addEventListener("change", chooseFile);
 byId("add").addEventListener("submit", submitAdd);
 byId("record").addEventListener("submit", startRecording);
-byId("devices").addEventListener("toggle", () => { if (byId("devices").open) loadDevices().catch(() => {}); });
 byId("rec-stop").addEventListener("click", () => controlRecording("stop"));
 byId("rec-pause").addEventListener("click",
   () => controlRecording(recording.status.state === "paused" ? "resume" : "pause"));

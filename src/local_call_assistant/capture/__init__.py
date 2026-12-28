@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from threading import Event
 from typing import Protocol
 
 # side ("microphone" or "computer"), sample rate, channels, 16-bit PCM.
@@ -32,6 +33,11 @@ class Device:
 
 
 class Capture(Protocol):
+    selected: dict[str, Device]
+
+    def close_side(self, side: str) -> None:
+        """Release one side without interrupting the other."""
+
     def lost(self) -> set[str]:
         """Sides whose device has stopped, for example because it was unplugged."""
 
@@ -47,6 +53,9 @@ class Backend(Protocol):
 
     def open(self, chosen: dict[str, str], on_audio: OnAudio) -> Capture:
         """Start both sides. ``chosen`` maps a side to a device ID; the default otherwise."""
+
+    def open_side(self, side: str, device_id: str, on_audio: OnAudio, cancel: Event) -> Capture:
+        """Open just this device. Cancellation also applies while opening."""
 
 
 def system_backend() -> Backend:

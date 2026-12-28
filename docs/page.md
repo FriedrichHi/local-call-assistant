@@ -19,6 +19,19 @@ waits for you (see [privacy and consent](privacy-and-consent.md)).
 
 The date shown is the file's own, which is normally when the recording ended.
 
+## Microphone and speakers
+
+On Windows the form shows both names. The list refreshes when you come back
+to the window or open a list. No microphone opens before you agree.
+
+This browser remembers the IDs of devices you chose and used. If a choice
+is missing, the page names the Windows default it will use instead. An
+untouched default follows Windows. Clearing the site's data forgets your choices.
+
+During a recording, **Change** beside either level lets you
+[switch devices](recording.md#change-a-device), even while paused. Device
+names and controls are only available on the recording computer.
+
 ## Signing in
 
 The browser that `lca serve` opens is signed in by itself, with a link that works

@@ -14,6 +14,8 @@ function page() {
       dataset: {}, value: "", handlers: {}, textContent: "",
       addEventListener(event, handler) { this.handlers[event] = handler; },
       querySelectorAll: () => [], replaceChildren(...children) { this.children = children; },
+      focus() { document.activeElement = this; }, setAttribute(key, value) { this[key] = value; },
+      classList: { toggle() {} },
       pause() { this.paused = true; }, close() { this.open = false; },
     });
     return elements.get(id);
@@ -107,4 +109,96 @@ test("the package box never shows the word null for a line it leaves out", async
   await client.handlers.change();
   assert.equal(list.children.length, 2); // the source and the button
   assert.ok(list.children.every(Boolean));
+});
+
+function soundPage() {
+  const view = page();
+  view.run(`
+    el = (tag, options) => ({tag, ...options});
+    const saved = new Map();
+    const localStorage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)};
+    const mint = {id:"m1", name:"Mint", default:true}, blue = {id:"m2", name:"Blue"};
+    const speakers = {id:"s1", name:"Cloud", default:true};
+    const list = {microphone: [mint, blue], computer:[speakers]};
+    const posts = [];
+    api = async (path, body) => body ? posts.push({path, ...body}) : list;
+    askForRecording = () => {};
+    recording.status = {state:"idle", sequence:"one"};
+    recording.question = {answer:()=> "only-me", remark:()=>"", summary:()=>false, liveHelp:()=> "off", liveHelpNote:()=>""};
+    const active = {state:"recording", job_id:"call", level:{microphone:0,computer:0},
+      lost:[], silent:[], devices:{microphone:mint, computer:speakers}};
+  `);
+  return view;
+}
+
+test("devices are visible by name before Start, and untouched defaults aren't saved", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/page.html"), "utf8");
+  const form = html.split('<form id="record"')[1].split('</form>')[0];
+  assert.ok(!form.includes("<details"));
+  for (const side of ["microphone", "computer"]) assert.ok(form.includes(`id="device-${side}"`));
+  const {find, run} = soundPage();
+  await run("loadDevices()");
+  assert.match(find("device-microphone").children[0].text, /Mint/);
+  assert.match(find("device-computer").children[0].text, /Cloud/);
+  await run("startRecording({preventDefault(){}})");
+  assert.equal(run("saved.size"), 0);
+  find("device-microphone").value = "m2";
+  find("device-microphone").handlers.change();
+  assert.equal(run("saved.size"), 0);
+  await run("startRecording({preventDefault(){}})");
+  assert.equal(run("JSON.stringify([...saved.values()])"), '["m2"]');
+});
+
+test("remembered choice, fallback, return, and a delayed list while choosing", async () => {
+  const {find, run} = soundPage();
+  const select = find("device-microphone");
+  await run('saved.set("record-microphone","m2"); loadDevices()');
+  assert.equal(select.value, "m2");
+  await run("list.microphone = [mint]; loadDevices()");
+  assert.equal(select.value, "m1");
+  assert.match(find("fallback-microphone").textContent, /Mint/);
+  await run("list.microphone.push(blue); loadDevices()");
+  assert.equal(select.value, "m2");
+  run("let done; api = () => new Promise(resolve => done = resolve)");
+  const pending = select.handlers.pointerdown();
+  select.value = "m1";
+  select.handlers.change();
+  run("done(list)");
+  await pending;
+  assert.equal(select.value, "m1");
+});
+
+test("Change targets this call, restores focus, and remembers only a successful change", async () => {
+  const {find, run} = soundPage();
+  run('showRecording(active)');
+  const button = find("change-microphone");
+  const select = find("next-microphone");
+  const form = find("pick-microphone");
+  await button.handlers.click();
+  assert.equal(run("document.activeElement"), select);
+  form.handlers.keydown({key:"Escape", preventDefault(){}});
+  assert.ok(form.hidden);
+  assert.equal(run("document.activeElement"), button);
+  assert.equal(run("posts.length"), 0);
+  await button.handlers.click();
+  select.value = "m2";
+  await form.handlers.submit({preventDefault(){}});
+  assert.deepEqual(JSON.parse(run("JSON.stringify(posts[0])")),
+    {path:"/api/recorder/change", job_id:"call", side:"microphone", device_id:"m2"});
+  run('showRecording({...active, devices:{...active.devices,microphone:{...mint, failure:"It stopped."}}})');
+  assert.match(find("result-microphone").textContent, /stopped/);
+  assert.equal(run("saved.size"), 0);
+  run('showRecording({...active, devices:{...active.devices,microphone:blue}})');
+  assert.equal(find("using-microphone").textContent, "Blue");
+  assert.equal(run('saved.get("record-microphone")'), "m2");
+});
+
+test("both devices lost offers a change without claiming the other side is running", () => {
+  const {find, run} = soundPage();
+  run('showRecording({...active, lost:sides, waiting_seconds:42})');
+  assert.equal(find("rec-state").textContent, "Waiting for a device");
+  assert.match(find("rec-warning").textContent, /Nothing is being recorded/);
+  assert.match(find("rec-countdown").textContent, /42 seconds/);
+  assert.match(find("warning-computer").textContent, /has stopped/);
+  assert.equal(find("change-computer").disabled, false);
 });

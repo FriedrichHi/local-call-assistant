@@ -55,6 +55,7 @@ class _Side:
     ready: list[Samples] = field(default_factory=list)
     ready_count: int = 0
     placed: int = 0  # samples since the start, including those already taken
+    new_device: bool = False
     correction_credit: float = 0.0  # how many samples may be corrected by now
 
     @property
@@ -84,7 +85,17 @@ class _Side:
 
     def _append(self, samples: Samples, end: float) -> None:
         late = end - len(samples) / RATE - self.until
-        if late > GAP_SECONDS:
+        if self.new_device:
+            # Even a short gap is real across devices. A first buffer can
+            # straddle the cut, so only keep the part after it.
+            if late > 0:
+                self._silence(late)
+            else:
+                samples = samples[round(-late * RATE):]
+            if not len(samples):
+                return
+            self.new_device = False
+        elif late > GAP_SECONDS:
             self._silence(late)
         elif late < -GAP_SECONDS and np.abs(samples.astype(np.int32)).max() < QUIET_PEAK:
             return
@@ -131,6 +142,13 @@ class Timeline:
     def add(self, side: str, samples: Samples, arrived: float) -> None:
         if len(samples):
             self._sides[side].waiting.append(_Piece(arrived, samples))
+
+    def change(self, side: str, now: float) -> None:
+        """End just this source. Its successor must not pull old audio earlier."""
+        source = self._sides[side]
+        source.place(now, everything=True)
+        source.correction_credit = 0
+        source.new_device = True
 
     def take(self, now: float) -> bytes:
         """The stereo audio that is settled by now."""

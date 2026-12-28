@@ -13,6 +13,7 @@ Without such a page the recording is stopped and saved after a short while.
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import secrets
 import shutil
@@ -25,8 +26,9 @@ from typing import Any
 
 import numpy as np
 
-from local_call_assistant.capture import Backend, Capture, CaptureError, Device, RecorderError
+from local_call_assistant.capture import Backend, CaptureError, Device, RecorderError
 from local_call_assistant.consent import Consent, ConsentError
+from local_call_assistant.recording.devices import Devices, Piece
 from local_call_assistant.recording.resample import ToMono
 from local_call_assistant.recording.session import RecordingSession
 from local_call_assistant.recording.timeline import RATE, Timeline
@@ -40,6 +42,7 @@ ALONE_SECONDS = 30.0
 ANSWER_SECONDS = 20.0
 # The writer wakes up ten times a second. Much longer means the computer slept.
 SLEPT_SECONDS = 10.0
+DEVICE_WAIT_SECONDS = 60.0
 SILENT_SECONDS = 20.0
 SILENT_LEVEL = 0.001
 # A WAV file cannot hold 4 GiB. Sealing copies the audio once more.
@@ -47,9 +50,6 @@ MAX_AUDIO_BYTES = 2**32 - 2**24
 DISK_RESERVE_BYTES = 256 * 1024**2
 DISK_CHECK_SECONDS = 5.0
 STOP_WAIT_SECONDS = 120.0
-
-# side, sample rate, channels, samples, time of arrival
-_Piece = tuple[str, int, int, bytes, float]
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +65,8 @@ class Viewer:
 class _Running:
     session: RecordingSession
     job_id: str
-    capture: Capture
+    devices: Devices
     timeline: Timeline
-    audio: queue.SimpleQueue[_Piece]
     started: float
     last_tick: float
     last_disk_check: float
@@ -78,7 +77,7 @@ class _Running:
     level: dict[str, float] = field(default_factory=lambda: dict.fromkeys(Timeline.SIDES, 0.0))
     heard_at: dict[str, float] = field(default_factory=dict)
     converters: dict[tuple[str, int, int], ToMono] = field(default_factory=dict)
-    lost: set[str] = field(default_factory=set)
+    lost_since: float | None = None
     stop_reason: str | None = None  # set: the writer saves and ends
     live: Any = None  # a LiveTranscript, when the draft transcript is switched on
 
@@ -148,23 +147,26 @@ class Recorder:
             return None
 
     def _open(self, consent: Consent, chosen: dict[str, str]) -> _Running:
-        audio: queue.SimpleQueue[_Piece] = queue.SimpleQueue()
-        clock = self._clock
-
-        def on_audio(side: str, rate: int, channels: int, data: bytes) -> None:
-            audio.put((side, rate, channels, data, clock()))
-
-        started = clock()
-        capture = self._backend.open(chosen, on_audio)
+        started = self._clock()
+        devices = Devices(self._backend, chosen, self._clock)
         try:
             session = RecordingSession(self._spool)
             job_id = session.start(sample_rate=RATE, channels=CHANNELS, consent=consent)
         except BaseException:
-            capture.close()
+            devices.close()
             raise
-        return _Running(session=session, job_id=job_id, capture=capture,
-                        timeline=Timeline(started), audio=audio, started=started, last_tick=started,
+        return _Running(session=session, job_id=job_id, devices=devices,
+                        timeline=Timeline(started), started=started, last_tick=started,
                         last_disk_check=started, heard_at=dict.fromkeys(Timeline.SIDES, started))
+
+    def change_device(self, job_id: str, side: str, device_id: str) -> None:
+        with self._lock:
+            running = self._require_running(job_id)
+            if not job_id or side not in Timeline.SIDES or not device_id or len(device_id) > 512:
+                raise RecorderError("Choose a microphone or sound output.")
+            if not self._is_shown(self._clock()):
+                raise RecorderError("Keep the page open to change devices.")
+            running.devices.change(side, device_id)
 
     def pause(self, job_id: str | None = None) -> None:
         with self._lock:
@@ -184,6 +186,8 @@ class Recorder:
             now = self._clock()
             self._drop_waiting(running)
             running.not_recorded += now - running.paused_at
+            if running.lost_since is not None:  # the minute goes on where the pause stopped it
+                running.lost_since += now - running.paused_at
             running.paused_at, running.last_tick = None, now
             running.timeline = Timeline(self._recorded_time(running, now))
             running.heard_at = dict.fromkeys(Timeline.SIDES, now)
@@ -199,6 +203,7 @@ class Recorder:
                 return
             if running.stop_reason is None:
                 running.stop_reason = reason
+                running.devices.stop()
         if thread is not None:
             thread.join(STOP_WAIT_SECONDS)
             if thread.is_alive():
@@ -228,6 +233,8 @@ class Recorder:
         finally:
             with self._lock:
                 self._viewers.discard(viewer)
+                if self._running and not self._is_shown(self._clock()):
+                    self._running.devices.cancel_changes("The page closed before the change finished.")
 
     def answered(self) -> None:
         """A page has just handled a status line, so it is running and not frozen.
@@ -252,13 +259,16 @@ class Recorder:
                      else "paused" if running.paused_at is not None else "recording")
             return {
                 "state": state, "sequence": self._sequence, "job_id": running.job_id, "message": self._message,
-                "seconds": round((running.paused_at or now) - running.started
+                "seconds": round((now if running.paused_at is None else running.paused_at) - running.started
                                  - running.not_recorded, 1),
                 "level": {side: round(level, 4) for side, level in running.level.items()},
-                "silent": [side for side in Timeline.SIDES if side not in running.lost
+                "silent": [side for side in Timeline.SIDES if side not in running.devices.lost
                            and state == "recording"
                            and now - running.heard_at[side] > SILENT_SECONDS],
-                "lost": sorted(running.lost), "overflows": running.overflows,
+                "lost": sorted(running.devices.lost), "overflows": running.overflows,
+                "devices": running.devices.status(),
+                "waiting_seconds": (None if running.lost_since is None or state == "paused" else
+                                    max(0, math.ceil(DEVICE_WAIT_SECONDS - (now - running.lost_since)))),
                 "live": _live_status(running.live),
             }
 
@@ -287,12 +297,15 @@ class Recorder:
             logger.warning("recording stopped: %s: %s", type(error).__name__, error)
             with self._lock:
                 running.stop_reason = _explain(error)
+        with self._lock:
+            running.devices.stop()
         self._save(running)
 
     def _check_consent(self, running: _Running) -> bool:
         if self._spool.consent.is_confirmed(running.job_id):
             return True
         running.stop_reason = "Recording stopped: consent was withdrawn or cannot be read."
+        running.devices.stop()
         _drop_live(running)
         return False
 
@@ -302,16 +315,25 @@ class Recorder:
         if now - running.last_tick > SLEPT_SECONDS and running.paused_at is None:
             self._skip_sleep(running, now)
         running.last_tick = now
-        running.overflows = running.capture.overflows()
+        self._check_alone(running, now)
+        if not self._is_shown(now):
+            running.devices.cancel_changes("The page stopped responding before the change finished.")
+        if (running.lost_since is not None and running.paused_at is None
+                and now - running.lost_since >= DEVICE_WAIT_SECONDS):
+            running.stop_reason = "Both sound devices stopped. The recording was saved."
+        if running.stop_reason is not None:
+            return
+        running.devices.check(now)
+        running.overflows = running.devices.overflows()
+        if running.devices.lost != set(Timeline.SIDES):
+            running.lost_since = None
+        elif running.lost_since is None and running.paused_at is None:
+            running.lost_since = now  # nothing is missed in a pause
         if running.paused_at is None:
             self._write_settled(running, now, everything=False)
-            running.lost = running.capture.lost()
-            if running.lost == set(Timeline.SIDES):
-                running.stop_reason = "Both sound devices stopped. The recording was saved."
         else:
             self._drop_waiting(running)
         self._check_limits(running, now)
-        self._check_alone(running, now)
 
     def _write_settled(self, running: _Running, now: float, everything: bool) -> None:
         self._place(running, _drain(running))
@@ -333,9 +355,16 @@ class Recorder:
             logger.warning("live transcript dropped: %s", type(error).__name__)
             _drop_live(running)
 
-    def _place(self, running: _Running, pieces: list[_Piece]) -> None:
+    def _place(self, running: _Running, pieces: list[Piece]) -> None:
         loudest = dict.fromkeys(Timeline.SIDES, 0.0)
         for side, rate, channels, data, arrived in pieces:
+            if data is None:
+                running.timeline.change(side, self._recorded_time(running, arrived))
+                running.converters = {key: value for key, value in running.converters.items()
+                                      if key[0] != side}
+                running.heard_at[side] = arrived
+                running.level[side] = loudest[side] = 0.0
+                continue
             key = (side, rate, channels)
             if key not in running.converters:
                 running.converters[key] = ToMono(rate, channels)
@@ -409,7 +438,7 @@ class Recorder:
         """Runs without the lock: sealing a long recording takes a while."""
         saved = False
         try:
-            running.capture.close()
+            running.devices.close()
         except Exception as error:
             logger.warning("the sound device did not close: %s", type(error).__name__)
         # The recording ends here: nothing after this moment may add to it, not even silence.
@@ -480,11 +509,11 @@ def _live_status(live: Any) -> dict[str, object] | None:
         return None
 
 
-def _drain(running: _Running) -> list[_Piece]:
-    pieces: list[_Piece] = []
+def _drain(running: _Running) -> list[Piece]:
+    pieces: list[Piece] = []
     while True:
         try:
-            pieces.append(running.audio.get_nowait())
+            pieces.append(running.devices.audio.get_nowait())
         except queue.Empty:
             return pieces
 

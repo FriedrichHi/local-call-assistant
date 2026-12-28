@@ -10,53 +10,78 @@ Nothing is changed on the computer: no device setting, no default device.
 
 from __future__ import annotations
 
+import hashlib
+import threading
 from typing import Any
 
 import pyaudiowpatch as pyaudio
 
-from local_call_assistant.capture import Capture, CaptureError, Device, OnAudio
+from local_call_assistant.capture import Capture, CaptureError, Device, OnAudio, side_process
 
 FRAMES_PER_PIECE_SECONDS = 0.04
 MICROPHONE, COMPUTER = "microphone", "computer"
 
 
 class WasapiBackend:
+    def __init__(self) -> None:
+        self._closed = threading.Event()
+        self._closed.set()
+
     def devices(self) -> dict[str, list[Device]]:
-        with _library() as library:
-            return {side: [Device(id, _plain_name(d["name"]), d["index"] == _default(library, side))
-                           for id, d in devices.items()]
-                    for side, devices in _inputs(library).items()}
+        # PortAudio caches its list until the last library user goes away.
+        closed = self._closed
+        if not closed.is_set():
+            return side_process.devices(closed)
+        return _devices()
 
     def open(self, chosen: dict[str, str], on_audio: OnAudio) -> Capture:
-        # A new library object each time: it lists the devices once, when created.
-        library = _library()
-        try:
-            return _WasapiCapture(library, chosen, on_audio)
-        except BaseException:
-            library.terminate()
-            raise
+        capture = _WasapiCapture(chosen, on_audio)
+        self._closed = capture.closed
+        return capture
+
+    def open_side(self, side: str, device_id: str, on_audio: OnAudio,
+                  cancel: threading.Event) -> Capture:
+        return side_process.open_side(side, device_id, on_audio, cancel)
+
+
+def _devices() -> dict[str, list[Device]]:
+    with _library() as library:
+        return {side: [Device(id, _plain_name(d["name"]), d["index"] == _default(library, side))
+                       for id, d in devices.items()]
+                for side, devices in _inputs(library).items()}
 
 
 class _WasapiCapture:
-    def __init__(self, library: pyaudio.PyAudio, chosen: dict[str, str],
-                 on_audio: OnAudio) -> None:
-        self._library = library
+    def __init__(self, chosen: dict[str, str], on_audio: OnAudio,
+                 only: str | None = None) -> None:
+        library = self._library = _library()
         self._streams: dict[str, Any] = {}
+        self.selected: dict[str, Device] = {}
+        self.formats: dict[str, tuple[int, int]] = {}
+        self.closed = threading.Event()
+        self._closing = threading.Lock()
+        self._checking = threading.Lock()
         self._overflows = 0
         try:
             for side, devices in _inputs(library).items():
+                if only and side != only:
+                    continue
                 default = _default(library, side)
                 device = (devices.get(chosen[side]) if chosen.get(side) else
                           next((d for d in devices.values() if d["index"] == default), None))
                 if device is None:
                     raise CaptureError(f"{_WORDS[side]} was not found; choose another one")
+                key = next(key for key, entry in devices.items() if entry is device)
+                self.selected[side] = Device(key, _plain_name(device["name"]), device["index"] == default)
                 self._streams[side] = self._start(side, device, on_audio)
         except BaseException:
-            self._stop_streams()
+            self.close()
             raise
 
     def _start(self, side: str, device: dict[str, Any], on_audio: OnAudio) -> Any:
         rate, channels = int(device["defaultSampleRate"]), int(device["maxInputChannels"])
+
+        self.formats[side] = rate, channels
 
         def deliver(data: bytes, frames: int, times: Any, status: int) -> tuple[None, int]:
             if status & pyaudio.paInputOverflow:
@@ -75,21 +100,27 @@ class _WasapiCapture:
                 "microphone access switched off in the Windows privacy settings?") from error
 
     def lost(self) -> set[str]:
-        return {side for side, stream in self._streams.items() if not _is_running(stream)}
+        with self._checking:
+            return {side for side, stream in self._streams.items() if not _is_running(stream)}
 
     def overflows(self) -> int:
         return self._overflows
 
-    def close(self) -> None:
-        self._stop_streams()
-        self._library.terminate()
+    def close_side(self, side: str) -> None:
+        with self._closing:
+            with self._checking:
+                stream = self._streams.pop(side, None)
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass  # the device is already gone
 
-    def _stop_streams(self) -> None:
-        for stream in self._streams.values():
-            try:
-                stream.close()
-            except OSError:
-                pass  # the device is already gone
+    def close(self) -> None:
+        self.closed.set()
+        for side in self.selected:
+            self.close_side(side)
+        self._library.terminate()
 
 
 _WORDS = {MICROPHONE: "The microphone", COMPUTER: "The sound output"}
@@ -111,7 +142,7 @@ def _is_running(stream: Any) -> bool:
 
 def _inputs(library: pyaudio.PyAudio) -> dict[str, dict[str, dict[str, Any]]]:
     """Devices by side and ID. Two headsets of the same model have the same name, so the
-    ID is the name and a running number; the library's index changes when devices do."""
+    ID hashes the name and a running number; the library's index changes when devices do."""
     try:
         wasapi = library.get_host_api_info_by_type(pyaudio.paWASAPI)
     except OSError as error:
@@ -121,7 +152,8 @@ def _inputs(library: pyaudio.PyAudio) -> dict[str, dict[str, dict[str, Any]]]:
         if device["maxInputChannels"] > 0:
             devices = found[COMPUTER if device.get("isLoopbackDevice") else MICROPHONE]
             number = 1 + sum(d["name"] == device["name"] for d in devices.values())
-            devices[f"{device['name']}#{number}"] = device
+            identity = f"{device['name']}#{number}".encode("utf-8")
+            devices[hashlib.sha256(identity).hexdigest()] = device
     return found
 
 
