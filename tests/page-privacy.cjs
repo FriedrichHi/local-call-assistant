@@ -196,6 +196,7 @@ test("Change targets this call, restores focus, and remembers only a successful 
 test("both devices lost offers a change without claiming the other side is running", () => {
   const {find, run} = soundPage();
   run('showRecording({...active, lost:sides, waiting_seconds:42})');
+  assert.equal(find("rec-state").textContent, "Waiting for a device");
   assert.match(find("rec-warning").textContent, /Nothing is being recorded/);
   assert.match(find("rec-countdown").textContent, /42 seconds/);
   assert.match(find("warning-computer").textContent, /has stopped/);

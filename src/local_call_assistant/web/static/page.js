@@ -468,10 +468,11 @@ function showRecording(status) {
   const job = running ? status.job_id : null;
   if (job !== cardsView.job) resetCards(job); // a new or ended call: nothing of the last stays
   byId("record").hidden = running || status.state === "unavailable";
-  document.title = running ? `● ${status.state === "paused" ? "Paused" : "REC"} · Local Call Assistant` : "Local Call Assistant";
+  const waiting = status.state === "recording" && status.waiting_seconds != null; // no device left
+  document.title = running ? `● ${status.state === "paused" ? "Paused" : waiting ? "No device" : "REC"} · Local Call Assistant` : "Local Call Assistant";
   if (running) {
     byId("recording").classList.toggle("paused", status.state === "paused");
-    byId("rec-state").textContent = { recording: "Recording", paused: "Paused, nothing is recorded", saving: "Saving" }[status.state];
+    byId("rec-state").textContent = waiting ? "Waiting for a device" : { recording: "Recording", paused: "Paused, nothing is recorded", saving: "Saving" }[status.state];
     byId("rec-clock").textContent = clock(status.seconds);
     for (const side of sides) {
       showDevice(side, status, before);

@@ -76,7 +76,7 @@ progress { width: 100%; margin-top: .75rem; accent-color: var(--accent); }
 .sound-side select { color: var(--ink); margin-top: .5rem; }
 .device-row { display: flex; align-items: center; gap: .5rem; justify-content: space-between; }
 .device-row > div { min-width: 0; }
-.sound-side button { padding: .4rem .8rem; }
+.sound-side button { flex: none; padding: .4rem .8rem; white-space: nowrap; }
 .sound-side .actions { margin: .4rem 0; }
 .sound-side [role=alert] { color: var(--gold); }
 .recording { max-height: 100dvh; overflow-y: auto; }
