@@ -69,12 +69,35 @@ it belongs to allows sending. The card counts passages held back.
 **Ask about this** links a new question to a card. Up to two earlier questions and answers
 from that thread go along, before names are put back. A Web result never goes along.
 
-The filter gets about 4,400 characters in all, including your question, earlier exchanges
-and up to 1,600 characters of passages. Ask takes the newest whole lines that fit. If older lines are left out, the card gives the start time in the recording.
-The limit aims for about five seconds of filtering on a processor. It can take longer.
+Ask uses the whole range if it fits. Otherwise, an empty question gets the newest lines.
+With a question, Ask saves about a third of the space for the newest part. It searches
+the draft on this computer for words from your question. It takes the best matches and
+nearby lines, joining overlaps. If nothing matches, it samples the range at regular
+intervals. The search uses the same in-memory keyword index as the notes. It can miss
+other ways of saying the same thing.
 
-Your question, the call, notes and earlier exchanges go through the filter together.
-It removes surnames and contact details where it finds them. It can miss some. If it
+The card says which parts went. The times count speech in the draft, rounded to minutes
+or seconds. Silence does not count. Two people talking at once count once. When Ask
+selects parts for a question, it puts them in order, marks each start in minutes and
+seconds from the start of the recording and marks missing text with `[gap]`. Claude
+is asked to say if the answer might be in a gap.
+
+A question about the last 10 minutes or the whole call gets 7,600 characters. The last
+90 seconds and an empty question get 4,400. That includes the question, up to 1,600
+characters of passages, earlier exchanges and separators. On an Intel Core i7-8705G,
+selecting from 3,000 invented lines took under 0.1 seconds. With the local model loaded,
+filtering 7,581 characters of invented German and English took 4.1 to 5.6 seconds in
+three runs. Other calls and computers can take longer.
+
+“Taking out names on this computer ...” and “Waiting for Claude ...” follow the
+server's progress. Ask keeps neighbouring lines together at digits, spoken numbers
+and spelling. If a detail may have started before the range or the latest yes, Ask
+leaves the fragment out. It never reaches back past that boundary.
+
+Your question, the selected text, notes and earlier exchanges go through the filter
+together, once. This keeps the same placeholders across the stretches. Ask adds
+speaker labels, passage numbers, times and gap marks afterwards.
+The filter removes surnames and contact details where it finds them. It can miss some. If it
 cannot run reliably, nothing goes. **What was sent** shows the exact filtered message
 passed to Claude. The app uses a pipe and keeps the message in memory only. Claude runs
 with the same isolation as summaries, without tools, settings, plugins or saved history.
