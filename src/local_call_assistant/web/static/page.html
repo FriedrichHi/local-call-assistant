@@ -21,7 +21,7 @@
   <button id="app-quit" class="quiet" hidden>Quit</button>
 </header>
 <p id="app-notice" class="banner notice" role="status" hidden></p>
-<div id="setup-note" class="note" hidden><p>Recording and transcripts are not set up yet.</p><button type="button" id="setup-now">Set up now</button></div>
+<div id="setup-note" class="note" hidden><p>Recording and transcripts are not set up yet.<span class="waits"> End the package for the call first, then set them up.</span></p><button type="button" id="setup-now">Set up now</button></div>
 <section id="recording" class="recording" aria-label="Recording in progress" hidden>
   <p class="now"><span class="dot" aria-hidden="true"></span> <strong id="rec-state">Recording</strong> <span id="rec-clock">00:00</span></p>
   <div class="levels">
@@ -162,7 +162,7 @@
   <p class="hint package-note">Recordings are hidden while a package is open, because their names can name other clients.</p>
   <section id="recordings" aria-labelledby="list-title">
     <h2 id="list-title">Recordings</h2>
-    <div id="stored-only" class="note" hidden><p>No transcripts are written, because that is switched off. Recordings are only stored.</p><button type="button" id="stored-only-settings" hidden>Open Settings</button></div>
+    <div id="stored-only" class="note" hidden><p>No final transcript is written, because that is switched off. Recordings are stored without one.</p><button type="button" id="stored-only-settings" hidden>Open Settings</button></div>
     <p id="switch-state" class="soft"></p>
     <p id="notice" class="banner" hidden></p>
     <ul id="jobs"></ul>
@@ -181,7 +181,7 @@
       <p class="soft">Turns every recording you confirmed into text.</p>
       <p id="set-transcription-where" class="soft"></p>
       <p id="set-live-state" class="soft"></p>
-      <div class="more" id="more-transcription" hidden><p>When this is off, recordings are only stored.</p><p>The first time a transcript is written, the speech model is downloaded from huggingface.co if it is not on this computer yet.</p></div>
+      <div class="more" id="more-transcription" hidden><p>When this is off, a recording is stored without a final transcript.</p><p>The first time a transcript is written, the speech model is downloaded from huggingface.co if it is not on this computer yet.</p></div>
       <label class="check"><input id="set-transcription" type="checkbox"> <span>Write a final transcript after saving a recording</span></label>
       <p class="default" id="default-transcription"></p>
     </section>

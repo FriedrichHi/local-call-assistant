@@ -10,6 +10,7 @@ import ctypes
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -25,6 +26,7 @@ from local_call_assistant.web.app import ALREADY_RUNNING, BEING_MAINTAINED
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 PACKAGING = REPOSITORY / "packaging" / "windows"
+STAND_IN_SECONDS = 60.0
 
 
 def _bundle(name: str) -> str:
@@ -487,6 +489,37 @@ def test_the_stand_in_for_the_open_program_uses_names_that_exist() -> None:
                         (first_start.FirstStart, "here")):
         assert hasattr(owner, name) and f".{name}" in source, name
 
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the stand-in runs with the installed program, on Windows")
+def test_the_stand_in_for_the_open_program_gets_its_recording_running(tmp_path: Path) -> None:
+    # The whole stand-in as Test-Installer.ps1 starts it, with a data folder and a port of
+    # its own. The program refuses a start that does not name the state it answers, and
+    # only GitHub's machine would have shown that: an update with a recording running.
+    pytest.importorskip("numpy")
+    pytest.importorskip("av")
+    (tmp_path / "config.toml").write_text(f"[page]\nport = {_free_port()}\n", encoding="utf-8")
+    says = tmp_path / "says.txt"
+    env = {**os.environ, "LCA_HOME": str(tmp_path), "PYTHONPATH": str(REPOSITORY / "src")}
+    env.pop(CONFIG_ENV, None)
+    child = subprocess.Popen(
+        [sys.executable, "-B", str(PACKAGING / "trial_program.py"), str(says)], env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        said, deadline = "", time.monotonic() + STAND_IN_SECONDS
+        while time.monotonic() < deadline and not said.startswith(("recording", "failed")):
+            time.sleep(0.2)
+            said = says.read_text(encoding="utf-8") if says.exists() else ""
+        assert said.startswith("recording"), said or "the stand-in said nothing"
+    finally:
+        child.kill()
+        child.wait(10)
 
 def test_the_installer_pages_follow_the_shared_guide() -> None:
     script = (PACKAGING / "installer.iss").read_text(encoding="ascii")

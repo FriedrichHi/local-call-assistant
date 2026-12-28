@@ -8,6 +8,7 @@
   const POLL_MS = 500;
   const RESTART_TRIES = 60;
   const LATER = "lca-setup-later";
+  const KNOWN_MS = 100;
   const STEPS = ["Welcome", "Your choices", "Summary", "Download", "Done"];
   const STATE_WORDS = { waiting: "Waiting", running: "In progress", done: "Done", failed: "Stopped here" };
   const PRIVACY = "https://github.com/FriedrichHi/local-call-assistant/blob/main/docs/privacy-and-consent.md";
@@ -111,6 +112,7 @@
     // The page below is hidden by this class alone (setup.css). Which of its parts is
     // open stays the business of page.js.
     document.body.classList.add("in-setup");
+    if (behindPackage()) return; // out of sight: the page stays where its reader is
     byId("setup-title").focus(); // a new step starts at its heading, also for a screen reader
     window.scrollTo(0, 0);
   }
@@ -130,6 +132,12 @@
     const open = state && state.needed && !state.running;
     byId("setup-note").hidden = !open;
   }
+
+  /** A package for a call comes first (page.js): the screen may be shared, the setup names
+   *  folders, and it would cover the search. While one is open, or until the page knows
+   *  whether one is, setup.css keeps every step out of sight and leaves the page as it is.
+   *  What runs goes on, and the setup is back at its step when the package has ended. */
+  const behindPackage = () => document.body.matches(".package-on, .package-unknown");
 
   // ----- 1: welcome --------------------------------------------------------------------------
 
@@ -255,7 +263,7 @@
       el("dt", { text: "Starts by itself" }), el("dd", { text: state.ends_with_window !== false
         ? "Nothing. The program runs while its window is open, and ends when its work is done."
         : "Nothing. Started this way, the program runs until you choose Quit." }),
-      el("dt", { text: "Leaves this computer" }), el("dd", { text: "Nothing from your calls, unless summaries, a second computer, the page on your phone, or notes in a synced folder are switched on. This setup switches none of them on. The two downloads carry nothing from your calls; " + state.parts.from + " and " + state.model_from.split("/")[0] + " see your internet address." }));
+      el("dt", { text: "Leaves this computer" }), el("dd", { text: "Nothing from your calls, unless summaries, live help, a second computer, the page on your phone, or notes in a synced folder are switched on. This setup switches none of them on. The two downloads carry nothing from your calls; " + state.parts.from + " and " + state.model_from.split("/")[0] + " see your internet address." }));
     show(2, "Summary",
       el("p", { class: "soft", text: "Nothing is downloaded before you choose the button below." }),
       el("h2", { text: "What is downloaded" }), list,
@@ -421,7 +429,7 @@
       notes.push(goodToKnow("The graphics card could not be used, so transcripts are written on the processor. That works, but it is slower. Often a newer NVIDIA driver helps; after that, run this setup again from Settings."));
     }
     if (result.settings === "kept" && result.transcription === false) {
-      notes.push(el("p", { class: "more", text: "Your settings file was already there and was not changed. It says that no transcripts are written. You can switch them on under Settings." }));
+      notes.push(el("p", { class: "more", text: "Your settings file was already there and was not changed. It says that no final transcript is written. You can switch that on under Settings." }));
     } else if (result.settings === "kept" && result.configured_model && result.configured_model !== result.model) {
       notes.push(el("p", { class: "more", text: "Your settings file was already there and was not changed. It names the speech model " + result.configured_model + ". Choose " + result.model + " under Settings if you want the one from this setup." }));
     }
@@ -443,7 +451,7 @@
         : "The program did not come back. Close this window and open Call Assistant again.";
     }, true);
     show(4, "Ready", el("p", { text: result.transcription === false
-      ? "Recording is set up. Transcripts are switched off in your settings."
+      ? "Recording is set up. Final transcripts are switched off in your settings."
       : "Recording and transcripts are set up." }), facts, ...notes, actions(open), message, where());
   }
 
@@ -477,7 +485,7 @@
         ? "Nothing starts by itself. The program runs while its window is open. When you close the window, it finishes what it is working on and then ends. A recording is never cut off."
         : "Nothing starts by itself. Started this way, the program keeps running when its window is closed, until you choose Quit. A recording is never cut off." }),
       el("h3", { text: "What leaves this computer" }),
-      el("p", { text: "Nothing from your calls, unless you switch on summaries, a second computer, the page on your phone, or notes in a folder that is synced. Each of them says what it sends before you switch it on." }),
+      el("p", { text: "Nothing from your calls, unless you switch on summaries, live help, a second computer, the page on your phone, or notes in a folder that is synced. \"What leaves your computer\" on the main page lists what each of them sends." }),
       el("p", { text: "Two connections carry nothing from your calls: pypi.org when the speech parts are downloaded, and huggingface.co when a speech model is downloaded and before each transcript, to ask whether the model is current." }),
       el("p", {}, el("a", { href: PRIVACY, target: "_blank", rel: "noopener", text: "More about privacy and consent" })));
   }
@@ -510,8 +518,11 @@
     if (status !== 200 || at !== screen) return; // another device, or not the installed program
     state = answer;
     byId("setup-again").hidden = false;
-    if (state.running || (state.result && state.held) || (state.needed && !sessionStorage.getItem(LATER))) open();
-    else note();
+    if (state.running || (state.result && state.held) || (state.needed && !sessionStorage.getItem(LATER))) {
+      // The first step takes the focus, so it comes once the page knows about packages.
+      while (document.body.classList.contains("package-unknown") && at === screen) await pause(KNOWN_MS);
+      if (at === screen) open();
+    } else note();
   }
 
   byId("setup-now").addEventListener("click", () => { open(); });

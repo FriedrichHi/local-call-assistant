@@ -18,7 +18,8 @@ import subprocess
 import threading
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +44,10 @@ FIRST_PAGE_SECONDS = 120.0
 ANSWER_FIRST_SECONDS = 0.3
 CLOSING = "Call Assistant is closing. Start it again to record."
 SETTING_UP = "setup"
+# The stages of live help in which a package for a call is open (OPEN_STAGES in page.js).
+PACKAGE_OPEN = frozenset({"packing", "review", "searching"})
+BESIDE_A_PACKAGE = ("End the package for the call first. Folders and the settings file are "
+                    "not opened while a package is open.")
 SETUP_RUNNING = ("The speech parts are being downloaded and set up. If you go on, that stops. "
                  "What is already downloaded is kept, and the setup goes on the next time.")
 CUT_OFF = ("that work is cut off. It is tried again the next time, unless it was tried too "
@@ -236,33 +241,53 @@ class Controls:
             self._end(RESTART)
             return {"restart": "now"}
 
+    @contextmanager
+    def _no_package(self) -> Iterator[None]:
+        """Nothing private is put on the screen beside an open package for a call.
+
+        The screen may be shared, and the file window lists recordings by name. The page
+        hides these buttons then, but a second window only hears of the package at its
+        next look. The desk's lock is kept until the window is asked for, so no package
+        starts in between; it is taken before this object's own lock, never after it.
+        """
+        desk = self.service.live_help
+        if desk is None:  # live help is switched off: there are no packages
+            yield
+            return
+        with desk._lock:
+            if desk.state()["stage"] in PACKAGE_OPEN:
+                raise RequestError(BESIDE_A_PACKAGE, 409)
+            yield
+
     def open_settings_file(self) -> dict[str, Any]:
         """Show the settings file in the editor every Windows has."""
         path = config_path(self.service.config.runtime_root)
-        with self._lock:  # not while settings are being saved
-            if not path.exists():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                create_new_text(path, settings.NEW_FILE_HEADER)  # never over a file
-        opened = False
-        if os.name == "nt":
-            try:
-                subprocess.Popen(["notepad.exe", str(path)], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                opened = True
-            except OSError as error:
-                logger.warning("the settings file could not be opened: %s", error.strerror)
+        with self._no_package():
+            with self._lock:  # not while settings are being saved
+                if not path.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    create_new_text(path, settings.NEW_FILE_HEADER)  # never over a file
+            opened = False
+            if os.name == "nt":
+                try:
+                    subprocess.Popen(["notepad.exe", str(path)], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    opened = True
+                except OSError as error:
+                    logger.warning("the settings file could not be opened: %s", error.strerror)
         return {"file": str(path), "opened": opened}
 
     def open_folder(self) -> dict[str, Any]:
         """Show the folder with the recordings in Windows' own file window."""
         folder = self.service.config.runtime_root
         opened = False
-        if os.name == "nt" and folder.is_dir():
-            try:
-                os.startfile(folder)  # noqa: S606 - the program's own folder, never a path from a request
-                opened = True
-            except OSError as error:
-                logger.warning("the folder could not be opened: %s", error.strerror)
+        with self._no_package():
+            if os.name == "nt" and folder.is_dir():
+                try:
+                    os.startfile(folder)  # noqa: S606 - the program's own folder, never a path from a request
+                    opened = True
+                except OSError as error:
+                    logger.warning("the folder could not be opened: %s", error.strerror)
         return {"folder": str(folder), "opened": opened}
 
     # ----- the first start -------------------------------------------------------------

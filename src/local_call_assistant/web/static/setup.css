@@ -93,8 +93,15 @@ ol.steps progress { margin-top: .5rem; }
   .way ol { grid-template-columns: 1fr; gap: .75rem; }
 }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--mint); border-radius: 6px; padding: .6rem .8rem; font-size: .85rem; max-height: 14rem; overflow: auto; }
-.where { margin-top: 2rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+details.where { margin-top: 2rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+/* A package for a call comes first. While one is open, or until the page knows whether one
+   is, no step of the setup shows: the screen may be shared, the steps name folders, and
+   they would cover the search (as for Settings, live-help.css). The page stays as it is. */
+body.package-on #first-start, body.package-unknown #first-start { display: none !important; }
 .note { max-width: 44rem; margin: .75rem auto; padding: .6rem 1rem; background: var(--mint); color: var(--ink); border-radius: 6px; display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .note p { margin: 0; flex: 1 1 14rem; }
-body.in-setup #app-notice, body.in-setup #setup-note, body.in-setup #offline,
-body.in-setup #overview, body.in-setup #detail { display: none; }
+body.in-setup:not(.package-on, .package-unknown) #app-notice, body.in-setup:not(.package-on, .package-unknown) #setup-note,
+body.in-setup:not(.package-on, .package-unknown) #offline, body.in-setup:not(.package-on, .package-unknown) #overview,
+body.in-setup:not(.package-on, .package-unknown) #detail { display: none; }
+#setup-note .waits, body.package-on #setup-now, body.package-unknown #setup-now { display: none; }
+body.package-on #setup-note .waits { display: inline; }

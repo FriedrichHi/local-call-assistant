@@ -1,6 +1,8 @@
 """Quit and Settings on the page: only on this computer, and never through a recording."""
 
+import json
 import os
+import re
 import sys
 import threading
 import time
@@ -16,6 +18,8 @@ from local_call_assistant.desktop import first_start
 from local_call_assistant.web import auth, controls as controls_module
 from local_call_assistant.web.controls import CLOSED, QUIT, RESTART, Controls
 from local_call_assistant.web.server import CONTROL_ROUTES, ROUTES
+
+STATIC = Path(controls_module.__file__).parent / "static"
 
 
 class Recording(StandInRecorder):
@@ -109,6 +113,71 @@ def test_only_the_folder_with_the_recordings_is_opened(
     answer = page.json("POST", "/api/app/open-folder", {"folder": "C:/", "path": "C:/"})
     assert answer == {"folder": str(page.root), "opened": os.name == "nt"}
     assert opened == ([page.root] if os.name == "nt" else [])
+
+
+class Desk:
+    """Stands in for the live-help desk: the stage it is in, and its lock."""
+
+    def __init__(self, stage: str) -> None:
+        self.stage, self._lock = stage, threading.RLock()
+
+    def state(self) -> dict:
+        return {"stage": self.stage}
+
+    def free(self) -> bool:
+        """Whether another request could start a package right now."""
+        found: list[bool] = []
+
+        def ask() -> None:
+            found.append(self._lock.acquire(blocking=False))
+            if found[0]:
+                self._lock.release()
+
+        asking = threading.Thread(target=ask)
+        asking.start()
+        asking.join()
+        return found[0]
+
+
+def test_nothing_private_is_opened_beside_an_open_package(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, _ = with_controls(page, monkeypatch)
+    opened: list[object] = []
+    monkeypatch.setattr(controls_module.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(controls_module.subprocess, "Popen", lambda command, **_: opened.append(command[0]))
+    script = (STATIC / "page.js").read_text(encoding="utf-8")
+    stages = re.search(r"^const OPEN_STAGES = (\[[^\]]+\]);$", script, re.MULTILINE)
+    assert stages and set(json.loads(stages.group(1))) == controls_module.PACKAGE_OPEN
+    for stage in sorted(controls_module.PACKAGE_OPEN):
+        monkeypatch.setattr(page.service, "live_help", Desk(stage))
+        for path in ("/api/app/open-folder", "/api/app/settings/open-file"):
+            answer = page.json("POST", path, {}, expect=409)
+            assert answer["error"] == controls_module.BESIDE_A_PACKAGE and not opened
+    # No package, or live help switched off: both open as before.
+    for desk in (Desk("pick"), None):
+        monkeypatch.setattr(page.service, "live_help", desk)
+        assert page.json("POST", "/api/app/open-folder", {})["opened"] == (os.name == "nt")
+        assert page.json("POST", "/api/app/settings/open-file", {})["opened"] == (os.name == "nt")
+    assert opened == ([page.root, "notepad.exe"] * 2 if os.name == "nt" else [])
+    # No package starts between the look at the desk and the window: the desk is held.
+    monkeypatch.setattr(page.service, "live_help", desk := Desk("pick"))
+    with made._no_package():
+        assert not desk.free()
+    assert desk.free()
+
+
+def test_no_step_of_the_setup_shows_while_a_package_is_open_or_unknown() -> None:
+    style = (STATIC / "setup.css").read_text(encoding="utf-8")
+    assert ("body.package-on #first-start, body.package-unknown #first-start "
+            "{ display: none !important; }") in style
+    # The setup hides the page below only when no package is open: the search stays in reach.
+    assert "body.in-setup #" not in style
+    assert style.count("body.in-setup:not(.package-on, .package-unknown) #") == 5
+    script = (STATIC / "setup.js").read_text(encoding="utf-8")
+    assert 'document.body.matches(".package-on, .package-unknown")' in script
+    text = (STATIC / "page.html").read_text(encoding="utf-8")
+    assert '<span class="waits"> End the package for the call first, then set them up.</span>' in text
+    assert "body.package-on #setup-note .waits { display: inline; }" in style
 
 
 # What the summary shows for the smallest model without a graphics card, on a fresh bench.
