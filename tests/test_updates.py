@@ -602,6 +602,18 @@ def test_launch_contract(tmp_path, monkeypatch):
         [str(exe), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={tmp_path / 'install.log'}"],
         executable=str(exe), cwd=tmp_path, shell=False, close_fds=True, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=7)
+    # A job that lets no child leave: the same call without that flag, and nothing else changed.
+    process.reset_mock()
+    process.side_effect = [PermissionError, Mock()]
+    files.launch(exe)
+    first, second = process.call_args_list
+    assert first.args == second.args
+    assert {**first.kwargs, "creationflags": 3} == second.kwargs
+    process.side_effect = OSError
+    process.reset_mock()
+    with pytest.raises(OSError):
+        files.launch(exe)
+    assert process.call_count == 1
 
 
 def test_same_privacy_words_in_all_three_places():
