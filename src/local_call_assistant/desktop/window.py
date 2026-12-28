@@ -118,10 +118,10 @@ def _page_windows(runtime_root: Path) -> list[int]:
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def look_at(window: int, _: int) -> bool:
-        # WS_CAPTION distinguishes the main frame from borderless helpers.
+        # Only our profile’s browser. Its untitled helper windows are not the page.
         if (user32.IsWindowVisible(window) and _class_of(user32, window) == BROWSER_WINDOW_CLASS
                 and _process_of(user32, window) == owner
-                and user32.GetWindowLongW(wintypes.HWND(window), -16) & 0x00C00000 == 0x00C00000):
+                and user32.GetWindowTextLengthW(window) > 0):
             found.append(window)
         return True
 

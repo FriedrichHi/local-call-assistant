@@ -435,12 +435,14 @@ class Controls:
                 # made in an editor meanwhile can be taken back here too.
                 now = self._settings_now()
                 changes = settings.changes_from(values, now)
+                rules = now.programs
                 if "programs" in body:
                     calls = self.service.calls
                     try:
                         lines = call_programs.changes(now.programs, body["programs"],
                                                       calls.seen.copy() if calls else {})
-                        if call_programs.parse(lines) != now.programs:
+                        rules = call_programs.parse(lines)
+                        if rules != now.programs:
                             changes.append(settings.Change("recording", "programs", lines))
                     except ValueError:
                         raise settings.SettingsError("Choose a program from the list.") from None
@@ -464,7 +466,9 @@ class Controls:
                         anyway, "A recording is running. Stop and save it first, then change "
                         "the settings.", "A transcript or summary is being written. Saving "
                         f"starts the program again, and {CUT_OFF}.")
-                with _startup_change(body):
+                start = values.get("call_start", now.call_start).strip()
+                watches = call_programs.Choices(start, now.call_end, rules).watches()
+                with _startup_change(body, watches):
                     if not restart:
                         return {"restart": None}
                     if changes:
@@ -660,16 +664,18 @@ def _flag(body: dict[str, Any], name: str) -> bool:
 
 
 @contextmanager
-def _startup_change(body: dict[str, Any]) -> Iterator[None]:
+def _startup_change(body: dict[str, Any], watches: bool) -> Iterator[None]:
     """A refused settings file must not leave a new startup entry behind."""
-    if "startup" not in body:
+    before, legacy = call_background.registration()
+    if "startup" not in body and not before:
         yield
         return
-    before = call_background.enabled()
-    wanted = body["startup"]
+    wanted = body.get("startup", watches)
     if before is None or type(wanted) is not bool:
         raise settings.SettingsError("Start with Windows needs the installed program.")
-    if wanted is before:
+    if wanted and not watches:
+        raise settings.SettingsError("Choose Ask me for at least one program first.")
+    if wanted is before and not legacy:
         yield
         return
     try:
@@ -680,7 +686,7 @@ def _startup_change(body: dict[str, Any]) -> Iterator[None]:
         yield
     except Exception:
         try:
-            call_background.change(before)
+            call_background.change(before, legacy=legacy)
         except (ValueError, OSError):
             raise settings.SettingsError("Save failed. Check Start with Windows again.") from None
         raise

@@ -578,6 +578,8 @@ function showRecording(status) {
     cardsView.edit = false;
   }
   byId("record").hidden = running || status.state === "unavailable";
+  setText("start-notice", status.call_question
+    ? "A program is using the microphone. Record this call? Answer below and press Start recording, or ignore this to skip." : "");
   if (!running) {
     document.title = "Local Call Assistant";
     showLive(null);
@@ -966,6 +968,7 @@ async function followRecorder() {
         answer();
       }
     } catch { /* retry below */ }
+    setText("start-notice", "");
     askForRecording();
     if (RUNNING.includes(recording.status.state)) {
       recording.disconnected = true;

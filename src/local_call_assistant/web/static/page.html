@@ -241,6 +241,7 @@
       <button type="button" class="link" id="end-settings">When a call ends</button>
     </div>
     <h2>Record a call on this computer</h2>
+    <div id="start-notice" role="status" aria-atomic="true"></div>
     <p id="help-warning" class="soft" hidden>Live help needs attention. <button class="link" id="help-before" type="button">Check live help</button></p>
     <div id="record-consent"></div>
     <div id="devices">
@@ -298,7 +299,10 @@
       </select>
       <p class="default" id="default-call_start"></p>
       <p class="soft">With Ask me, Call Assistant stays on when you close the page. Open it again and choose Quit to stop it.</p>
-      <label id="startup-option" class="check" hidden><input type="checkbox" id="set-startup"> Start with Windows</label>
+      <div id="startup-option" hidden>
+        <label class="check"><input type="checkbox" id="set-startup" aria-describedby="startup-why"> Start with Windows</label>
+        <p class="soft" id="startup-why">Choose Ask me for at least one ticked program so there’s a call to watch for.</p>
+      </div>
       <p id="watch-failed" role="status" hidden>Call checks stopped. Quit and open Call Assistant again.</p>
       <div class="head"><strong id="label-call_end">When it ends</strong><button type="button" class="info" aria-expanded="false" aria-controls="more-call_end" aria-label="More about ending a recording">i</button></div>
       <div class="more" id="more-call_end" hidden><p>After both signs disappear for 20 seconds, you have 30 seconds to keep recording. An automatic save keeps just 5 seconds past the last sign. Ask me waits for your answer.</p></div>

@@ -46,6 +46,7 @@ class Desktop:
     started: Callable[[int], None] = lambda port: None  # the page is up, on this port
     port: int | None = None  # the port of the round before, when it starts again in place
     outcome: str | None = None  # why the page ended, set when serve returns
+    background: bool = False  # first launch from the Windows Run entry
 
 
 def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
@@ -70,6 +71,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
     # the work in progress is ended too and not left running on its own.
     signal.signal(signal.SIGTERM, _interrupt)
     try:
+        if desktop and desktop.background and setup and setup.held:
+            return 0
         gate = Gate(load_or_create_key(config.runtime_root))
         with _page_server(config, service, gate, desktop) as server:
             port = server.server_address[1]
@@ -83,6 +86,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
                 service.no_recorder_reason = first_start.NOT_SET_UP
             else:
                 _add_recorder(service, lambda: _open_page(gate, port, open_url))
+            if desktop and desktop.background and not (service.calls and service.calls.watcher):
+                return 0  # no recording backend, so nothing can watch for calls
             worker.start()
             controls.updates.schedule()
             _announce(config, port)

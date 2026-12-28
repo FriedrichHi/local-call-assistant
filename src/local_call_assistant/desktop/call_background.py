@@ -12,6 +12,7 @@ from local_call_assistant.desktop import installed
 
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE = "LocalCallAssistant"
+BACKGROUND = " --background"
 
 
 def command() -> str | None:
@@ -19,37 +20,46 @@ def command() -> str | None:
     if not root:
         return None
     python = root / "program" / "python" / "pythonw.exe"
-    return f'"{python}" -B -m local_call_assistant.desktop'
+    return f'"{python}" -B -m local_call_assistant.desktop{BACKGROUND}'
 
 
-def enabled() -> bool | None:
+def registration() -> tuple[bool | None, bool]:
+    """Whether startup is enabled (None if unavailable), and whether it needs upgrading."""
     expected = command()
     if not expected:
-        return None
+        return None, False
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as key:
-            return winreg.QueryValueEx(key, VALUE) == (expected, winreg.REG_SZ)
+            value = winreg.QueryValueEx(key, VALUE)
+            legacy = value == (expected.removesuffix(BACKGROUND), winreg.REG_SZ)
+            return legacy or value == (expected, winreg.REG_SZ), legacy
     except FileNotFoundError:
-        return False
+        return False, False
     except OSError:
-        return None
+        return None, False
 
 
-def change(wanted: bool) -> None:
+def enabled() -> bool | None:
+    return registration()[0]
+
+
+def change(wanted: bool, *, legacy: bool = False) -> None:
     expected = command()
     if not expected or type(wanted) is not bool:
         raise ValueError
     import winreg
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN, 0, winreg.KEY_SET_VALUE) as key:
         if wanted:
-            winreg.SetValueEx(key, VALUE, 0, winreg.REG_SZ, expected)
+            # Restore the original command if saving the settings failed.
+            value = expected.removesuffix(BACKGROUND) if legacy else expected
+            winreg.SetValueEx(key, VALUE, 0, winreg.REG_SZ, value)
         else:
             try:
                 winreg.DeleteValue(key, VALUE)
             except FileNotFoundError:
                 pass  # already off
-    if enabled() is not wanted:
+    if registration() != (wanted, legacy):
         raise OSError
 
 

@@ -43,6 +43,24 @@ seconds, so short uses or gaps can be missed. During a question or recording
 it checks every second. Without an active **Ask me** start choice it runs
 only during recording.
 
+### Keyboard and screen reader
+
+Both small windows leave focus in the call. They are tool windows, so
+Alt+Tab skips them. Open Call Assistant from the Start menu or its tray
+icon (Windows+B, then the arrow keys and Enter). The tray icon opens the
+page. It cannot give consent or stop a recording on its own.
+
+- **At the start**, an open page announces the question under **Record a
+  call on this computer**. Check the devices and options on the page,
+  choose a consent answer and press **Start recording**. This uses the
+  usual page controls. Ignore the question to skip this call.
+- **At the end**, the page announces the reason and shows any countdown.
+  Tab to **Keep recording** (or **Stay paused**) or **Stop now**.
+
+The small windows appear on the screen with the pointer, inside the area
+above or beside the taskbar. A long program or device name ends with an
+ellipsis. Check the device names on the page before starting if unsure.
+
 ## Which programs count
 
 Tick the programs you use. Open a row to change either choice for just that
@@ -157,13 +175,21 @@ These checks still need real Windows devices.
 6. End just the watcher in Task Manager. Repeat after each retry at 1, 5
    and 30 minutes. After the fourth failure check the message in Settings.
    With the installed program, tick **Start with Windows**, sign out and
-   back in. Untick and repeat. Re-enable, uninstall and check the entry
-   disappears from Startup apps.
+   back in. Expect just the tray icon. Run the same command with
+   `--background` again and check that no window opens. Open from Start
+   and then from the tray. Disable the last **Ask me** start choice and
+   check that saving turns startup off. Re-enable, uninstall and check
+   the entry disappears from Startup apps.
 7. With the app closed, run `python scripts/measure_watcher.py 5` from the
    source folder on Windows. The four numbers are CPU seconds, percent of
    one core, mean working memory and peak working memory in MiB. Compare
    with the earlier idle probe (0.36% of one core and about 20 MB).
    This script runs the watcher alone and prints no program names.
+8. Try both windows at 100% and 150% on different monitors with a taskbar
+   along the top or side. Check light and dark colors, long names and
+   readable buttons. Keep typing as each appears. With Narrator and the
+   keyboard, use the page for both choices. Check that the start question
+   leaves consent unanswered and starting on the page closes the prompt.
 
 ### Ending and saving
 

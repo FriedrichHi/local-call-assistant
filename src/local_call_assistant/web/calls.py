@@ -111,6 +111,12 @@ class Calls:
         if question:
             threading.Thread(target=self._ask, args=(question,), daemon=True).start()
 
+    def asking(self) -> bool:
+        with self.changed:
+            question = self.start.question
+            return bool(question and not question.claimed and not question.closed.is_set()
+                        and time.perf_counter() < question.deadline)
+
     def _ask(self, question: Question) -> None:
         try:
             status = self.service.recorder_status()

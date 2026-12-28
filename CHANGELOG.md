@@ -8,7 +8,10 @@ There are no releases yet.
   by default. Pick which programs count and give each its own choices.
   Either consent answer starts recording. Unlisted programs alone can
   prompt a question at the end but cannot stop a recording. The installed
-  program can also start with Windows for your account.
+  program can start quietly in the tray at sign-in while **Ask me** is
+  active. Both reminders follow the monitor’s scale and leave focus in
+  the call. The page also announces the question for keyboard and
+  screen-reader users.
 - **When a call ends** (experimental). Windows checks microphone and playback
   use during recording. By default a warning gives you 30 seconds before an
   automatic save. Long silences get a two-minute warning. Settings can make

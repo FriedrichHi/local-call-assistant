@@ -199,6 +199,9 @@ class Service:
 
     def _recorder_status(self) -> dict[str, Any]:
         status = self._recorder().status()
+        # The local page only needs a cue. Its existing form starts a manual recording.
+        if status["state"] == "idle" and self.calls and self.calls.asking():
+            status["call_question"] = True
         job_id = status.get("job_id")
         consent = self.spool.consent.get(job_id) if job_id else None
         if consent is not None and consent.confirmed:

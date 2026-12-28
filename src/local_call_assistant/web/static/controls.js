@@ -119,6 +119,25 @@
     return edits;
   }
 
+  function canWatch() {
+    const main = byId("set-call_start");
+    if (main.disabled) return false;
+    const asks = (value, inherited) => value === "same" ? inherited : value === "ask";
+    const all = main.value === "ask";
+    const group = programs.get("Browsers");
+    const browsers = group?.tick.checked && asks(group.start.value, all);
+    if (group?.tick.checked && known.programs.hidden_browser_starts?.some(value => asks(value, browsers))) {
+      return true;
+    }
+    for (const [name, { row, tick, start }] of programs) {
+      if (!tick.checked || name === "Browsers") continue;
+      if (row?.group === "browser") {
+        if (group?.tick.checked && asks(start.value, browsers)) return true;
+      } else if (asks(start.value, all)) return true;
+    }
+    return false;
+  }
+
   function startupChanged() {
     return known?.startup != null && known.startup !== byId("set-startup").checked;
   }
@@ -305,6 +324,9 @@
   function marks() {
     // For the button that leaves this window without saving (setup.js): is there
     // anything that Save would send?
+    const startup = byId("set-startup");
+    startup.disabled = !canWatch();
+    if (startup.disabled) startup.checked = false;
     const icons = known && known.shortcuts && (byId("set-icon-desktop").checked !== known.shortcuts.desktop
       || byId("set-icon-start").checked !== known.shortcuts.start_menu);
     byId("settings").dataset.unsaved = Object.keys(chosenValues()).length || icons || choice.value || callEdits().length || startupChanged() ? "1" : "";
@@ -602,7 +624,7 @@
       choice.value = "";
       if ("startup" in program) known.startup = program.startup;
       for (const item of programs.values()) {
-        item.row = { enabled: item.tick.checked, start: item.start.value, end: item.end.value };
+        item.row = { ...item.row, enabled: item.tick.checked, start: item.start.value, end: item.end.value };
       }
       known.values = { ...known.values, ...sent }; // what the file says now: from here on, "changed" means changed from this
       for (const name of Object.keys(sent)) if (!differs(name)) touched.delete(name);

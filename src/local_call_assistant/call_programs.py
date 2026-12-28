@@ -125,8 +125,13 @@ def rows(rules: dict[str, Rule], seen: dict[str, str], found: set[str]) -> dict[
     if any(p.group == "browser" and p.name in present for p in PROGRAMS):
         present.add(BROWSERS)
     programs = []
+    # Missing browsers still inherit the group and may have saved overrides.
+    hidden_starts = set()
     for p in PROGRAMS:
         if p.group == "browser" and p.name not in present:
+            rule = rules.get(p.name, Rule())
+            if rule.enabled:
+                hidden_starts.add(rule.start)
             continue
         programs.append(dict(name=p.name, group=p.group, found=p.name in present,
                              **vars(rules.get(p.name, Rule()))))
@@ -134,5 +139,6 @@ def rows(rules: dict[str, Rule], seen: dict[str, str], found: set[str]) -> dict[
         if pickable(file):
             programs.append(dict(name=file, group="first", found=file in seen or file in found, **vars(rule)))
     return {"rows": sorted(programs, key=lambda p: not p["found"]),
+            "hidden_browser_starts": sorted(hidden_starts),
             "add": [{"file": f, "product": product} for f, product in seen.items()
                     if pickable(f) and f not in rules]}

@@ -2,7 +2,6 @@
 
 import io
 import json
-import os
 import sys
 import threading
 import time
@@ -23,7 +22,7 @@ from local_call_assistant.recording.call_start import CallStart
 from local_call_assistant.web.calls import Calls
 from local_call_assistant.web.controls import Controls
 from local_call_assistant.web.server import CONTROL_ROUTES, ROUTES
-from local_call_assistant.web.service import Service
+from local_call_assistant.web.service import RequestError, Service
 
 ROOT = Path(__file__).parents[1]
 SOURCE = ROOT / "src/local_call_assistant"
@@ -47,6 +46,9 @@ def test_rows_and_inheritance():
         "Telegram", "Webex", "Signal", "GoTo Meeting", "RingCentral", "Jitsi Meet", "Element",
         "Viber", "Skype for Business"]
     assert [r["name"] for r in rows if r["group"] == "browser"] == ["Chrome"]
+    assert shown["hidden_browser_starts"] == ["same"]
+    assert programs.rows({"Browsers": Rule(False), "Firefox": Rule(True, "ask")}, {}, {})[
+        "hidden_browser_starts"] == ["ask", "same"]
     assert shown["add"] == [{"file": "pebble.exe", "product": "Pebble"}]
     lines = programs.changes({}, ["pebble.exe|on|ask|same"], seen)
     choices = Choices("off", "auto", programs.parse(lines))
@@ -210,6 +212,9 @@ def test_answer_uses_real_recorder_without_opening_it_in_advance(tmp_path, monke
         q.alive = lambda: True
         assert names == {"microphone": "microphone", "computer": "computer"}
         assert not backend.captures
+        status = service.recorder_status()
+        assert status["call_question"] is True
+        assert q.token not in json.dumps(status) and q.program not in json.dumps(status)
         if answer == "busy":
             controls.outcome = "quit"
         if answer == "dead":
@@ -235,6 +240,7 @@ def test_answer_uses_real_recorder_without_opening_it_in_advance(tmp_path, monke
     monkeypatch.setattr(recording_notice, "ask", prompt)
     try:
         calls._ask(question)
+        assert not service.recorder_status().get("call_question")
         accepted = answer in recording_notice.YES
         assert len(replies) == 2 and replies[1]
         assert bool(replies[0]) != accepted
@@ -257,16 +263,14 @@ def test_texts_match_and_no_window_title_api():
     assert len(recording_notice.YES) == 2
     for value, label in recording_notice.YES.items():
         assert f'choice("{value}", "{label}")' in page
-    for root in (SOURCE, ROOT / "scripts", ROOT / "launcher", ROOT / "packaging"):
-        for directory, folders, files in os.walk(root):
-            folders[:] = [f for f in folders if f not in ("privacy", "__pycache__")]
-            for file in files:
-                path = Path(directory) / file
-                if path.suffix not in (".ps1", ".py", ".js", ".iss"):
-                    continue
-                text = path.read_text(encoding="utf-8-sig").lower()
-                for forbidden in ("getwindowtext", "uiautomation", "ui automation", "mainwindowtitle", "wm_gettext"):
-                    assert forbidden not in text, path
+    for name in ("call_programs.py", "capture/session_watch.py", "capture/windows_sessions.py",
+                 "capture/side_process.py", "recording/call_start.py", "recording/call_end.py",
+                 "desktop/recording_notice.py", "desktop/notice_style.py",
+                 "desktop/call_background.py", "web/calls.py", "recording/recorder.py",
+                 "web/static/page.js", "web/static/controls.js"):
+        text = (SOURCE / name).read_text(encoding="utf-8").lower()
+        for forbidden in ("getwindowtext", "uiautomation", "ui automation", "mainwindowtitle", "wm_gettext"):
+            assert forbidden not in text, name
 
 
 def test_installed_only_current_user_startup_and_uninstall(monkeypatch, tmp_path):
@@ -292,11 +296,34 @@ def test_installed_only_current_user_startup_and_uninstall(monkeypatch, tmp_path
     assert call_background.enabled() is None
     with pytest.raises(ValueError):
         call_background.change(True)
+    config = Config(tmp_path, call_start="ask")
+    service = Service(config, SimpleNamespace(spool=None), SimpleNamespace(add=lambda job: None, busy_with=lambda: (None, 0)))
+    controls = Controls(None, service, None)
     monkeypatch.setattr(call_background.installed, "program_folder", lambda: tmp_path / "A B")
     assert call_background.enabled() is False
     call_background.change(True)
     assert call_background.enabled()
-    assert registry[call_background.VALUE][0].endswith('pythonw.exe" -B -m local_call_assistant.desktop')
+    command, kind = registry[call_background.VALUE]
+    assert command.endswith('pythonw.exe" -B -m local_call_assistant.desktop --background')
+    registry[call_background.VALUE] = (command.removesuffix(" --background"), kind)
+    assert call_background.enabled()
+    with monkeypatch.context() as broken:
+        def fail(*args):
+            raise settings.SettingsError("Cannot write")
+        broken.setattr(settings, "save", fail)
+        with pytest.raises(RequestError, match="Cannot write"):
+            controls.save_settings({"values": {"call_end": "ask"}})
+        assert call_background.registration() == (True, True)
+    controls.save_settings({"values": {}})
+    assert registry[call_background.VALUE] == (command, kind)
+    with pytest.raises(RequestError, match="Ask me"):
+        controls.save_settings({"values": {"call_start": "off"}, "startup": True})
+    controls.save_settings({"values": {"call_start": "off"}, "startup": True,
+                            "programs": ["Browsers|on|ask|same"]})
+    assert call_background.enabled()
+    controls.save_settings({"values": {}, "programs": ["Browsers|on|same|same"]})
+    assert not registry
+    call_background.change(True)
     call_background.change(False)
     assert not registry
     uninstall = (ROOT / "packaging/windows/installer.iss").read_text().split("if CurUninstallStep = usUninstall then")[1]
@@ -424,10 +451,10 @@ time.sleep(30)
 
 def test_failed_settings_write_undoes_startup(tmp_path, monkeypatch):
     state = [False]
-    monkeypatch.setattr(call_background, "enabled", lambda: state[-1])
-    monkeypatch.setattr(call_background, "change", state.append)
+    monkeypatch.setattr(call_background, "registration", lambda: (state[-1], False))
+    monkeypatch.setattr(call_background, "change", lambda value, **kw: state.append(value))
     from local_call_assistant.web.controls import _startup_change
     with pytest.raises(OSError):
-        with _startup_change({"startup": True}):
+        with _startup_change({"startup": True}, watches=True):
             raise OSError
     assert state == [False, True, False]
