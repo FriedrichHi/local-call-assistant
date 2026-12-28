@@ -171,9 +171,17 @@ def launch(path: Path) -> subprocess.Popen[bytes]:
         ordinary(log)
     except FileNotFoundError:
         pass
-    return subprocess.Popen(
-        [str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}"],
-        executable=str(path), cwd=path.parent, shell=False, close_fds=True,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=(subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-                       | subprocess.CREATE_BREAKAWAY_FROM_JOB))
+    def start(flags: int) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            [str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}"],
+            executable=str(path), cwd=path.parent, shell=False, close_fds=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=flags)
+
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:
+        return start(flags | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+    except PermissionError:
+        # Started from something that keeps its children together (a job that allows no
+        # leaving), Windows refuses that flag. The installer then stays in the same group.
+        return start(flags)
