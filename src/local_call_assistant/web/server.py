@@ -373,6 +373,16 @@ class Handler(BaseHTTPRequestHandler):
     def get_devices(self) -> None:
         self._json(self.server.service.devices())
 
+    def post_preference(self) -> None:
+        body = self._body()
+        calls = self.server.service.calls
+        if calls:
+            try:
+                calls.remember(_text(body, "side"), _text(body, "id"))
+            except (OSError, ValueError):
+                raise RequestError("The device choice could not be saved.", 409) from None
+        self._json({})
+
     def post_start(self) -> None:
         body = self._body()
         chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
@@ -647,6 +657,7 @@ ROUTES = (
     _route("GET", "/api/recorder", Handler.get_recorder_stream, local=True),
     _route("POST", "/api/recorder/answer", Handler.post_answer, local=True),
     _route("GET", "/api/recorder/devices", Handler.get_devices, local=True),
+    _route("POST", "/api/recorder/preference", Handler.post_preference, local=True),
     _route("POST", "/api/recorder/start", Handler.post_start, local=True),
     _route("POST", "/api/recorder/change", Handler.post_change_device, local=True),
     _route("POST", "/api/recorder/pause", Handler.post_pause, local=True),

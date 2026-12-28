@@ -339,10 +339,11 @@ time.sleep(30)
     assert session_watch.COMMAND == (sys.executable, "-B", "-m", session_watch.__name__)
     monkeypatch.setattr(session_watch, "COMMAND", (sys.executable, "-B", "-c", program, failure))
     monkeypatch.setattr(side_process, "START_TIMEOUT", 1.0)
-    watcher = session_watch.Watcher()
-    assert watcher.poll() is None
-    assert watcher.cancel.wait(4)
-    assert watcher.poll() is None
+    monkeypatch.setattr(session_watch, "RETRY", ())
+    samples = []
+    watcher = session_watch.Watcher(samples.append, lambda: True, lambda: False, False)
+    watcher.thread.join(4)
+    assert watcher.failed and len(samples) == 1 and not samples[0].complete
     assert "Mist.exe" not in caplog.text
 
 
@@ -377,7 +378,7 @@ def test_process_killed_still_needs_both_clocks():
     assert end.due
 
 
-def test_child_pipe_carries_only_temporary_numbers_and_ends_on_eof():
+def test_private_pipe_carries_only_microphone_basenames_and_ends_on_eof():
     import subprocess
     import sys
     from local_call_assistant.capture.side_process import _read, _send
@@ -386,19 +387,22 @@ def test_child_pipe_carries_only_temporary_numbers_and_ends_on_eof():
 import sys, types
 from local_call_assistant.capture.session_watch import _serve
 tree = {99771:(0,"Mist.exe"), 99772:(99771,"Mist.exe"), 99773:(0,"Mint.exe")}
-def snapshot():
+def snapshot(*, playback):
     return tree, {99772,99773}, {99771}, (1, 1)
-sys.modules["local_call_assistant.capture.windows_sessions"] = types.SimpleNamespace(snapshot=snapshot, created=int)
+sys.modules["local_call_assistant.capture.windows_sessions"] = types.SimpleNamespace(snapshot=snapshot, created=int, product=lambda *args: "")
 _serve()
 """
     with subprocess.Popen([sys.executable, "-B", "-c", program], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         try:
             _send(process.stdin, b"?", b'{"owner":"99773"}')
+            _send(process.stdin, b"P", b"record")
             _, data = _read(process.stdout, (b"S",))
-            at, mic, output, nearby = json.loads(data)
-            assert decode(data, at).mic == set(mic) and len(mic) == 1 and not nearby
-            assert mic == output and b"exe" not in data
+            from local_call_assistant.capture.session_watch import read_sample
+            sample = read_sample(data, json.loads(data)[0][0])
+            assert len(sample.mic) == 1 and not sample.nearby
+            assert sample.mic == sample.playing and list(sample.owners.values()) == ["mist.exe"]
+            assert b"mint" not in data and b"99772" not in json.dumps(json.loads(data)[1]).encode()
             process.stdin.close()
             assert process.wait(3) == 0
             assert process.stderr.read() == b""

@@ -38,10 +38,15 @@ here has been proven on many real ones.
 | Draft notes in an [Obsidian](https://obsidian.md) folder | works, off by default |
 | macOS | never tested; there is no recorder for it |
 
+On Windows, **Settings → Calls** lets you choose which programs count.
+[Ask me when a call starts](docs/recording.md#when-a-call-starts) is off by
+default. It keeps Call Assistant running when you close its page and asks
+once. Recording starts only after you confirm consent.
+
 Windows can [stop and save when a call seems over](docs/recording.md#when-a-call-ends).
 This is experimental and on by default. It can miss the end or stop too soon.
 Use **Keep recording** during the warning, or choose **Ask me** or **Do nothing**
-in **Settings → When a call ends**.
+in **Settings → Calls → When it ends**.
 
 Before your first call, open **Settings**, then **Live help**. Use **Clients and sources**
 to [make a list](docs/live-help-rule.md) of folders and Plane projects. Review what each

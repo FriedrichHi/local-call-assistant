@@ -26,11 +26,26 @@ to the window or open a list. No microphone opens before you agree.
 
 This browser remembers the IDs of devices you chose and used. If a choice
 is missing, the page names the Windows default it will use instead. An
-untouched default follows Windows. Clearing the site's data forgets your choices.
+untouched default follows Windows. The program also keeps the last device
+IDs locally in `sound-devices.json` for the start question. Clearing browser
+data clears the browser copy only.
 
 During a recording, **Change** beside either level lets you
 [switch devices](recording.md#change-a-device), even while paused. Device
 names and controls are only available on the recording computer.
+
+## Calls
+
+In **Settings → Calls**, **When a call starts** is **Do nothing** until
+you choose **Ask me**. A small window asks once and leaves your typing
+where it is. Either yes starts recording and opens the page. **Not this
+call** skips it. The program stays running while start questions are on.
+Open it again and choose **Quit** to end it.
+
+Under **Which programs count**, untick a program to exclude it. Open a row
+for its own start and end choices. Browsers share a row with individual
+ticks inside. A website cannot be identified, so an assistant in a browser
+can count too. [How programs are recognised](recording.md#which-programs-count).
 
 ## When a call ends
 
@@ -49,7 +64,7 @@ ask. With no countdown, the page waits and **Stop now** keeps everything.
 After an automatic save, the message says how many seconds were left out.
 They cannot be recovered. **Record again** asks for consent again.
 
-**Settings → When a call ends** offers **Stop and save by itself** (default),
+**Settings → Calls → When it ends** offers **Stop and save by itself** (default),
 **Ask me** and **Do nothing**. The choice also covers long silences.
 [How it decides and how much is saved](recording.md#when-a-call-ends).
 

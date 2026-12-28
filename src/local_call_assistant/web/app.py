@@ -13,7 +13,7 @@ from types import FrameType
 
 from local_call_assistant.capture import CaptureError, system_backend
 from local_call_assistant.config import Config
-from local_call_assistant.desktop import first_start, installed
+from local_call_assistant.desktop import call_background, first_start, installed
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.auth import Gate, load_or_create_key
@@ -88,7 +88,9 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
             _announce(config, port)
             if desktop is not None:
                 desktop.started(port)
-                if config.page.public_origin is None:  # other devices use it without a window
+                if service.calls and service.calls.background and service.calls.watcher:
+                    call_background.tray(service.calls.show_page, service.calls.watcher.cancel)
+                elif config.page.public_origin is None:  # other devices use it without a window
                     controls.watch()
             # Also when it starts again in place on another port: the window that is
             # open only knows the old one (the starter closes it).
@@ -117,6 +119,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
             service.live_help.dispose("The page closed.")
         if setup is not None:
             setup.stop()  # a download in progress ends with the program
+        if service.calls:
+            service.calls.close()
         if service.recorder is not None:
             service.recorder.close()
         worker.close()
@@ -174,9 +178,16 @@ def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
         service.no_recorder_reason = (f"The recording part is incomplete ({error.name} is missing). "
                                       'Run: pip install -e ".[recording]"')
         return
+    if sys.platform == "win32":
+        from local_call_assistant.web.calls import Calls
+        service.calls = Calls(service, show_page)
     service.recorder = Recorder(service.spool, backend, service.recording_saved, show_page,
+                                watcher=service.calls.subscribe if service.calls else None,
+                                choices=service.calls.choices if service.calls else None,
                                 live=_live_factory(service.config),
                                 on_ended=service.recording_ended, call_end=service.config.call_end)
+    if service.calls:
+        service.calls.run()
 
 
 def _live_factory(config: Config) -> Callable[[], object] | None:

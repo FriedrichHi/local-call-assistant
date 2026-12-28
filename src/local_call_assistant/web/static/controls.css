@@ -63,3 +63,15 @@ body:has(#recording:not([hidden])) #update-line { display: none; }
 #list-review { margin-top: 1.25rem; }
 #list-summary article { margin: .8rem 0; padding: .75rem; background: var(--mint); border-radius: 6px; }
 #list-summary p { margin: .25rem 0; }
+
+#call-programs { margin-top: 1rem; overflow-wrap: anywhere; }
+#call-programs summary { cursor: pointer; color: var(--soft); padding: .5rem 0; }
+#call-programs label { display: block; margin-top: .5rem; }
+#call-programs label.check { display: flex; margin-bottom: 0; }
+#call-programs select { display: block; width: 100%; min-width: 0; }
+#call-programs small { display: block; color: var(--soft); margin-left: 1.8rem; }
+.call-row { padding: .3rem 0; border-bottom: 1px solid var(--rule); }
+.call-row details { margin-left: 1.8rem; }
+.call-row details[open] { padding-bottom: .6rem; }
+.call-row details .call-row { border-bottom: none; }
+#watch-failed { color: var(--bad); }

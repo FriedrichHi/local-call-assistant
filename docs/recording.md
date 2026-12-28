@@ -22,6 +22,45 @@ lca serve
 Use headphones if you can. Without them the microphone also hears the other side
 from your speakers. Both are still recorded, but not cleanly apart.
 
+## When a call starts
+
+In **Settings → Calls**, **When a call starts** defaults to **Do nothing**.
+Choose **Ask me** to get a small window over the call. Call Assistant has to
+be running. With this choice it stays on when you close the page. Click its
+tray icon or open it again, then choose **Quit** to stop it.
+
+After a ticked program uses the microphone for at least five seconds, the
+window names the microphone and speakers and asks about consent. Either yes
+starts recording and opens the page. There is no second step. Live help and
+the optional summary start off. Windows can take a moment to confirm the
+program is still on the microphone. No audio stream opens before your yes.
+
+Choose **Not this call**, close the question or wait a minute to skip it.
+Stopping by hand also skips the rest of that call. A program has to release
+the microphone for 20 uninterrupted seconds before it can ask again. Two
+programs at once get one question. When idle the watcher checks every three
+seconds, so short uses or gaps can be missed. During a question or recording
+it checks every second. Without an active **Ask me** start choice it runs
+only during recording.
+
+## Which programs count
+
+Tick the programs you use. Open a row to change either choice for just that
+program. **Same as above** follows the two choices at the top. Individual
+browsers follow **Browsers**. Untick **Browsers** to exclude them all. A
+browser on the microphone counts even for an AI call. Call Assistant cannot
+tell which tab or website you use.
+
+**Found on this computer** means running, seen on the microphone or found
+in a usual install location. A program can be missed. Open **More programs**
+for the second list. **Add another program** lists other microphone users
+seen during checks, with a product name when available. Picking one saves
+only its file name along with your choices. A different program with the same
+file name will count too. The list of observations is lost on exit.
+
+Standalone assistant apps and Windows voice typing are outside the list
+unless you add them. Call Assistant itself cannot be added.
+
 ## When a call ends
 
 **Stop and save by itself** is on by default. Keep the page open and stop
@@ -40,6 +79,12 @@ A browser it opens still counts. Processes with the same program name and
 known helpers count together. For example, each WebView2 group belongs to
 the app that started it. A browser that opens Zoom stays separate from Zoom.
 
+- Once a ticked program has used the microphone during this recording,
+  only ticked programs count. Dictation alongside the call cannot keep it
+  going. If several ticked programs have used the microphone, **Do nothing**
+  takes priority over **Ask me**, which takes priority over automatic saving.
+  If only unlisted or unticked programs used it, the checks can ask but
+  cannot stop by themselves. **Do nothing** still turns the reminders off.
 - A program and its helpers count together after 10 continuous seconds using
   the microphone. Several programs can count. Another instance of the same
   program can keep playback active. Browser tabs can look like one call.
@@ -70,16 +115,57 @@ the app that started it. A browser that opens Zoom stays separate from Zoom.
 After an automatic save, the message gives the time the file ends and how
 many seconds were left out. Those seconds are gone and cannot be recovered.
 
-In **Settings → When a call ends**, **Ask me** waits for your answer and
+In **Settings → Calls → When it ends**, **Ask me** waits for your answer and
 keeps recording until you stop. **Do nothing** turns off these checks and
 reminders. The page, device, consent and disk safeguards still apply.
-The setting in `config.toml` is `call_end` under `[recording]`, with values
-`"auto"`, `"ask"` and `"off"`.
+Under `[recording]` in `config.toml`, `call_end` takes `"auto"`, `"ask"` or
+`"off"`. The separate `call_start` accepts only `"off"` or `"ask"`. The
+`programs` list stores changed rows as `name|on|same|same` in tick, start,
+end order. Old files keep their end choice.
 
 ## Windows checks for a tester
 
 Use a test meeting alone, or ask everyone first. Use invented details.
 These checks still need real Windows devices.
+
+### Starting and choosing programs
+
+1. Start with an old settings file. Check **Do nothing** for start, the
+   previous end choice and no idle watcher. Choose **Ask me**, save and
+   close the page. Check for one watcher and a tray icon. Open the page
+   from the icon. Check **Quit** ends both.
+2. Check found programs first, including packaged Teams and WhatsApp.
+   Untick one browser and try another. Test the group switch, individual
+   overrides and **Same as above**. Try keyboard only and a narrow window.
+   Try a microphone user outside the list. Reopen Settings and pick it by
+   file and product name. Restart and check that only your choice remains.
+3. Choose a headset on the page. Join a test meeting and keep typing.
+   After about 5 to 9 seconds check that typing stays in the meeting and
+   the small window names the headset. Check Windows shows no microphone
+   use by Call Assistant and no new recording before a yes. Test both yes
+   answers on separate calls. Check the page opens, live help is off and
+   the start of the saved sound comes after your click.
+4. Try **Not this call**, close, no answer for 60 seconds and a manual
+   stop. Reconnect after 10 seconds, then after 25 seconds. Expect a new
+   question only the second time. Release the microphone while the question
+   is open. It should close. Unplug the named headset before pressing yes
+   and check for an explanation if recording cannot start.
+5. Try two call programs at once. Expect one window. Test voice typing
+   alone and alongside a call. Leave the call while still dictating.
+   Repeat with a standalone assistant. Try an unlisted program alone
+   during a manual recording. Expect a question without a countdown.
+6. End just the watcher in Task Manager. Repeat after each retry at 1, 5
+   and 30 minutes. After the fourth failure check the message in Settings.
+   With the installed program, tick **Start with Windows**, sign out and
+   back in. Untick and repeat. Re-enable, uninstall and check the entry
+   disappears from Startup apps.
+7. With the app closed, run `python scripts/measure_watcher.py 5` from the
+   source folder on Windows. The four numbers are CPU seconds, percent of
+   one core, mean working memory and peak working memory in MiB. Compare
+   with the earlier idle probe (0.36% of one core and about 20 MB).
+   This script runs the watcher alone and prints no program names.
+
+### Ending and saving
 
 1. Join a Zoom test meeting with sound. Record for at least 15 seconds
    unmuted. Leave the meeting and keep Zoom running. Expect the notice

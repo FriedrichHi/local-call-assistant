@@ -6,6 +6,7 @@ import math
 import secrets
 from dataclasses import dataclass, field
 
+from local_call_assistant.call_programs import Choices
 from local_call_assistant.capture.session_watch import MAX_AGE, Sample
 
 QUALIFY = 10
@@ -30,8 +31,11 @@ class Notice:
 
 
 class CallEnd:
-    def __init__(self, mode: str, now: float) -> None:
-        self.mode = mode
+    def __init__(self, mode: str, now: float, choices: Choices | None = None) -> None:
+        self.choices = choices
+        self.mode = self.default = mode
+        self.listed: set[int] = set()
+        self.modes: set[str] = set()
         self.reset(now)
 
     def reset(self, now: float) -> None:
@@ -68,6 +72,24 @@ class CallEnd:
         self.qualified = qualified
         self.wait_for_mic = True
 
+    def _filter(self, sample: Sample) -> Sample:
+        # Remember only decisions and temporary numbers for this recording.
+        # Discard earlier unlisted evidence at the first positive match.
+        if self.choices is None or not sample.mic:
+            return sample
+        matched = {n: self.choices.resolve(sample.owners.get(n, "")) for n in sample.mic}
+        current = {n for n, rule in matched.items() if rule.enabled}
+        if current and not self.listed:
+            self.unknown()
+            self.since = sample.at
+        self.listed.update(current)
+        self.modes.update(matched[n].end for n in current)
+        if not self.listed:
+            self.mode = "off" if self.default == "off" else "ask"
+            return sample
+        self.mode = next(mode for mode in ("off", "ask", "auto") if mode in self.modes)
+        return Sample(sample.at, frozenset(current), sample.playing, nearby=sample.nearby)
+
     def _observe(self, sample: Sample) -> None:
         at = sample.at
         self.last = at
@@ -95,9 +117,11 @@ class CallEnd:
             self.absent = at
 
     def tick(self, now: float, sample: Sample | None, *, heard: float, paused: bool = False) -> None:
-        if self.mode == "off":
+        if self.mode == "off" and not self.choices:
             return
         if paused:
+            if self.mode == "off":
+                return
             if now - self.since >= PAUSED and not self.notice:
                 self.notice = Notice("pause", None)
             return
@@ -108,8 +132,12 @@ class CallEnd:
                     or self.last is not None and sample.at <= self.last):
                 self.unknown()
             else:
-                self._observe(sample)
-        self._decide(now, heard)
+                self._observe(self._filter(sample))
+        if self.mode == "off":
+            self.notice = self.cut = None
+            self.due = False
+        else:
+            self._decide(now, heard)
 
     def _decide(self, now: float, heard: float) -> None:
         automatic = self.mode == "auto" and not self.ask_only

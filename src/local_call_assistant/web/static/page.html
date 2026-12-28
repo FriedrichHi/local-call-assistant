@@ -288,8 +288,19 @@
     <h2 id="settings-title">Settings</h2>
     <p id="settings-restart" class="message" role="status"></p>
     <p class="soft">The i next to a setting opens an explanation.</p>
-    <section class="setting" data-setting="call_end">
-      <div class="head"><h3 id="label-call_end">When a call ends</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-call_end" aria-label="More about ending a recording">i</button></div>
+    <section class="setting" data-setting="call_start">
+      <h3>Calls</h3>
+      <div class="head"><strong id="label-call_start">When a call starts</strong><button type="button" class="info" aria-expanded="false" aria-controls="more-call_start" aria-label="More about starting a recording">i</button></div>
+      <div class="more" id="more-call_start" hidden><p>After five seconds on the microphone, a small window asks once. Recording starts only when you say yes. Live help stays off.</p></div>
+      <select id="set-call_start" aria-labelledby="label-call_start">
+        <option value="off">Do nothing</option>
+        <option value="ask">Ask me</option>
+      </select>
+      <p class="default" id="default-call_start"></p>
+      <p class="soft">With Ask me, Call Assistant stays on when you close the page. Open it again and choose Quit to stop it.</p>
+      <label id="startup-option" class="check" hidden><input type="checkbox" id="set-startup"> Start with Windows</label>
+      <p id="watch-failed" role="status" hidden>Call checks stopped. Quit and open Call Assistant again.</p>
+      <div class="head"><strong id="label-call_end">When it ends</strong><button type="button" class="info" aria-expanded="false" aria-controls="more-call_end" aria-label="More about ending a recording">i</button></div>
       <div class="more" id="more-call_end" hidden><p>After both signs disappear for 20 seconds, you have 30 seconds to keep recording. An automatic save keeps just 5 seconds past the last sign. Ask me waits for your answer.</p></div>
       <p id="end-available" class="soft">Windows can show which program uses the microphone or speakers. This check can be wrong. It cannot hear what is said.</p>
       <p id="end-unavailable" class="soft" hidden>Checking which programs use sound is unavailable here.</p>
@@ -300,6 +311,14 @@
       </select>
       <p class="default" id="default-call_end"></p>
       <p class="soft">This also applies after 10 minutes of silence on both sides. A long pause only asks.</p>
+      <div id="call-programs">
+        <h3>Which programs count</h3>
+        <div id="call-first"></div>
+        <details id="call-more"><summary>More programs</summary><div id="call-extra"></div></details>
+        <label for="call-add">Add another program</label>
+        <select id="call-add"></select>
+        <p class="soft">Programs that used the microphone while checks were on. Only the file name you pick is saved.</p>
+      </div>
     </section>
     <section class="setting" data-setting="transcription">
       <div class="head"><h3 id="label-transcription">Transcripts</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-transcription" aria-label="More about transcripts">i</button></div>

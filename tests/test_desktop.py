@@ -561,8 +561,9 @@ def test_only_the_windows_of_the_browser_with_this_profile_are_the_page(
         def IsWindowVisible(self, handle: int) -> bool:  # noqa: N802
             return windows[handle][2]
 
-        def GetWindowTextLengthW(self, handle: int) -> int:  # noqa: N802
-            return len(windows[handle][3])
+        def GetWindowLongW(self, handle, index: int) -> int:  # noqa: N802
+            assert index == -16
+            return 0 if handle.value == 5 else 0x00C00000
 
         def EnumWindows(self, look_at, _: int) -> None:  # noqa: N802
             for handle in (1, 2, 3, 4, 5):

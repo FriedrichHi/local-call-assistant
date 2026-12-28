@@ -4,6 +4,11 @@ There are no releases yet.
 
 ## Unreleased (0.2.0, now as beta 3)
 
+- **Settings → Calls** on Windows can ask when a call starts. This is off
+  by default. Pick which programs count and give each its own choices.
+  Either consent answer starts recording. Unlisted programs alone can
+  prompt a question at the end but cannot stop a recording. The installed
+  program can also start with Windows for your account.
 - **When a call ends** (experimental). Windows checks microphone and playback
   use during recording. By default a warning gives you 30 seconds before an
   automatic save. Long silences get a two-minute warning. Settings can make

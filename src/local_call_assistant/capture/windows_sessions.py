@@ -129,7 +129,7 @@ def _active(enumerator: c_void_p, flow: int) -> tuple[set[int], int]:
     return active, count.value
 
 
-def snapshot() -> tuple[dict[int, tuple[int, str]], set[int], set[int], tuple[int, int]]:
+def snapshot(*, playback: bool = True) -> tuple[dict[int, tuple[int, str]], set[int], set[int], tuple[int, int]]:
     if ole.CoInitializeEx(None, 0) < 0:
         raise OSError
     with ExitStack() as stack:
@@ -140,5 +140,75 @@ def snapshot() -> tuple[dict[int, tuple[int, str]], set[int], set[int], tuple[in
             raise OSError
         stack.callback(_call, enumerator, 2)
         mic, inputs = _active(enumerator, CAPTURE)
-        playing, outputs = _active(enumerator, RENDER)
+        playing, outputs = _active(enumerator, RENDER) if playback else (set(), 0)
         return _processes(), mic, playing, (inputs, outputs)
+
+
+def product(pid: int, file: str) -> str:
+    """Optional ProductName resource of a microphone owner. Never execute the file."""
+    path = ctypes.create_unicode_buffer(32768)
+    length = win.DWORD(len(path))
+    handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    try:
+        if not kernel.QueryFullProcessImageNameW(win.HANDLE(handle), 0, path, byref(length)):
+            return ""
+    finally:
+        kernel.CloseHandle(win.HANDLE(handle))
+    if path.value[1:3] != ":\\" or path.value.split("\\")[-1].casefold() != file:
+        return ""
+    version = ctypes.WinDLL("version")
+    size = version.GetFileVersionInfoSizeW(path, None)
+    if not 0 < size <= 1024 * 1024:
+        return ""
+    data = ctypes.create_string_buffer(size)
+    if not version.GetFileVersionInfoW(path, 0, size, data):
+        return ""
+    ptr = c_void_p()
+    if not version.VerQueryValueW(data, r"\VarFileInfo\Translation", byref(ptr), byref(length)) or length.value < 4:
+        return ""
+    lang, code = (win.WORD * 2).from_address(ptr.value)
+    key = rf"\StringFileInfo\{lang:04x}{code:04x}\ProductName"
+    if version.VerQueryValueW(data, key, byref(ptr), byref(length)) and 0 < length.value <= 256:
+        return ctypes.wstring_at(ptr, length.value).rstrip("\0")
+    return ""
+
+
+def found_programs() -> set[str]:
+    """On opening local Settings only. Check known locations, never walk a disk."""
+    import os
+    import winreg
+    from pathlib import Path
+    from local_call_assistant.call_programs import PROGRAMS
+
+    try:
+        found = {name.casefold() for _, name in _processes().values()}
+    except OSError:
+        found = set()
+    for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "APPDATA"):
+        base = os.environ.get(variable)
+        if not base:
+            continue
+        for program in PROGRAMS:
+            for place in program.places:
+                directory = Path(base) / place
+                for file in program.files:
+                    try:
+                        if ((directory / file).is_file() or program.name in ("Slack", "Discord", "WhatsApp")
+                                and (directory / "Update.exe").is_file()):
+                            found.add(file)
+                    except OSError:
+                        continue
+    packages = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, packages) as key:
+            for index in range(winreg.QueryInfoKey(key)[0]):
+                name = winreg.EnumKey(key, index).casefold()
+                if name.startswith("msteams_"):
+                    found.add("ms-teams.exe")
+                elif name.startswith("5319275a.whatsappdesktop_"):
+                    found.add("whatsapp.root.exe")
+    except OSError:
+        pass  # package inventory isn't always accessible
+    return found

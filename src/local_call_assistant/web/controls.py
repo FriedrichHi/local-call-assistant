@@ -25,10 +25,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from local_call_assistant import settings, version
+from local_call_assistant import call_programs, settings, version
 from local_call_assistant.config import LIVE_HELP_RULE_FILE, Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
-from local_call_assistant.desktop import download, first_start, folder_picker, shortcuts, updates
+from local_call_assistant.desktop import call_background, download, first_start, folder_picker, shortcuts, updates
 from local_call_assistant.integrations import claude_cli
 from local_call_assistant.live_help import checks, list_file, sources
 from local_call_assistant.web.auth import Gate
@@ -368,7 +368,15 @@ class Controls:
     # ----- settings --------------------------------------------------------------
     def settings(self) -> dict[str, Any]:
         now = self._settings_now()
+        calls = self.service.calls
+        found = set()
+        if os.name == "nt":
+            from local_call_assistant.capture.windows_sessions import found_programs
+            found = found_programs()
         return {**settings.describe(now), "shortcuts": shortcuts.state(),
+                "programs": call_programs.rows(now.programs, calls.seen.copy() if calls else {}, found),
+                "watch_failed": bool(calls and (calls.window_failed or calls.watcher and calls.watcher.failed)),
+                "startup": call_background.enabled(),
                 "claude": self._choices(now), "download": self.download.state(),
                 "speech": self.speech.state(),
                 "needs_restart": self._runs_on_older(now),
@@ -398,7 +406,7 @@ class Controls:
         """Whether the file says something the running program does not know yet, such
         as who writes the summaries: the page then names one and the work uses another."""
         running = self.service.config
-        if running.claude.command != now.claude.command:
+        if running.programs != now.programs or running.claude.command != now.claude.command:
             return True
         if (running.live, running.live_help) != (now.live, now.live_help):
             return True  # also what only the file can change, such as the list of clients
@@ -419,7 +427,7 @@ class Controls:
     def save_settings(self, body: dict[str, Any]) -> dict[str, Any]:
         values, anyway = body.get("values"), body.get("anyway", False)
         if (not isinstance(values, dict) or not isinstance(anyway, bool)
-                or set(body) - {"values", "anyway", "program"}):
+                or set(body) - {"values", "anyway", "program", "programs", "startup"}):
             raise RequestError("the request is malformed")
         with self._lock:  # one save at a time, and nothing starts between check and end
             try:
@@ -427,6 +435,15 @@ class Controls:
                 # made in an editor meanwhile can be taken back here too.
                 now = self._settings_now()
                 changes = settings.changes_from(values, now)
+                if "programs" in body:
+                    calls = self.service.calls
+                    try:
+                        lines = call_programs.changes(now.programs, body["programs"],
+                                                      calls.seen.copy() if calls else {})
+                        if call_programs.parse(lines) != now.programs:
+                            changes.append(settings.Change("recording", "programs", lines))
+                    except ValueError:
+                        raise settings.SettingsError("Choose a program from the list.") from None
                 speech = self.speech.state()
                 if not now.homeserver.enabled:
                     for change in changes:
@@ -441,15 +458,17 @@ class Controls:
                 # Whether a new start is needed is a question of its own: the program
                 # runs with the settings it started with, and the file may say something
                 # else by now, with nothing left to write.
-                if not changes and not self._runs_on_older(now):
-                    return {"restart": None}
-                if self.desktop or self.busy() == RECORDING:
+                restart = bool(changes) or self._runs_on_older(now)
+                if restart and (self.desktop or self.busy() == RECORDING):
                     self._may_interrupt(
                         anyway, "A recording is running. Stop and save it first, then change "
                         "the settings.", "A transcript or summary is being written. Saving "
                         f"starts the program again, and {CUT_OFF}.")
-                if changes:
-                    settings.save(self.service.config.runtime_root, changes)
+                with _startup_change(body):
+                    if not restart:
+                        return {"restart": None}
+                    if changes:
+                        settings.save(self.service.config.runtime_root, changes)
             except settings.SettingsError as error:
                 raise RequestError(str(error), 409) from None
             if not self.desktop:
@@ -638,6 +657,33 @@ def _flag(body: dict[str, Any], name: str) -> bool:
     if not isinstance(value, bool):
         raise RequestError("the request is malformed")
     return value
+
+
+@contextmanager
+def _startup_change(body: dict[str, Any]) -> Iterator[None]:
+    """A refused settings file must not leave a new startup entry behind."""
+    if "startup" not in body:
+        yield
+        return
+    before = call_background.enabled()
+    wanted = body["startup"]
+    if before is None or type(wanted) is not bool:
+        raise settings.SettingsError("Start with Windows needs the installed program.")
+    if wanted is before:
+        yield
+        return
+    try:
+        call_background.change(wanted)
+    except (ValueError, OSError):
+        raise settings.SettingsError("Could not change Start with Windows.") from None
+    try:
+        yield
+    except Exception:
+        try:
+            call_background.change(before)
+        except (ValueError, OSError):
+            raise settings.SettingsError("Save failed. Check Start with Windows again.") from None
+        raise
 
 
 def _answer(handler: Handler, act: Callable[[], dict[str, Any] | None]) -> None:
