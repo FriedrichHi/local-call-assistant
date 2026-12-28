@@ -125,6 +125,8 @@ foreach ($name in 'panel.png', 'small.png') {
 if (Get-ChildItem -LiteralPath $stage -Recurse -Directory -Filter '__pycache__') { throw 'Python wrote next to the code that goes into the installer.' }
 
 $versions = Get-Versions
+$converted = & (Join-Path $stage 'python\python.exe') -B -c 'from local_call_assistant.desktop.update_manifest import windows; from local_call_assistant.version import VERSION; print(windows(VERSION))'
+if ($LASTEXITCODE -ne 0 -or $converted -ne $versions.Windows) { throw 'The program and Windows versions disagree.' }
 if ($versions.Plain -notmatch '^[0-9a-z.+-]{1,40}$') { throw "The version $($versions.Plain) has signs the installer does not take for a version." }
 # Every file with its checksum, and the number of those lines at the end, so that a
 # list that was cut off does not pass. The installer checks each file after copying,
@@ -179,6 +181,21 @@ if ($WithFailingVariant) {
     # And one that fails at the end and then does not put the version from before back.
     & $Compiler @later '/DVariant=LosesTheNameAtTheEnd' '/DManifest=files-wrong.txt' '/DLosesTheNameAtTheEnd=1' "/O$failing" $script
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with $LASTEXITCODE for the variant that loses the name at the end." }
+
+    # A normal higher build, including the version seen by the new running program.
+    $nextStage = Join-Path $Work 'higher-stage'
+    Copy-Item -LiteralPath $stageRoot -Destination $nextStage -Recurse
+    $nextProgram = Join-Path $nextStage 'program'
+    $module = Join-Path $nextProgram 'app\local_call_assistant\version.py'
+    $code = [IO.File]::ReadAllText($module).Replace(('VERSION = "{0}"' -f $versions.Plain), 'VERSION = "9.9.9"')
+    [IO.File]::WriteAllText($module, $code)
+    $nextHash = (Get-FileHash -LiteralPath $module -Algorithm SHA256).Hash.ToLowerInvariant()
+    $nextList = $whole -replace '(?m)^[0-9a-f]{64} app\\local_call_assistant\\version\.py', "$nextHash app\local_call_assistant\version.py"
+    if ($nextList -eq $whole) { throw 'The trial version did not change.' }
+    foreach ($place in $nextStage, $nextProgram) { [IO.File]::WriteAllText((Join-Path $place 'files.txt'), $nextList, $Ascii) }
+    $higher = @($later | Where-Object { $_ -notmatch '^/D(Stage|WindowsVersion)=' }) + "/DStage=$nextStage" + '/DWindowsVersion=9.9.9.100'
+    & $Compiler @higher "/O$failing" $script
+    if ($LASTEXITCODE -ne 0) { throw 'The higher build failed.' }
 }
 
 # SIGNING: when there is a certificate, sign the installer here, before its checksum is

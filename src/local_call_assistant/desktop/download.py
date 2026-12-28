@@ -58,7 +58,7 @@ class Download:
                 child = subprocess.Popen(
                     self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
-        except (OSError, RuntimeError, subprocess.SubprocessError):
+        except Exception:  # noqa: BLE001 - whatever it was, the place must be free again
             problem = "Could not start the download. Check disk space and try again."
         with self._lock:
             self._launching = False

@@ -46,7 +46,7 @@ def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tup
 
 
 def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
-    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 16
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 18
     page.server.controls = Controls(page.server, page.service, page.server.gate)
     host = PUBLIC.removeprefix("https://")
     _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
@@ -54,7 +54,7 @@ def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page
     elsewhere = headers["set-cookie"].split(";")[0]
     for route in CONTROL_ROUTES:
         path = _example(route).replace("check|trial|notice", "check")
-        path = path.replace("controls.js|controls.css|setup.js|setup.css", "setup.js")
+        path = path.replace("controls.js|controls.css|setup.js|setup.css|updates.js", "setup.js")
         assert not route.public
         assert page.call(route.method, path, host="evil.example")[0] == 421
         assert page.call(route.method, path, cookie="x=y")[0] == 401
@@ -65,7 +65,7 @@ def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page
         status = page.call(route.method, path, host=host, origin=PUBLIC, cookie=elsewhere)[0]
         assert status == (403 if route.local else 200), path
     assert [r.pattern.pattern for r in CONTROL_ROUTES if not r.local] == [
-        r"/static/(controls\.js|controls\.css|setup\.js|setup\.css)"]
+        r"/static/(controls\.js|controls\.css|setup\.js|setup\.css|updates\.js)"]
     assert page.server.controls.outcome is None
 
 

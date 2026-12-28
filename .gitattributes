@@ -1,3 +1,6 @@
 # Windows runs .cmd files reliably only with its own line ends.
 *.cmd text eol=crlf
 *.ico binary
+# The signed package hashes and reviewed workflow use Git's exact bytes.
+launcher/windows/requirements*.txt text eol=lf
+.github/workflows/release.yml text eol=lf

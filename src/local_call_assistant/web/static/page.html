@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/controls.css">
 <link rel="stylesheet" href="/static/setup.css">
 <script src="/static/controls.js" defer></script>
+<script src="/static/updates.js" defer></script>
 <script src="/static/setup.js" defer></script>
 <script src="/static/page.js" defer></script>
 </head>
@@ -21,6 +22,27 @@
   <button id="app-quit" class="quiet" hidden>Quit</button>
 </header>
 <p id="app-notice" class="banner notice" role="status" hidden></p>
+<section id="update-line" aria-label="Program updates" hidden>
+  <div id="update-question"></div>
+  <p id="update-outcome" role="status"></p>
+  <div id="update-offer" hidden>
+    <strong id="update-version"></strong>
+    <div id="update-changes"></div>
+    <p id="update-size" class="soft"></p>
+    <progress id="update-progress" aria-label="Getting the update" hidden></progress>
+    <p id="update-pause" hidden>Install and restart. You cannot record for about a minute.</p>
+    <div id="update-parts" hidden>
+      <p id="update-warning"></p>
+      <label class="check"><input type="checkbox" id="update-wait"> I don't need to record right now</label>
+    </div>
+    <button id="update-get">Get the update</button>
+    <button id="update-cancel" hidden>Cancel</button>
+    <button id="update-install" hidden>Install and restart</button>
+    <button id="update-later" class="quiet">Later</button>
+  </div>
+  <p id="update-message" role="status"></p>
+  <a id="update-page" target="_blank" rel="noopener noreferrer">Release page</a>
+</section>
 <div id="setup-note" class="note" hidden><p>Recording and transcripts are not set up yet.<span class="waits"> End the package for the call first, then set them up.</span></p><button type="button" id="setup-now">Set up now</button></div>
 <section id="recording" class="recording" aria-label="Recording in progress" hidden>
   <p class="now"><span class="dot" aria-hidden="true"></span> <strong id="rec-state">Recording</strong> <span id="rec-clock">00:00</span></p>
@@ -110,6 +132,8 @@
 <main id="first-start" class="setup" aria-labelledby="setup-title" hidden>
   <ol class="stages" id="setup-stages" aria-label="Setup"></ol>
   <h1 id="setup-title" tabindex="-1"></h1>
+  <div role="status" id="setup-update-result"></div>
+  <a id="setup-release" target="_blank" rel="noopener noreferrer" hidden>Release page</a>
   <div id="setup-body"></div>
 </main>
 
@@ -146,7 +170,9 @@
     <p><strong>Cloud storage</strong> Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw.</p>
     <p><strong>Signed-in devices</strong> Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete.</p>
     <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download the name model when you ask. A summary after a call or its preview can also download it. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
-    <p><strong>Windows setup and updates</strong> Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP.</p>
+    <p><strong>Windows setup and updates</strong> Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates from the source folder contact the configured Git remote or GitHub for the project page and ZIP.</p>
+    <p>GitHub: if you allow the daily look for new versions, or press Check for updates, the program asks GitHub for the newest version's description. Get the update downloads the installer from there. GitHub sees your internet address. Nothing from your calls and no number of yours is sent.</p>
+    <p>The installer still lacks Authenticode. It is separate from the update signature. Even with it, Windows may show a warning.</p>
     <p><strong>Microsoft</strong> The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too.</p>
     <p><strong>Optional scripts</strong> Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models.</p>
   </details>
@@ -341,7 +367,19 @@
       <button type="button" id="settings-open-file">Open the settings file</button>
     </details>
     <p id="settings-closing" class="soft"></p>
-    <p id="settings-version" class="soft"></p>
+    <section class="setting">
+      <h3>Version and updates</h3>
+      <p id="settings-version" class="soft"></p>
+      <p id="update-source" hidden>From the source folder, use launcher/windows/Update-CallAssistant.ps1 or update your copy with git.</p>
+      <div id="update-settings" hidden>
+        <p id="update-last" role="status"></p>
+        <button type="button" id="update-check">Check for updates</button>
+        <label class="check"><input id="update-daily" type="checkbox"> Look for new versions once a day</label>
+        <p class="soft">GitHub sees your internet address. Nothing from your calls is sent. Changes here take effect right away.</p>
+        <p id="update-info" role="status"></p>
+      </div>
+      <a id="settings-release" target="_blank" rel="noopener noreferrer">Release page</a>
+    </section>
   </form>
   <div class="stay">
     <p id="settings-message" class="message" role="status"></p>

@@ -172,3 +172,27 @@ To pin newer packages, compile `requirements.txt` again with
 `uv pip compile --generate-hashes --python-version 3.14 --python-platform x86_64-pc-windows-msvc`
 from the `transcription`, `recording` and `summaries` extras, and `requirements-gpu.txt` from
 the `gpu` extra, then update the sizes in `Parts.psd1`.
+
+## Updates after using the Windows installer
+
+Open **Settings**, then **Version and updates**. You can check once or allow a
+daily check. Without your yes the program does neither. GitHub sees your internet
+address. A check can miss a release that GitHub does not show. The time of the
+last check is in Settings.
+
+**Get the update** downloads the installer. Starting a recording stops the
+download. **Later** hides that version until you check by hand. **Install and
+restart** gives the program about a minute to close and reopen. When new speech
+parts are needed, the program asks to download them when it opens. You cannot
+record until setup finishes. The download stays under
+`%LOCALAPPDATA%\LocalCallAssistant-Updates`, outside the program and recordings.
+
+If the program does not open, start the installer again. Recordings and settings
+are kept elsewhere. You can get the installer from the
+[release page](https://github.com/FriedrichHi/local-call-assistant/releases/latest).
+The program checks a signed description before it installs an update.
+Authenticode is separate and still missing. Windows may show a warning even
+with Authenticode.
+
+A copy started from the source folder has no built-in checks. Use
+`launcher/windows/Update-CallAssistant.ps1` or update your checkout with Git.

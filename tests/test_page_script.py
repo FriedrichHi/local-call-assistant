@@ -12,7 +12,7 @@ TIMEOUT_SECONDS = 60
 
 
 @pytest.mark.skipif(NODE is None and not os.environ.get("CI"), reason="Node is not installed")
-@pytest.mark.parametrize("name", ["page-privacy.cjs", "settings-window.cjs"])
+@pytest.mark.parametrize("name", ["page-privacy.cjs", "settings-window.cjs", "updates-window.cjs"])
 def test_the_page_script(name: str) -> None:
     assert NODE, "these tests need Node on GitHub"
     script = Path(__file__).with_name(name)

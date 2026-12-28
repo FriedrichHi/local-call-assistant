@@ -273,8 +273,10 @@
         el("dt", { text: "Speech and recording parts" }), el("dd", { class: "path", text: state.where.parts }),
         el("dt", { text: "Speech model" }), el("dd", {}, el("span", { class: "path", text: state.where.models }), " Other programs that use such models share this folder."),
         el("dt", { text: "Your recordings and settings" }), el("dd", {}, el("span", { class: "path", text: state.where.recordings }), " Recordings are not touched. A settings file is only made if there is none yet.")),
+      el("div", { id: "setup-updates" }),
       actions(button("Back", choices), button(total ? "Download and set up (" + size(total) + ")" : "Set up", begin, true)),
       where());
+    window.showUpdateQuestion?.();
   }
 
   // ----- 4: progress ---------------------------------------------------------------------------------
