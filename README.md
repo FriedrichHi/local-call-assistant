@@ -38,6 +38,11 @@ here has been proven on many real ones.
 | Draft notes in an [Obsidian](https://obsidian.md) folder | works, off by default |
 | macOS | never tested; there is no recorder for it |
 
+Windows can [stop and save when a call seems over](docs/recording.md#when-a-call-ends).
+This is experimental and on by default. It can miss the end or stop too soon.
+Use **Keep recording** during the warning, or choose **Ask me** or **Do nothing**
+in **Settings → When a call ends**.
+
 Before your first call, open **Settings**, then **Live help**. Use **Clients and sources**
 to [make a list](docs/live-help-rule.md) of folders and Plane projects. Review what each
 call can use before you save. Saving leaves the live help switch alone. Press **Check live help**

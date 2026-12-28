@@ -176,7 +176,7 @@ def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
         return
     service.recorder = Recorder(service.spool, backend, service.recording_saved, show_page,
                                 live=_live_factory(service.config),
-                                on_ended=service.recording_ended)
+                                on_ended=service.recording_ended, call_end=service.config.call_end)
 
 
 def _live_factory(config: Config) -> Callable[[], object] | None:

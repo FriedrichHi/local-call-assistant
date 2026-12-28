@@ -89,7 +89,7 @@
   const fields = {
     transcription: "set-transcription", model: "set-model", language: "set-language",
     device: "set-device", live: "set-live", summaries: "set-summaries",
-    live_help: "set-live_help", inbox: "set-inbox",
+    call_end: "set-call_end", live_help: "set-live_help", inbox: "set-inbox",
   };
   /** The only settings the first start chooses (desktop/first_start.py, chosen). */
   const FROM_SETUP = ["transcription", "model"];
@@ -140,8 +140,11 @@
     }
     language.value = values.language;
     byId("set-device").value = values.device;
+    byId("set-call_end").value = values.call_end;
+    byId("end-available").hidden = !data.session_watch;
+    byId("end-unavailable").hidden = Boolean(data.session_watch);
     // A list names its default itself, so nothing at its side has to.
-    for (const name of ["language", "device"]) {
+    for (const name of ["language", "device", "call_end"]) {
       for (const option of byId(fields[name]).options) {
         option.dataset.label = option.dataset.label || option.text;
         option.text = option.dataset.label + (data.defaults && option.value === data.defaults[name] ? " (default)" : "");
@@ -667,6 +670,10 @@
 
   byId("app-quit").addEventListener("click", () => { quit(); });
   byId("app-settings").addEventListener("click", () => { openSettings(); });
+  byId("end-settings").addEventListener("click", async () => {
+    await openSettings();
+    if (byId("settings").open) byId("set-call_end").focus();
+  });
   byId("stored-only-settings").addEventListener("click", () => { openSettings(); });
   byId("settings-form").addEventListener("submit", (event) => { event.preventDefault(); save(); });
   byId("settings-cancel").addEventListener("click", () => byId("settings").close());

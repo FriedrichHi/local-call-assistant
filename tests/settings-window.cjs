@@ -8,9 +8,9 @@ const source = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant
 const html = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/page.html"), "utf8");
 
 const FILE = {
-  values: { transcription: true, model: "small", language: "", device: "auto", live: false,
+  values: { call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, inbox: "" },
-  defaults: { transcription: false, model: "small", language: "", device: "auto", live: false,
+  defaults: { call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, inbox: "" },
   models: [{ name: "small", megabytes: 464, about: "good", here: true }],
   live_model: { name: "small", megabytes: 464, here: true },
@@ -45,7 +45,7 @@ async function openWindow(change = {}, desktop = false) {
   const elements = new Map();
   const find = (id) => {
     if (!elements.has(id)) {
-      const select = ["set-model", "set-language", "set-device", "claude-choice"].includes(id);
+      const select = ["set-model", "set-language", "set-device", "set-call_end", "claude-choice"].includes(id);
       const box = /^set-(transcription|live|summaries|live_help|icon-.*)$/.test(id);
       elements.set(id, Object.assign(made(select ? "SELECT" : "INPUT"), { type: box ? "checkbox" : "" }));
     }
@@ -373,4 +373,17 @@ test("setup keeps one radio group, separates installed models and counts no down
       assert.doesNotMatch(words(), /75 MB/);
     } else assert.match(words(), /75 MB/);
   }
+});
+
+test("the call end choice is saved on its own and the setting link opens it", async () => {
+  const page = await openWindow();
+  page.find("settings").close();
+  page.find("end-settings").fire("click");
+  await page.settle();
+  assert.ok(page.find("settings").open);
+  assert.equal(page.find("set-call_end").value, "auto");
+  assert.ok(!page.find("end-unavailable").hidden);
+  page.pick("call_end", "ask");
+  await page.save();
+  assert.deepEqual(page.sent, [{call_end: "ask"}]);
 });

@@ -430,7 +430,7 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     shown = page.json("GET", "/api/app/settings")
     assert shown["values"] == {"transcription": True, "model": "small", "language": "",
                                "device": "auto", "live": False, "summaries": False,
-                               "live_help": False, "inbox": ""}
+                               "live_help": False, "inbox": "", "call_end": "auto"}
     assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 9
     assert page.json("POST", "/api/app/settings", {"values": shown["values"]}) == {"restart": None}
     assert made.outcome is None and not (page.root / "config.toml").exists()

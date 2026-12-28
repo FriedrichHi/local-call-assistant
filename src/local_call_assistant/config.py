@@ -115,6 +115,9 @@ class ObsidianConfig:
     inbox: Path | None = None
 
 
+CALL_END_MODES = ("auto", "ask", "off")
+
+
 @dataclass(frozen=True)
 class Config:
     runtime_root: Path
@@ -128,6 +131,7 @@ class Config:
     page: PageConfig = field(default_factory=PageConfig)
     live: LiveConfig = field(default_factory=LiveConfig)
     live_help: LiveHelpConfig = field(default_factory=LiveHelpConfig)
+    call_end: str = "auto"
 
     @property
     def audio_destination(self) -> str:
@@ -361,6 +365,9 @@ def load_config(runtime_root: Path | None = None) -> Config:
 
 
 def _from_dict(root: Path, data: dict[str, Any]) -> Config:
+    recording = data.get("recording", {})
+    if not isinstance(recording, dict) or recording.get("call_end", Config.call_end) not in CALL_END_MODES:
+        raise ValueError("[recording] call_end must be auto, ask or off")
     obsidian = data.get("obsidian", {})
     inbox = obsidian.get("inbox")
     max_attempts = int(data.get("max_attempts", 3))
@@ -375,6 +382,7 @@ def _from_dict(root: Path, data: dict[str, Any]) -> Config:
     homeserver = _homeserver_from(data.get("homeserver", {}), transcription)
     return Config(
         runtime_root=root,
+        call_end=recording.get("call_end", Config.call_end),
         max_attempts=max_attempts,
         ingest_min_age_seconds=float(data.get("ingest_min_age_seconds", 60.0)),
         transcription=transcription,

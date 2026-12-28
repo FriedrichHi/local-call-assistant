@@ -53,7 +53,7 @@ class Stream:
 
 
 class Call:
-    def __init__(self, root):
+    def __init__(self, root, **options):
         self.now = 10.0
         self.live = []
         self.saved = []
@@ -61,7 +61,7 @@ class Call:
         self.release = threading.Event()
         self.spool = RecordingSpool(root)
         self.rec = recorder.Recorder(self.spool, self, self.saved.append, lambda: None,
-                                     clock=lambda: self.now,
+                                     clock=lambda: self.now, **options,
                                      live=lambda: SimpleNamespace(start=lambda: None, close=lambda: None,
                                                                   feed=self.live.append, snapshot=dict))
         self.page = self.rec.visible()
@@ -252,8 +252,12 @@ def test_both_lost_wait_one_minute(call, recover):
         call.streams["green"].send(MIC, 8000)
         assert call.finish()[-1, 0] == 8000
     else:
+        # At second 60 the writer must decide to stop without another tick
+        # of the device clock. Allow the same save time as Recorder.stop().
+        writer = call.rec._thread
         call.now += 1
-        until(lambda: call.saved)
+        writer.join(recorder.STOP_WAIT_SECONDS)
+        assert not writer.is_alive()
         assert call.saved == [call.job] and "Both sound devices" in call.rec.status()["message"]
 
 

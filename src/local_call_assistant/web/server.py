@@ -399,6 +399,14 @@ class Handler(BaseHTTPRequestHandler):
         self.server.service.resume_recording(_text(self._body(), "job_id"))
         self._json({})
 
+    def post_notice(self) -> None:
+        body = self._body()
+        if set(body) != {"job_id", "token", "choice"}:
+            raise RequestError("The request is malformed.")
+        self.server.service.answer_notice(_text(body, "job_id"), _text(body, "token"),
+                                          _text(body, "choice"))
+        self._json({})
+
     def post_stop(self) -> None:
         self.server.service.stop_recording(_text(self._body(), "job_id"))
         self._json({})
@@ -643,6 +651,7 @@ ROUTES = (
     _route("POST", "/api/recorder/change", Handler.post_change_device, local=True),
     _route("POST", "/api/recorder/pause", Handler.post_pause, local=True),
     _route("POST", "/api/recorder/resume", Handler.post_resume, local=True),
+    _route("POST", "/api/recorder/notice", Handler.post_notice, local=True),
     _route("POST", "/api/recorder/stop", Handler.post_stop, local=True),
     _route("POST", "/api/recorder/live-help", Handler.post_live_help_choice, local=True),
     # The package holds the user's own pages and a client's: only on the computer itself.

@@ -76,6 +76,14 @@
         <button id="rec-stop" type="button" class="primary">Stop and save</button>
       </div>
     </div>
+    <div id="end-notice" hidden>
+      <span id="end-reason" role="alert"></span>
+      <span id="end-time" role="timer"></span>
+      <div class="bar-actions">
+        <button type="button" class="primary" id="end-keep">Keep recording</button>
+        <button type="button" id="end-stop">Stop now</button>
+      </div>
+    </div>
     <div id="rec-trouble" hidden>
       <span id="rec-warning" role="alert"></span>
       <span id="rec-countdown" role="timer"></span>
@@ -227,6 +235,11 @@
   </section>
 
   <form id="record" class="card" hidden>
+    <div id="end-saved" hidden>
+      <p class="message" role="status" id="end-message"></p>
+      <button type="button" id="record-again">Record again</button>
+      <button type="button" class="link" id="end-settings">When a call ends</button>
+    </div>
     <h2>Record a call on this computer</h2>
     <p id="help-warning" class="soft" hidden>Live help needs attention. <button class="link" id="help-before" type="button">Check live help</button></p>
     <div id="record-consent"></div>
@@ -275,6 +288,19 @@
     <h2 id="settings-title">Settings</h2>
     <p id="settings-restart" class="message" role="status"></p>
     <p class="soft">The i next to a setting opens an explanation.</p>
+    <section class="setting" data-setting="call_end">
+      <div class="head"><h3 id="label-call_end">When a call ends</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-call_end" aria-label="More about ending a recording">i</button></div>
+      <div class="more" id="more-call_end" hidden><p>After both signs disappear for 20 seconds, you have 30 seconds to keep recording. An automatic save keeps just 5 seconds past the last sign. Ask me waits for your answer.</p></div>
+      <p id="end-available" class="soft">Windows can show which program uses the microphone or speakers. This check can be wrong. It cannot hear what is said.</p>
+      <p id="end-unavailable" class="soft" hidden>Checking which programs use sound is unavailable here.</p>
+      <select id="set-call_end" aria-labelledby="label-call_end">
+        <option value="auto">Stop and save by itself</option>
+        <option value="ask">Ask me</option>
+        <option value="off">Do nothing</option>
+      </select>
+      <p class="default" id="default-call_end"></p>
+      <p class="soft">This also applies after 10 minutes of silence on both sides. A long pause only asks.</p>
+    </section>
     <section class="setting" data-setting="transcription">
       <div class="head"><h3 id="label-transcription">Transcripts</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-transcription" aria-label="More about transcripts">i</button></div>
       <p class="soft">Turns every recording you confirmed into text.</p>

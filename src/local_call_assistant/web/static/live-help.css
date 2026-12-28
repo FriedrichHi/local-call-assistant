@@ -68,6 +68,9 @@ body:has(#recording:not([hidden])) > :is(header, main, #setup-note, #offline, #a
 .meters label { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
 .meters meter { width: 3.5rem; }
 #rec-trouble { margin-top: .35rem; font-size: .9rem; color: var(--bad); max-height: 22dvh; overflow: auto; }
+#end-notice { margin-top: .45rem; border-left: .25rem solid var(--wait); padding-left: .65rem; }
+#end-notice .bar-actions { margin-top: .35rem; }
+#end-time { font-variant-numeric: tabular-nums; }
 #rec-action { margin-left: .35rem; }
 .levels { order: -3; align-items: start; gap: .75rem; padding-block: .4rem; }
 .sound-side { flex: 1 1 16rem; min-width: 0; font-size: .9rem; }

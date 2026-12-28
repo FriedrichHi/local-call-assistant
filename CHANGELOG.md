@@ -2,8 +2,15 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0, now as beta 2)
+## Unreleased (0.2.0, now as beta 3)
 
+- **When a call ends** (experimental). Windows checks microphone and playback
+  use during recording. By default a warning gives you 30 seconds before an
+  automatic save. Long silences get a two-minute warning. Settings can make
+  it ask or do nothing instead. A browser can open a call app and still
+  count separately. If a possible helper is active, or playback continues
+  for three minutes without the microphone, the page asks without a countdown.
+  An automatic save shows how many seconds were left out.
 - **Type a question to Ask** and press Enter. Choose the last 90 seconds, the last 10
   minutes or the whole call. If a call is too long, Ask takes the newest part and what
   fits your question. Each answer shows what was sent, and you can ask about it further.
@@ -21,7 +28,7 @@ There are no releases yet.
   paused. Both names appear before you start. This browser remembers devices
   you chose and used. If both devices stop, you have a minute to choose another
   before the recorder stops and saves.
-- Settings shows the version. The installer calls this one 0.2.0b2, and an older installer
+- Settings shows the version. The installer calls this one 0.2.0b3, and an older installer
   does not replace it: to go back, remove it first. Recordings, transcripts and settings stay;
   the speech parts are downloaded again.
 - Check live help before a call in Settings. The check runs here. Trying Claude with
