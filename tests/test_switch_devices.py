@@ -383,6 +383,11 @@ def test_opening_and_sending_each_have_their_own_time(call, opens_after, sends_a
     devices = call.rec._running.devices
     with call.rec._lock:
         devices.pending[MIC] = source
+        if failure != "too long":  # past the ten seconds, and nothing sent yet
+            first, source.first = source.first, None
+            devices.check(10.05)
+            assert devices.pending[MIC] is source
+            source.first = first
         devices.check(opens_after + 0.05 if failure == "too long" else opens_after + sends_after)
     assert (failure or "") in call.device()["failure"]
     assert call.device()["id"] == ("left" if failure else "x")

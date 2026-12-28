@@ -33,12 +33,12 @@ class Source:
     def opened_late(self, now: float) -> bool:
         return (now if self.opened_at is None else self.opened_at) - self.started >= OPEN_SECONDS
 
-    def missed_samples(self, now: float) -> bool:
+    def missed_samples(self, now: float, first: float | None) -> bool:
         if self.opened_at is None:
             return False
-        if self.first is None:
+        if first is None:
             return now - self.opened_at >= SAMPLE_SECONDS
-        return self.first - self.opened_at > SAMPLE_SECONDS
+        return first - self.opened_at > SAMPLE_SECONDS
 
     @property
     def opened(self) -> Capture:
@@ -145,16 +145,16 @@ class Devices:
                 self.lost.add(side)
 
         for side, source in list(self.pending.items()):
-            capture = source.capture
+            capture, first = source.capture, source.first  # read once: sound can arrive meanwhile
             if source.failure:
                 self._cancel(side, source.failure)
             elif source.opened_late(now):
                 self._cancel(side, "The new device took too long to open.")
-            elif capture and side == "microphone" and source.missed_samples(now):
+            elif capture and side == "microphone" and source.missed_samples(now, first):
                 self._cancel(side, "The new microphone sent no sound in 3 seconds.")
             elif capture and side in capture.lost():
                 self._cancel(side, "The new device stopped before it could be used.")
-            elif capture and (side == "computer" or source.first is not None):
+            elif capture and (side == "computer" or first is not None):
                 self._accept(side, source, capture)
 
     def _accept(self, side: str, source: Source, capture: Capture) -> None:
