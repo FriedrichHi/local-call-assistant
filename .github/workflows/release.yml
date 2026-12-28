@@ -1,0 +1,41 @@
+name: Draft Windows release
+# A token that can write drafts could also publish. The maintainer's signature
+# protects installed programs. No signing key belongs on this machine.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.ref_type == 'tag'
+    runs-on: windows-2025
+    timeout-minutes: 65
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the version tag and a working installer
+        shell: pwsh
+        run: |
+          $version = (Select-String '^version = "([^"]+)"' pyproject.toml).Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_NAME -cne "v$version" -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Choose the stable version tag.' }
+          ./packaging/windows/Build-Installer.ps1 -Out dist -Work build/installer -WithFailingVariant
+          ./packaging/windows/Test-Installer.ps1 `
+            -Setup (Get-ChildItem dist/*-Setup.exe).FullName `
+            -FailingSetup (Get-ChildItem build/installer/failing/*-FailsHalfway.exe).FullName `
+            -FailingAtTheEndSetup (Get-ChildItem build/installer/failing/*-FailsAtTheEnd.exe).FullName `
+            -LosesTheNameSetup (Get-ChildItem build/installer/failing/*-LosesTheName.exe).FullName `
+            -LosesTheNameAtTheEndSetup (Get-ChildItem build/installer/failing/*-LosesTheNameAtTheEnd.exe).FullName
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: dist/*-Setup.exe
+      - name: Create a draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*-Setup.exe).FullName --draft --verify-tag --title $env:GITHUB_REF_NAME --generate-notes

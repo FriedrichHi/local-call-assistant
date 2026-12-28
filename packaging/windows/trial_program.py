@@ -19,7 +19,11 @@ gives it a folder of its own. For GitHub's machine; it has no use anywhere else.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
+import json
+import subprocess
+import tempfile
 import math
 import sys
 import threading
@@ -33,7 +37,8 @@ import numpy as np
 from local_call_assistant.capture import Device, OnAudio
 from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, load_config
-from local_call_assistant.desktop import first_start, starter
+from local_call_assistant.desktop import (
+    first_start, starter, update_files, update_manifest, updates)
 from local_call_assistant.web import app
 from local_call_assistant.web.controls import Controls
 from local_call_assistant.web.server import LOOPBACK
@@ -134,6 +139,52 @@ def _bytes_in(folder: Path) -> int:
     return sum(file.stat().st_size for file in folder.rglob("*") if file.is_file())
 
 
+class LocalRelease:
+    """Only this trial can supply an installer from disk instead of GitHub."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.raw = json.dumps(dict(
+            format=1, program=update_manifest.APP_ID, version="9.9.9", windows_version="9.9.9.100",
+            commit="1" * 40, file=path.name, size=path.stat().st_size,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(), changes=["Trial update."],
+            requirements_sha256="1" * 64, gpu_requirements_sha256="2" * 64,
+            parts_megabytes=92, gpu_megabytes=629)).encode()
+        with tempfile.TemporaryDirectory() as work:
+            key, message = Path(work) / "key", Path(work) / "message"
+            message.write_bytes(update_manifest.PREFIX + self.raw)
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True)
+            self.key = subprocess.check_output(
+                ["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"])[-32:]
+            self.signature = subprocess.check_output(
+                ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", message])
+
+    def stream(self, url: str, *args: Any):
+        if url.endswith("/update.json"):
+            yield self.raw
+        elif url.endswith("/update.json.sig"):
+            yield self.signature
+        elif url.endswith("/download/v9.9.9/" + self.path.name):
+            with self.path.open("rb") as source:
+                yield from iter(lambda: source.read(65536), b"")
+        else:
+            raise ValueError
+
+
+def get_update(port: int, cookie: str, manager: updates.Updates) -> dict[str, object]:
+    for action in ("check", "get"):
+        body: dict[str, object] = {"action": action}
+        if action == "get":
+            body["offer"] = manager.ticket
+        starter._post(port, "/api/app/updates", body, cookie)
+        deadline = time.monotonic() + 60
+        while manager.phase and time.monotonic() < deadline:
+            time.sleep(0.1)
+    if not manager.ready:
+        raise RuntimeError("The installer was not ready.")
+    return {"action": "install", "offer": manager.ticket, "wait": False}
+
+
 def record(config: Config, port: int, kept: dict[str, Any], says: Path, only_open: bool,
            told: Told) -> None:
     try:
@@ -142,14 +193,30 @@ def record(config: Config, port: int, kept: dict[str, Any], says: Path, only_ope
         # The page is seen before anything is recorded: its first answer has arrived.
         if not told.seen.wait(SEEN_SECONDS):
             raise TimeoutError(told.failure or "the page was not seen")
+        install = get_update(port, cookie, kept["updates"]) if "updates" in kept else None
         if only_open:
+            if install:
+                starter._post(port, "/api/app/updates", install, cookie)
             says.write_text("open", encoding="ascii")
         else:
             # The answer names the state it was given for, as the page's own answer does.
             sequence = kept["service"].recorder.status()["sequence"]
             starter._post(port, "/api/recorder/start",
                           {"state": "only-me", "summary": False, "sequence": sequence}, cookie)
+            if install:
+                try:
+                    starter._post(port, "/api/app/updates", install, cookie)
+                except starter.Refused as refusal:
+                    if refusal.status != 409 or "recording" not in str(refusal.answer):
+                        raise
+                else:
+                    raise RuntimeError("Install was accepted while recording.")
         while only_open and not told.failure:
+            if install:  # how the handover stands, for the message of the test
+                manager = kept["updates"]
+                says.write_text(f"open, phase '{manager.phase}', message '{manager.message}', "
+                                f"outcome '{manager.outcome}', start {kept.get('start', 'not reached')}",
+                                encoding="utf-8")
             time.sleep(1.0)
         while not told.failure:
             status = kept["service"].recorder.status()
@@ -184,6 +251,28 @@ def main(says: Path, only_open: bool, seconds_to_end: float = 0.0) -> int:
 
 def _run(says: Path, only_open: bool) -> int:
     kept: dict[str, Any] = {}
+    if len(sys.argv) == 5:
+        local = LocalRelease(Path(sys.argv[4]))
+
+        def controls(*args: Any, **kwargs: Any) -> Controls:
+            c = Controls(*args, **kwargs)
+            c.updates = updates.Updates(c, key=local.key, transport=local)
+            kept["updates"] = c.updates
+            return c
+
+        app.Controls = controls
+        launch = update_files.launch
+
+        def launch_and_tell(path: Path) -> Any:
+            try:
+                child = launch(path)
+            except Exception as error:
+                kept["start"] = f"failed: {type(error).__name__}: {error}"
+                raise
+            kept["start"] = "done"
+            return child
+
+        update_files.launch = launch_and_tell
     told = Told()
     add_recorder = app._add_recorder
 
@@ -211,6 +300,25 @@ def _run(says: Path, only_open: bool) -> int:
         starter._remove_own(state)
 
 
+def check_reopened() -> None:
+    config = load_config(None)
+    port = starter.running_port(config)
+    cookie = starter._sign_in(config, port)
+    for path, key, expected in (("/api/app", "version", "9.9.9"),
+                                ("/api/app/updates", "outcome", "Updated to 9.9.9.")):
+        connection = http.client.HTTPConnection(LOOPBACK, port, timeout=STREAM_SECONDS)
+        try:
+            connection.request("GET", path, headers={"Host": f"{LOOPBACK}:{port}", "Cookie": cookie})
+            response = connection.getresponse()
+            if response.status != 200 or json.loads(response.read())[key] != expected:
+                raise RuntimeError("The reopened program did not confirm the update.")
+        finally:
+            connection.close()
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["reopened"]:
+        check_reopened()
+        raise SystemExit(0)
     raise SystemExit(main(Path(sys.argv[1]), sys.argv[2:3] == ["open"],
                           float(sys.argv[3]) if len(sys.argv) > 3 else 0.0))

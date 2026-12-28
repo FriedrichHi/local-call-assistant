@@ -11,6 +11,7 @@ allow. Once the end is decided, no recording and no such work starts any more.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -19,14 +20,14 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from local_call_assistant import settings, version
 from local_call_assistant.config import Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
-from local_call_assistant.desktop import download, first_start, shortcuts
+from local_call_assistant.desktop import download, first_start, shortcuts, updates
 from local_call_assistant.integrations import claude_cli
 from local_call_assistant.live_help import checks
 from local_call_assistant.web.auth import Gate
@@ -88,6 +89,8 @@ class Controls:
         self._lock = threading.RLock()
         self.download = download.name_download()
         self._checking = False
+        self._requests: list[str] = []
+        self.updates = updates.Updates(self)
         self._offered: tuple[tuple[str, ...], list[claude_cli.Program]] | None = None
         self._numbers: list[int] = []
         service.start_recording = self._admitted(service.start_recording)
@@ -99,6 +102,9 @@ class Controls:
                 # A call comes first: neither a download nor a check holds it up.
                 if self.outcome is not None:
                     raise RequestError(CLOSING, 409)
+                if self.updates.phase == "updating":
+                    raise RequestError(updates.UPDATING, 409)
+                self.updates.interrupt(recording=True)
                 return start(*args, **kwargs)
 
         return admitted
@@ -108,10 +114,65 @@ class Controls:
             with self._lock:
                 # Not while the program closes, and not before its speech parts are set
                 # up: the next start takes the recording up (Service.prepare).
-                if self.outcome is None and not (self.setup is not None and self.setup.held):
+                if (self.outcome is None and self.updates.phase != "updating"
+                        and not (self.setup is not None and self.setup.held)):
                     add(job_id)
 
         return add_unless_closing
+
+    def recording_now(self) -> bool:
+        recorder = self.service.recorder
+        return bool(recorder and recorder.status()["state"] in RECORDING_STATES)
+
+    @contextmanager
+    def work(self, path: str) -> Iterator[None]:
+        # Reserve even before reading the body. An upload can spend minutes
+        # arriving before there is anything in the worker queue.
+        with self._lock:
+            if self.updates.phase == "updating":
+                raise RequestError(updates.UPDATING, 409)
+            self._requests.append(path)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._requests.remove(path)
+
+    def admit_update(self, *, final: bool) -> None:
+        # Keep disk reads out of both locks. Setup changes also reserve work.
+        setup = self.setup
+        needed = setup and (setup.held or setup.reason() is not None)
+        desk = self.service.live_help
+        with desk._lock if desk else nullcontext():
+            # state() may read a rules file. Do that before the recording lock.
+            package = desk and desk.state()["stage"] in PACKAGE_OPEN
+            with self._lock:
+                if self.outcome or self.updates.stop.is_set() or self.recording_now():
+                    raise updates.Refused("Stop and save the recording first.")
+                # The writer queues its transcript just after publishing idle.
+                threads = {t.name for t in threading.enumerate()}
+                if "lca-recorder" in threads:
+                    raise updates.Refused("Wait for the recording to finish saving.")
+                if "lca-live-transcript" in threads:
+                    raise updates.Refused("Wait for the live text to finish.")
+                if "/api/import" in self._requests:
+                    raise updates.Refused("Wait for the upload to finish.")
+                if any(self.service.worker.busy_with()):
+                    raise updates.Refused("Wait for the transcript or summary to finish.")
+                if package:
+                    raise updates.Refused("End the package for the call first.")
+                if setup and setup.running():
+                    raise updates.Refused("Wait for setup to finish.")
+                if needed:
+                    raise updates.Refused("Set up the speech parts first.")
+                if self.download.state()["running"]:
+                    raise updates.Refused("Wait for the model download to finish.")
+                if self._checking:
+                    raise updates.Refused("Wait for the check to finish.")
+                if self._requests or self.service._card_busy.locked() or self.service._loading.locked():
+                    raise updates.Refused("Wait for the current work to finish.")
+                if final:
+                    self.updates.phase = "updating"
 
     # ----- what is going on ----------------------------------------------------
     def state(self) -> dict[str, Any]:
@@ -128,6 +189,10 @@ class Controls:
             return "download"
         if self._checking:
             return "checking"
+        # A look for a new version is over in seconds and nothing is lost with it. It
+        # neither asks before Quit nor turns an installer away.
+        if self.updates.phase in ("get", "install", "updating"):
+            return "update"
         working_on, waiting = self.service.worker.busy_with()
         return WORKING if working_on or waiting else None
 
@@ -135,6 +200,8 @@ class Controls:
         busy = self.busy()
         if busy == RECORDING:
             raise Busy(RECORDING, recording)  # never, whatever the request says
+        if busy == "update" and self.updates.phase != "updating" and not anyway:
+            raise Busy(WORKING, "This stops the update and any work on a transcript or summary.")
         if busy == "checking":
             raise RequestError("Wait for the live help check to finish.", 409)
         if busy == "download" and not anyway:
@@ -156,6 +223,7 @@ class Controls:
         with self._lock:
             if self.outcome is not None:
                 return
+            self.updates.close()
             self.download.cancel()
             self.outcome = outcome
         threading.Thread(target=self._shut_down, name="lca-end", daemon=True).start()
@@ -187,6 +255,8 @@ class Controls:
                             self._end(CLOSED)
 
     def _available(self) -> None:
+        if self.updates.phase == "updating":
+            raise RequestError(updates.UPDATING, 409)
         if self.outcome is not None:
             raise RequestError(CLOSING, 409)
         if self._checking or self.download.state()["running"]:
@@ -412,6 +482,11 @@ class Controls:
         with self._lock:  # not once the end is decided
             self._available()
             run = setup.again(body["run"]) if again else setup.begin(model, card, megabytes)
+        if self.updates.enabled and not self.updates.data["asked"]:
+            try:
+                self.updates.preference(None)
+            except updates.Refused:
+                pass  # setup still works and daily checks stay off
         return {"run": run}
 
     def stop_setup(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -466,6 +541,45 @@ def _answer(handler: Handler, act: Callable[[], dict[str, Any] | None]) -> None:
 
 def get_state(handler: Handler) -> None:
     handler._json(_controls(handler).state())
+
+
+def get_updates(handler: Handler) -> None:
+    handler._json(_controls(handler).updates.state())
+
+
+def post_updates(handler: Handler) -> None:
+    manager = _controls(handler).updates
+    try:
+        length = handler._length()
+        if length > 256:
+            raise RequestError("The request is too large.", 413)
+        raw = handler.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError
+        body = json.loads(raw.decode("utf-8"), object_pairs_hook=updates.manifest.unique)
+        if type(body) is not dict:
+            raise ValueError
+        action = body.get("action")
+        if action == "daily" and set(body) == {"action", "yes"} and type(body["yes"]) is bool:
+            manager.preference(body["yes"])
+        elif action == "check" and set(body) == {"action"}:
+            manager.start(action)
+        elif (action in ("get", "later", "cancel", "install")
+              and set(body) == ({"action", "offer", "wait"} if action == "install" else {"action", "offer"})
+              and type(body["offer"]) is int and 0 < body["offer"] < 2**53
+              and type(body.get("wait", False)) is bool):
+            manager.start(action, body["offer"], body.get("wait", False))
+        else:
+            raise ValueError
+    except RequestError:
+        raise
+    except (ValueError, RecursionError):
+        raise RequestError("The request is malformed.") from None
+    except updates.Refused as error:
+        raise RequestError(str(error), 409) from None
+    except OSError:
+        raise RequestError("The update could not start.", 409) from None
+    handler._json(manager.state())
 
 
 def post_quit(handler: Handler) -> None:
@@ -556,8 +670,10 @@ def get_file(handler: Handler, name: str) -> None:
 
 # (method, pattern, handler, only on this computer). All of them need a session.
 ROUTE_SPECS = (
-    ("GET", r"/static/(controls\.js|controls\.css|setup\.js|setup\.css)", get_file, False),
+    ("GET", r"/static/(controls\.js|controls\.css|setup\.js|setup\.css|updates\.js)", get_file, False),
     ("GET", "/api/app", get_state, True),
+    ("GET", "/api/app/updates", get_updates, True),
+    ("POST", "/api/app/updates", post_updates, True),
     ("POST", "/api/app/quit", post_quit, True),
     ("POST", "/api/app/code", post_code, True),
     ("GET", "/api/app/settings", get_settings, True),

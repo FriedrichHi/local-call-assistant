@@ -451,3 +451,13 @@ def test_a_download_stopped_while_it_starts_never_runs(controls, slow_disk, how)
     go.set()
     state = _wait(controls.download, lambda s: not s["running"])
     assert controls.download._child is None and "cancelled" in state["message"]
+
+
+def test_an_unexpected_problem_at_the_start_does_not_block_the_next_download(controls, monkeypatch):
+    def broken(path):
+        raise ValueError("private")
+
+    monkeypatch.setattr(download.shutil, "disk_usage", broken)
+    state = controls.start_download()
+    assert not state["running"] and "private" not in state["message"]
+    assert controls.download.reserve()

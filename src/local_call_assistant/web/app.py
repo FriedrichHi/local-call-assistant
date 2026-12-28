@@ -84,6 +84,7 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
             else:
                 _add_recorder(service, lambda: _open_page(gate, port, open_url))
             worker.start()
+            controls.updates.schedule()
             _announce(config, port)
             if desktop is not None:
                 desktop.started(port)
@@ -109,6 +110,7 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         return 0
     finally:
         if controls is not None:
+            controls.updates.close()
             controls.download.cancel()
         if service.live_help is not None:
             service.live_help.dispose("The page closed.")

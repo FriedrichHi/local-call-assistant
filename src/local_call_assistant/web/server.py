@@ -222,7 +222,14 @@ class Handler(BaseHTTPRequestHandler):
         if route.local and not self.address.local:
             # Nobody may switch on this computer's microphone from somewhere else.
             raise RequestError("recording and live help are controlled on the computer itself", 403)
-        route.handler(self, *match.groups())
+        controls = getattr(self.server, "controls", None)
+        if (controls and method == "POST" and path not in (
+                "/api/app/updates", "/api/app/quit", "/api/sign-in", "/api/sign-out",
+                "/api/recorder/answer")):
+            with controls.work(path):
+                route.handler(self, *match.groups())
+        else:
+            route.handler(self, *match.groups())
 
     def _only(self, name: str) -> str | None:
         """A header that must appear at most once."""

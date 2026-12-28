@@ -35,3 +35,15 @@ dialog ul { padding-left: 1.2rem; }
 #names-progress { display: block; width: 100%; margin: .6rem 0; accent-color: var(--accent); }
 #help-lines:empty { display: none; }
 #help-lines li + li { margin-top: .35rem; }
+
+#update-line {
+  max-width: 44rem; margin: .75rem auto; padding: 0 1rem;
+  overflow-wrap: anywhere;
+}
+#update-line p { margin: .35rem 0; }
+#update-line button, #setup-updates button { margin: .35rem .4rem .35rem 0; }
+#update-line progress, #update-line button, #update-check { max-width: 100%; white-space: normal; }
+#update-source { overflow-wrap: anywhere; }
+body:not(:has(#recording[data-job])) #update-line,
+body:is(.package-on, .package-unknown, .in-setup) #update-line,
+body:has(#recording:not([hidden])) #update-line { display: none; }

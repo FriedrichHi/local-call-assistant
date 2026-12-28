@@ -35,6 +35,10 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 
 $Bundle = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'Bundle.psd1')
+$trialInstaller = Join-Path (Split-Path -Parent $FailingSetup) 'LocalCallAssistant-9.9.9-Setup.exe'
+$stagedPython = Join-Path (Split-Path -Parent (Split-Path -Parent $FailingSetup)) 'stage\program\python\python.exe'
+& $stagedPython -B (Join-Path $PSScriptRoot 'trial_signature.py')
+if ($LASTEXITCODE -ne 0) { throw 'The embedded Python failed RFC 8032.' }
 $Silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 $App = Join-Path $env:LOCALAPPDATA "Programs\$($Bundle.Name)"
 $Program = Join-Path $App 'program'
@@ -365,6 +369,9 @@ function Assert-OpenedAgain([string]$Log, [string]$AnswerFile) {
     $deadline = (Get-Date).AddSeconds(120)
     while (-not (Test-Path -LiteralPath $state) -and -not ($script:Reopened | Where-Object { $_.HasExited }) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
     Assert ((Test-Path -LiteralPath $state) -and -not ($script:Reopened | Where-Object { $_.HasExited })) 'it came up: it wrote down where its page is'
+    if ($Log -eq (Join-Path $env:LOCALAPPDATA 'LocalCallAssistant-Updates\install.log')) {
+        Invoke-Checked $Python @('-B', (Join-Path $PSScriptRoot 'trial_program.py'), 'reopened')
+    }
     # Asked to end the way the installer asks, it says that it ends, and ends.
     $asked = Wait-Ended (Start-Process -FilePath (Join-Path $Program 'python\pythonw.exe') -ArgumentList '-B', '-m', 'local_call_assistant.desktop', '--quit', '--answer', ('"{0}"' -f $AnswerFile) -PassThru)
     Assert ($asked -eq 0 -and (Get-Content -LiteralPath $AnswerFile -Raw).Trim() -eq '0') "asked to end, it answers that it ends (exit code $asked)"
@@ -376,7 +383,7 @@ $ownData = $env:LCA_HOME
 $env:LCA_HOME = Join-Path $env:RUNNER_TEMP 'lca-recording'
 New-Item -ItemType Directory -Path $env:LCA_HOME | Out-Null
 $says = Join-Path $env:RUNNER_TEMP 'says.txt'
-$open = Start-Process -FilePath $Python -ArgumentList '-B', ('"{0}"' -f (Join-Path $PSScriptRoot 'trial_program.py')), ('"{0}"' -f $says) -PassThru -WindowStyle Hidden
+$open = Start-Process -FilePath $Python -ArgumentList '-B', ('"{0}"' -f (Join-Path $PSScriptRoot 'trial_program.py')), ('"{0}"' -f $says), 'record', '0', ('"{0}"' -f $trialInstaller) -PassThru -WindowStyle Hidden
 try {
     $deadline = (Get-Date).AddSeconds(90)
     while (-not ((Get-Recording) -and (Get-Recording)[0] -ge 1) -and (Get-Date) -lt $deadline -and -not $open.HasExited) { Start-Sleep -Milliseconds 500 }
@@ -814,6 +821,30 @@ try {
 $busy.WaitForExit()
 Remove-Item -LiteralPath $OldProgram -Recurse -Force
 Assert-Whole 'after that refusal'
+
+# A real handover from the installed program. Only the trial supplies a local release.
+$env:LCA_HOME = Join-Path $env:RUNNER_TEMP 'lca-handover'
+New-Item -ItemType Directory -Path $env:LCA_HOME | Out-Null
+$kept = Join-Path $env:LCA_HOME 'keep.txt'
+[IO.File]::WriteAllText($kept, 'must stay')
+$updateLog = Join-Path $env:LOCALAPPDATA 'LocalCallAssistant-Updates\install.log'
+$open = Start-Process -FilePath $Python -ArgumentList '-B', ('"{0}"' -f (Join-Path $PSScriptRoot 'trial_program.py')), ('"{0}"' -f $says), 'open', '0', ('"{0}"' -f $trialInstaller) -PassThru -WindowStyle Hidden
+try {
+    Assert ($open.WaitForExit(180000) -and $open.ExitCode -eq 0) "the running program handed over and closed ($(Get-Said))"
+    $deadline = (Get-Date).AddSeconds(120)
+    while ((Get-Date) -lt $deadline -and -not (Select-String -LiteralPath $updateLog -Pattern 'so it is opened again' -Quiet -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 1 }
+    Assert-OpenedAgain $updateLog (Join-Path $env:RUNNER_TEMP 'higher-answer.txt')
+    Assert ((Get-ItemProperty -LiteralPath $Key).DisplayVersion -eq '9.9.9.100') 'Windows lists the higher build'
+    Invoke-Checked $Python @('-B', '-c', 'from local_call_assistant.version import VERSION; assert VERSION == "9.9.9"')
+    Assert ((Get-Content -LiteralPath $kept -Raw) -eq 'must stay') 'the running program kept its data'
+    Assert-DataUntouched 'after the handover'
+} finally {
+    if (Test-Path -LiteralPath $updateLog) { Copy-Item -LiteralPath $updateLog -Destination (Join-Path $env:RUNNER_TEMP 'handover.log') -Force }
+    foreach ($left in @($open) + @(Get-Started)) {
+        if (-not $left.HasExited) { Stop-Process -Id $left.Id -Force }
+    }
+    $env:LCA_HOME = $ownData
+}
 
 # Remove it. The uninstaller goes on in a copy of itself; the folder tells when it is through.
 $code = Invoke-Removal
