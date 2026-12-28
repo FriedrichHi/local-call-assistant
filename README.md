@@ -38,7 +38,9 @@ here has been proven on many real ones.
 | Draft notes in an [Obsidian](https://obsidian.md) folder | works, off by default |
 | macOS | never tested; there is no recorder for it |
 
-Before your first call, open **Settings**, then **Live help**. Press **Check live help**
+Before your first call, open **Settings**, then **Live help**. Use **Clients and sources**
+to [make a list](docs/live-help-rule.md) of folders and Plane projects. Review what each
+call can use before you save. Saving leaves the live help switch alone. Press **Check live help**
 to see what is missing. Download the name model there (355 MB from huggingface.co,
 AFL-3.0) before using Ask or Web. Only **Try Claude with an invented sentence** contacts
 Anthropic during the check. [How the check works](docs/live-help-cards.md#before-a-call).

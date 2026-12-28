@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/static/live-help.css">
 <link rel="stylesheet" href="/static/controls.css">
 <link rel="stylesheet" href="/static/setup.css">
+<script src="/static/sources.js" defer></script>
 <script src="/static/controls.js" defer></script>
 <script src="/static/updates.js" defer></script>
 <script src="/static/setup.js" defer></script>
@@ -315,10 +316,12 @@
         <p>Even before you agree, preparing a call and "Search everything" can fetch files from your cloud storage. If you set up Plane, they can send it your API key and workspace, project, and ticket IDs to get tickets and comments. These requests include nothing said on the call.</p>
         <p>"Ask" and "Web" need the name model before the call. Neither downloads it. A summary after a call can download it. The Claude program can send usage data about itself.</p>
       </div>
-      <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>The list of your clients and sources is a file you write yourself; docs/live-help-rule.md of the project shows how. "Ask" and "Web" also need the parts that find names, and the Claude program, signed in. While Claude answers, what "Ask" sends is in a temporary file. All of this is described in docs/live-help-cards.md.</p></div>
+      <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>Choose Clients and sources to make or change your list on this computer. "Ask" and "Web" also need the parts that find names, and the Claude program, signed in. While Claude answers, what "Ask" sends is in a temporary file. All of this is described in docs/live-help-cards.md.</p></div>
       <label class="check"><input id="set-live_help" type="checkbox"> <span>Offer live help for my calls</span></label>
       <p id="set-live_help-note" class="soft" role="status"></p>
       <p class="default" id="default-live_help"></p>
+      <button type="button" id="edit-list">Clients and sources</button>
+      <p class="soft" id="list-saved" role="status"></p>
       <div id="help-checks">
         <p id="claude-found"></p>
         <label id="claude-picker" hidden>Claude for live help and summaries
@@ -329,7 +332,7 @@
         <progress id="names-progress" aria-label="Name model download" hidden></progress>
         <button type="button" id="names-cancel" hidden>Cancel</button>
         <p id="names-state" role="status"></p>
-        <p class="soft">Check what the program uses now, even with live help off. Everything stays on this computer.</p>
+        <p class="soft">Check the program and the saved list, even with live help off. Everything stays on this computer.</p>
         <button type="button" id="help-check">Check live help</button>
         <ul id="help-lines" aria-live="polite"></ul>
         <div id="help-trial" hidden>
@@ -387,6 +390,39 @@
       <button type="button" id="settings-cancel">Cancel</button>
       <button class="primary" id="settings-save" form="settings-form">Save</button>
     </div>
+  </div>
+</dialog>
+<dialog id="list-window" aria-labelledby="list-title-help" translate="no" spellcheck="false">
+  <h2 tabindex="-1" id="list-title-help" autofocus>Clients and sources</h2>
+  <div id="list-edit" hidden>
+    <p class="soft">Saving this list does not turn live help on. Keep passwords and API keys out of it.</p>
+    <section class="setting">
+      <h3>Clients</h3>
+      <p class="soft">Add every name you use. This helps keep one client’s pages out of another client’s call.</p>
+      <div id="list-clients"></div>
+      <button type="button" id="add-client">Add client</button>
+    </section>
+    <section class="setting">
+      <h3>Sources</h3>
+      <p class="soft">Choose Mine for your own material. Passages can go to Claude when you press Ask in a call where everyone agreed.</p>
+      <div id="list-sources"></div>
+      <div class="actions">
+        <button type="button" id="add-folder">Add folder</button>
+        <button type="button" id="add-project">Add Plane project</button>
+      </div>
+    </section>
+    <button type="button" id="list-preview">Review before saving</button>
+    <div id="list-review" hidden>
+      <h3 id="list-review-title" tabindex="-1">What each call can use</h3>
+      <p class="soft">These are the sources you can bring. Search everything checks them all. Private pages and excluded folders still stay out. Ask can send allowed passages only after everyone agrees.</p>
+      <div id="list-summary"></div>
+      <button type="button" id="list-save" class="primary">Save list</button>
+    </div>
+  </div>
+  <p id="list-message" role="status" tabindex="-1" class="message"></p>
+  <div class="actions">
+    <button type="button" id="list-file" hidden>Open the file</button>
+    <button type="button" id="list-close" class="quiet">Cancel</button>
   </div>
 </dialog>
 <dialog id="app-closed" aria-labelledby="app-closed-title">

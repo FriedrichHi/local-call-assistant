@@ -63,7 +63,7 @@ MODELS = (
 # What only the file can change, in the words the page shows.
 ONLY_IN_FILE = (
     "the speech model of the live text, and how often it is written ([live])",
-    "where live help finds its list of clients and sources, tickets from Plane, and the Claude "
+    "the location of the clients and sources file, the Plane connection and the Claude "
     "model for its cards ([live_help])",
     "the port of the page, and its address for a phone ([page])",
     "transcription on another computer ([homeserver])",
