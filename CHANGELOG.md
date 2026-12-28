@@ -2,8 +2,15 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0, now as beta 1)
+## Unreleased (0.2.0, now as beta 2)
 
+- **Type a question to Ask** and press Enter. Choose the last 90 seconds, the last 10
+  minutes or the whole call. If a call is too long, Ask takes the newest part and what
+  fits your question. Each answer shows what was sent, and you can ask about it further.
+- The recording screen is small and calm: a slim bar with time, levels, Pause and Stop,
+  and the question field below it. Sound, live text and your pages fold away.
+- The installed Windows program is prepared for signed updates. It doesn't look for any
+  yet, and asks before it ever does.
 - Setup and Settings list installed speech models first, including six more models
   when already here. Download and try a model in Settings before switching to it.
   Live text has a Download button too. You can start recording while it downloads.
@@ -14,7 +21,7 @@ There are no releases yet.
   paused. Both names appear before you start. This browser remembers devices
   you chose and used. If both devices stop, you have a minute to choose another
   before the recorder stops and saves.
-- Settings shows the version. The installer calls this one 0.2.0b1, and an older installer
+- Settings shows the version. The installer calls this one 0.2.0b2, and an older installer
   does not replace it: to go back, remove it first. Recordings, transcripts and settings stay;
   the speech parts are downloaded again.
 - Check live help before a call in Settings. The check runs here. Trying Claude with
