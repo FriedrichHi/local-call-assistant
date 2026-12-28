@@ -4,6 +4,30 @@ Decided by the owner on 25 December 2026: cards and web search go through Claude
 subscription sign-in, and live help is its own consent answer in every call, with a way to skip
 the reading out. This builds on the package (`live-help-package.md`).
 
+## Before a call
+
+In **Settings**, under **Live help**, press **Check live help**. It checks the current
+settings even with the switch off. It looks for Claude without starting it, checks the
+speech model, runs the name model's self test and checks the [source list](live-help-rule.md).
+It does not contact Plane or read the contents of your notes.
+
+**Download the name model, 355 MB** gives permission to fetch it from huggingface.co
+(AFL-3.0). You can close the window or cancel in Settings. The program checks all three
+files and tries the model. Ask and Web only use a local copy. It loads in the background
+when you agree to live help. A failure leaves recording alone. A summary or its preview
+can still download the model.
+
+**Try Claude with an invented sentence** is separate. This sends one invented sentence to
+Anthropic through the Claude program on this computer and counts towards your Claude use.
+Nothing of yours is in it. The program first checks that the filter took the surname out.
+The page reports whether Claude answered. It keeps neither the answer nor the check.
+
+A command in the settings file wins. Otherwise the program looks on PATH, skipping the
+current folder and relative entries. If needed it tries npm, the personal installation and
+WinGet on Windows, or `~/.local/bin` and `/usr/local/bin` on Linux and macOS. For npm it
+runs the native program directly. If several are found, choose one in Settings and save.
+This changes `[claude] command` for summaries too. Restart to use the choice for live help.
+
 ## The consent choice
 
 Every recording has a live-help answer, saved in its consent file next to the answer about the

@@ -26,7 +26,9 @@ from typing import TYPE_CHECKING, Any
 from local_call_assistant import settings, version
 from local_call_assistant.config import Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
-from local_call_assistant.desktop import first_start, shortcuts
+from local_call_assistant.desktop import download, first_start, shortcuts
+from local_call_assistant.integrations import claude_cli
+from local_call_assistant.live_help import checks
 from local_call_assistant.web.auth import Gate
 from local_call_assistant.web.service import RequestError, Service
 
@@ -84,12 +86,17 @@ class Controls:
         # Deciding to end, starting a recording and starting work on a transcript take
         # this lock, so that nothing starts between "nothing is running" and the end.
         self._lock = threading.RLock()
+        self.download = download.name_download()
+        self._checking = False
+        self._offered: tuple[tuple[str, ...], list[claude_cli.Program]] | None = None
+        self._numbers: list[int] = []
         service.start_recording = self._admitted(service.start_recording)
         service.worker.add = self._unless_closing(service.worker.add)
 
     def _admitted(self, start: Callable[..., Any]) -> Callable[..., Any]:
         def admitted(*args: Any, **kwargs: Any) -> Any:
             with self._lock:
+                # A call comes first: neither a download nor a check holds it up.
                 if self.outcome is not None:
                     raise RequestError(CLOSING, 409)
                 return start(*args, **kwargs)
@@ -117,6 +124,10 @@ class Controls:
             return RECORDING
         if self.setup is not None and self.setup.running():
             return SETTING_UP
+        if self.download.state()["running"]:
+            return "download"
+        if self._checking:
+            return "checking"
         working_on, waiting = self.service.worker.busy_with()
         return WORKING if working_on or waiting else None
 
@@ -124,6 +135,10 @@ class Controls:
         busy = self.busy()
         if busy == RECORDING:
             raise Busy(RECORDING, recording)  # never, whatever the request says
+        if busy == "checking":
+            raise RequestError("Wait for the live help check to finish.", 409)
+        if busy == "download" and not anyway:
+            raise Busy(WORKING, "This stops the model download and any work on a transcript or summary.")
         if busy == SETTING_UP and not anyway:
             raise Busy(WORKING, SETUP_RUNNING)  # asked and answered like other work
         if busy == WORKING and not anyway:
@@ -141,6 +156,7 @@ class Controls:
         with self._lock:
             if self.outcome is not None:
                 return
+            self.download.cancel()
             self.outcome = outcome
         threading.Thread(target=self._shut_down, name="lca-end", daemon=True).start()
 
@@ -170,10 +186,80 @@ class Controls:
                         if not self.server.streams.count() and self.busy() is None:
                             self._end(CLOSED)
 
+    def _available(self) -> None:
+        if self.outcome is not None:
+            raise RequestError(CLOSING, 409)
+        if self._checking or self.download.state()["running"]:
+            raise RequestError("Wait for the check or download to finish, or cancel the download.", 409)
+
+    def _before_call(self) -> None:
+        self._available()
+        if self.busy() in (RECORDING, SETTING_UP):
+            raise RequestError("Finish the recording or setup first.", 409)
+
+    def start_download(self) -> dict[str, Any]:
+        with self._lock:
+            self._before_call()
+            return self.download.start()
+
+    def check(self, action: str) -> dict[str, Any]:
+        with self._lock:
+            self._before_call()
+            # A passive reminder must never stop someone starting a recording.
+            active = action != "notice"
+            if active:
+                self._checking = True
+        try:
+            config = self.service.config
+            if action == "trial":
+                return {"message": checks.trial(config)}
+            if action == "notice":
+                return {"warn": checks.needs_attention(config)}
+            return checks.local(config)
+        except Exception:
+            raise RequestError("Could not check live help. Check the settings file.", 409) from None
+        finally:
+            if active:
+                with self._lock:
+                    self._checking = False
+
+    def _choices(self, config: Config) -> dict[str, Any]:
+        try:
+            current = claude_cli.discover(config.claude.command[0])[0]
+            message = f"Claude found ({current.kind})."
+        except claude_cli.ClaudeError as error:
+            message = str(error)
+        try:
+            found = claude_cli.discover()
+        except claude_cli.ClaudeError:
+            found = []
+        with self._lock:
+            # New numbers for a changed list. An old tab cannot select the new
+            # program at the same position, even after another tab refreshes.
+            offer = (config.claude.command, found)
+            if self._offered != offer:
+                self._offered = offer
+                self._numbers = [secrets.randbits(52) for _ in found]
+            choices = [{"number": number, "kind": program.kind}
+                       for number, program in zip(self._numbers, found)] if len(found) > 1 else []
+        return {"message": message, "choices": choices}
+
+    def _pick(self, config: Config, number: object) -> settings.Change:
+        try:
+            found = claude_cli.discover()
+        except claude_cli.ClaudeError:
+            found = []
+        if (not _is_number(number) or len(found) < 2 or number not in self._numbers
+                or self._offered != (config.claude.command, found)):
+            raise RequestError("Open Settings again and choose a program from the current list.", 409)
+        path = found[self._numbers.index(number)].path
+        return settings.Change("claude", "command", [str(path)])
+
     # ----- settings --------------------------------------------------------------
     def settings(self) -> dict[str, Any]:
         now = self._settings_now()
         return {**settings.describe(now), "shortcuts": shortcuts.state(),
+                "claude": self._choices(now), "download": self.download.state(),
                 "needs_restart": self._runs_on_older(now),
                 "setup": self.setup is not None, "ends_with_window": self.ends_with_window,
                 "from_setup": self.setup.chosen() if self.setup is not None else {},
@@ -201,6 +287,8 @@ class Controls:
         """Whether the file says something the running program does not know yet, such
         as who writes the summaries: the page then names one and the work uses another."""
         running = self.service.config
+        if running.claude.command != now.claude.command:
+            return True
         if (running.live, running.live_help) != (now.live, now.live_help):
             return True  # also what only the file can change, such as the list of clients
         runs, says = settings.describe(running), settings.describe(now)
@@ -219,7 +307,8 @@ class Controls:
 
     def save_settings(self, body: dict[str, Any]) -> dict[str, Any]:
         values, anyway = body.get("values"), body.get("anyway", False)
-        if not isinstance(values, dict) or not isinstance(anyway, bool):
+        if (not isinstance(values, dict) or not isinstance(anyway, bool)
+                or set(body) - {"values", "anyway", "program"}):
             raise RequestError("the request is malformed")
         with self._lock:  # one save at a time, and nothing starts between check and end
             try:
@@ -227,6 +316,8 @@ class Controls:
                 # made in an editor meanwhile can be taken back here too.
                 now = self._settings_now()
                 changes = settings.changes_from(values, now)
+                if "program" in body:
+                    changes.append(self._pick(now, body["program"]))
                 # Whether a new start is needed is a question of its own: the program
                 # runs with the settings it started with, and the file may say something
                 # else by now, with nothing left to write.
@@ -317,8 +408,7 @@ class Controls:
         if again and not _is_number(body.get("run")):
             raise RequestError("the request is malformed")
         with self._lock:  # not once the end is decided
-            if self.outcome is not None:
-                raise RequestError(CLOSING, 409)
+            self._available()
             run = setup.again(body["run"]) if again else setup.begin(model, card, megabytes)
         return {"run": run}
 
@@ -396,6 +486,26 @@ def post_settings(handler: Handler) -> None:
     _answer(handler, lambda: controls.save_settings(body))
 
 
+def post_check(handler: Handler, action: str) -> None:
+    if handler._body():
+        raise RequestError("the request is malformed")
+    handler._json(_controls(handler).check(action))
+
+
+def get_download(handler: Handler) -> None:
+    handler._json(_controls(handler).download.state())
+
+
+def post_download(handler: Handler) -> None:
+    body, controls = handler._body(), _controls(handler)
+    if not body:
+        handler._json(controls.start_download())
+    elif set(body) == {"cancel"} and _is_number(body["cancel"]):
+        handler._json(controls.download.cancel(body["cancel"]))
+    else:
+        raise RequestError("the request is malformed")
+
+
 def post_shortcuts(handler: Handler) -> None:
     body, controls = handler._body(), _controls(handler)
     handler._json(controls.save_shortcuts(body))
@@ -451,6 +561,9 @@ ROUTE_SPECS = (
     ("GET", "/api/app/settings", get_settings, True),
     ("POST", "/api/app/settings", post_settings, True),
     ("POST", "/api/app/settings/open-file", post_open_settings_file, True),
+    ("POST", r"/api/app/settings/(check|trial|notice)", post_check, True),
+    ("GET", "/api/app/settings/download", get_download, True),
+    ("POST", "/api/app/settings/download", post_download, True),
     ("POST", "/api/app/shortcuts", post_shortcuts, True),
     ("POST", "/api/app/open-folder", post_open_folder, True),
     ("GET", "/api/app/setup", get_setup, True),

@@ -13,6 +13,7 @@ known sentences. If it does not, nothing may be sent.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,9 @@ SELF_TEST = (("Guten Morgen, hier ist Anna Müller von der Firma Solarwerk.", "A
 class LocalNameFinder:
     """Call it with lines of text; see deidentify.NameFinder."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, local_only: bool = False) -> None:
+        # Missing files take precedence over a missing inference library for live help.
+        files = _files(True) if local_only else None
         try:
             import numpy
             import onnxruntime
@@ -47,7 +50,8 @@ class LocalNameFinder:
             raise DeidentifyError("the part that removes names is not installed; run: "
                                   'pip install -e ".[summaries]"') from error
         self._numpy = numpy
-        files = {name: _fetch(name, checksum) for name, checksum in FILES.items()}
+        if files is None:
+            files = _files(False)
         self._tokenizer = Tokenizer.from_file(str(files["tokenizer.json"]))
         labels = json.loads(files["config.json"].read_text(encoding="utf-8"))["id2label"]
         self._begins = next(int(i) for i, label in labels.items() if label == "B-PER")
@@ -136,13 +140,50 @@ def _whole_names(text: str, pieces: list[tuple[int, int]]) -> list[tuple[int, in
     return [(a, b - 2 if text[a:b].lower().endswith(("'s", "’s")) else b) for a, b in names]
 
 
-def _fetch(name: str, checksum: str) -> Path:
+class MissingModel(DeidentifyError):
+    """No complete, verified local copy."""
+
+
+def _files(local_only: bool) -> dict[str, Path]:
+    return {name: _fetch(name, checksum, local_only=local_only)
+            for name, checksum in FILES.items()}
+
+
+def model_is_here() -> bool:
+    try:
+        _files(True)
+    except MissingModel:
+        return False
+    return True
+
+
+def _fetch(name: str, checksum: str, *, local_only: bool = False, force: bool = False,
+           progress: type | None = None) -> Path:
+    if local_only:
+        try:
+            from huggingface_hub import try_to_load_from_cache
+
+            found = try_to_load_from_cache(REPOSITORY, name, revision=REVISION)
+            if isinstance(found, str):
+                return _checked(Path(found), checksum)
+        except Exception as error:
+            raise MissingModel("the name model is missing or damaged") from error
+        raise MissingModel("the name model is missing")
     from huggingface_hub import hf_hub_download
 
     try:
-        path = Path(hf_hub_download(REPOSITORY, name, revision=REVISION))
+        options: dict[str, Any] = {}
+        # Older hub releases support only file-by-file progress.
+        if progress and "tqdm_class" in inspect.signature(hf_hub_download).parameters:
+            options["tqdm_class"] = progress
+        path = Path(hf_hub_download(REPOSITORY, name, revision=REVISION,
+                                    force_download=force, **options))
     except Exception as error:  # many kinds, depending on the version and the network
         raise DeidentifyError("the model that finds names could not be downloaded") from error
+    return _checked(path, checksum)
+
+
+def _checked(path: Path, checksum: str) -> Path:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):

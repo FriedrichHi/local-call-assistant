@@ -30,3 +30,8 @@ dialog ul { padding-left: 1.2rem; }
 #settings-more button { margin-top: .6rem; }
 #settings-closing { margin-top: 1.25rem; }
 #app-closed { text-align: center; }
+#help-checks { margin-top: 1rem; border-top: 1px solid var(--rule); padding-top: .6rem; }
+#help-checks button, #help-checks select, #names-progress { max-width: 100%; white-space: normal; }
+#names-progress { display: block; width: 100%; margin: .6rem 0; accent-color: var(--accent); }
+#help-lines:empty { display: none; }
+#help-lines li + li { margin-top: .35rem; }

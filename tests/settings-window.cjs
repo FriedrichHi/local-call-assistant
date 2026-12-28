@@ -15,6 +15,8 @@ const FILE = {
   models: [{ name: "small", megabytes: 464, about: "good", here: true }],
   live_model: { name: "small", megabytes: 464, here: true },
   live_help_file: { state: "ready", usual_place: true },
+  claude: { message: "Claude found.", choices: [] },
+  download: { running: false, run: 0, message: "" },
   only_in_file: [], file: "config.toml", from_setup: {},
 };
 
@@ -42,7 +44,7 @@ async function openWindow(change = {}, desktop = false) {
   const elements = new Map();
   const find = (id) => {
     if (!elements.has(id)) {
-      const select = ["set-model", "set-language", "set-device"].includes(id);
+      const select = ["set-model", "set-language", "set-device", "claude-choice"].includes(id);
       const box = /^set-(transcription|live|summaries|live_help|icon-.*)$/.test(id);
       elements.set(id, Object.assign(made(select ? "SELECT" : "INPUT"), { type: box ? "checkbox" : "" }));
     }
@@ -55,12 +57,20 @@ async function openWindow(change = {}, desktop = false) {
       body: { matches: () => false } },
     window: { addEventListener(event, handler) { windowHandlers[event] = handler; } },
     Option: function Option(text, value) { return { text, value, dataset: {} }; },
-    setTimeout: queueMicrotask, alert: assert.fail,
+    setTimeout: queueMicrotask, clearTimeout, alert: assert.fail,
     location: { reload() { app.reloaded = true; } },
     confirm() { confirmation.inert = find("settings-form").inert; return confirmation.accept; },
     fetch: async (address, options) => {
+      if (address.startsWith("/api/app/settings/")) {
+        const action = address.split("/").pop();
+        (app.actions ||= []).push([action, JSON.parse(options.body)]);
+        const response = { notice: { warn: true }, check: { lines: ["Found"], can_try: true },
+          trial: { message: "It works." } };
+        return { status: 200, json: async () => response[action] };
+      }
       if (address === "/api/app/settings" && options.method === "POST") {
-        const { values, anyway } = JSON.parse(options.body);
+        app.saved = JSON.parse(options.body);
+        const { values, anyway } = app.saved;
         requests.push({ inert: find("settings-form").inert, anyway });
         sent.push(values);
         if (slow.until) await slow.until;
@@ -221,4 +231,23 @@ test("live help says what it still needs, and promises nothing that would be ref
   assert.match(ready.find("set-live_help-note").textContent, /For "Web" you then type the search words yourself/);
   ready.turn("live", true);
   assert.equal(ready.find("set-live_help-note").textContent, "");
+});
+
+test("the trial takes another press and the picker sends just a number", async () => {
+  const page = await openWindow({ claude: { message: "Found", choices: [
+    { number: 42, kind: "npm" }, { number: 93, kind: "WinGet" }] } });
+  assert.equal(page.find("help-warning").hidden, false);
+  page.find("help-check").fire("click");
+  await page.settle();
+  assert.equal(page.find("help-trial").hidden, false);
+  assert.deepEqual(page.app.actions, [["notice", {}], ["check", {}]]);
+  assert.match(html, /counts towards your Claude use\. Nothing of yours is in it\.<\/p>\s*<button type="button" id="help-try"/);
+  page.find("help-try").fire("click");
+  await page.settle();
+  assert.equal(page.find("help-result").textContent, "It works.");
+  assert.deepEqual(page.app.actions.at(-1), ["trial", {}]);
+  page.find("claude-choice").value = "93";
+  page.find("claude-choice").fire("change");
+  await page.save();
+  assert.deepEqual(page.app.saved, { values: {}, program: 93, anyway: false });
 });

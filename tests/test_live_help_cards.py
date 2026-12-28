@@ -607,3 +607,45 @@ def test_without_the_claude_program_the_page_says_so_and_nothing_is_sent(
             ask()
         assert error.value.status == 502
     assert service.sent == []
+
+
+@pytest.mark.parametrize("when", ["record", "yes"])
+def test_name_model_preloads_offline_and_failure_does_not_stop_recording(service, monkeypatch, when):
+    import threading
+    from local_call_assistant.privacy import names
+
+    s = service.service
+    s._names = None
+    entered, finish = threading.Event(), threading.Event()
+
+    def missing(*, local_only):
+        assert local_only
+        entered.set()
+        finish.wait(3)
+        raise names.MissingModel("private location")
+
+    monkeypatch.setattr(names, "LocalNameFinder", missing)
+    if when == "record":
+        assert s.start_recording("everyone-agreed", "", False, {}, "already") == JOB
+    else:
+        s.set_live_help(JOB, "asked", "")
+    assert entered.wait(1)
+    assert service.recorder.state == "recording"
+    finish.set()
+    assert s._loading.acquire(timeout=2)
+    s._loading.release()
+    if when == "record":
+        return  # the recorder double does not write consent to the spool
+    status = s.recorder_status()
+    assert status["state"] == "recording" and "download it in Settings" in status["names_problem"]
+    assert "private location" not in status["names_problem"]
+    monkeypatch.setattr(s, "_allowed_lines", lambda *args: pytest.fail("read speech"))
+    monkeypatch.setattr(s, "_private_words", lambda: pytest.fail("read package"))
+    for request in (lambda: s.live_help_ask(JOB, None, []),
+                    lambda: s.live_help_web_words(JOB), lambda: s.live_help_web(JOB, "solar")):
+        with pytest.raises(RequestError, match="nothing was sent: the model that finds names"):
+            request()
+    assert service.sent == []
+    # Downloaded meanwhile: the next press works, without a new yes.
+    monkeypatch.setattr(names, "LocalNameFinder", lambda *, local_only: no_names)
+    assert s._name_finder() is no_names

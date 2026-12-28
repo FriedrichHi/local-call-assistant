@@ -35,6 +35,7 @@
   </div>
   <p class="small">Keep this page open. Someone new joined? Pause, ask them, then continue.</p>
   <div id="live-help-choice" class="for-live-help live-help-choice">
+    <p id="names-problem" class="message error" role="status"></p>
     <p class="small"><strong>Live help:</strong> <span id="live-help-now">off</span></p>
     <div class="actions">
       <button type="button" data-choice="off">Off</button>
@@ -45,7 +46,7 @@
       <input id="live-help-note" type="text" maxlength="200" autocomplete="off"></label>
   </div>
   <div id="cards" class="for-live-help cards">
-    <p class="small">Ask uses up to 90 seconds of speech after your latest yes and up to five passages with titles. Web can download a name model before you confirm any words.</p>
+    <p class="small">Ask uses up to 90 seconds of speech after your latest yes and up to five passages with titles. Ask and Web need the name model from Settings.</p>
     <div class="actions">
       <button type="button" id="live-help-ask">Ask</button>
       <button type="button" id="web-start">Web</button>
@@ -103,12 +104,13 @@
     <p><strong>Hermes summaries</strong> On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text.</p>
     <p><strong>Ask</strong> With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings.</p>
     <p><strong>Web</strong> Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website.</p>
+    <p><strong>Trying Claude</strong> Check live help runs on this computer. Only the separate trial sends an invented sentence to Anthropic through Claude. It counts towards your Claude use.</p>
     <p><strong>Claude usage data</strong> Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.</p>
     <p><strong>Second computer</strong> With remote transcription enabled and approved, SSH carries the complete audio or video file, checksum, model, language and processing options to the configured host.</p>
     <p><strong>Plane</strong> Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text.</p>
     <p><strong>Cloud storage</strong> Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw.</p>
     <p><strong>Signed-in devices</strong> Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete.</p>
-    <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, their preview, Ask and Web can fetch the name model, Web even before you confirm any words. "Search everything" does not. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
+    <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download the name model when you ask. A summary after a call or its preview can also download it. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
     <p><strong>Windows setup and updates</strong> Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP.</p>
     <p><strong>Microsoft</strong> The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too.</p>
     <p><strong>Optional scripts</strong> Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models.</p>
@@ -133,6 +135,7 @@
 
   <form id="record" class="card" hidden>
     <h2>Record a call on this computer</h2>
+    <p id="help-warning" class="soft" hidden>Live help needs attention. <button class="link" id="help-before" type="button">Check live help</button></p>
     <div id="record-consent"></div>
     <details id="devices">
       <summary>Microphone and speakers</summary>
@@ -247,12 +250,31 @@
         <p>With it, "Ask" sends Claude, an AI service from Anthropic, up to the last minute and a half of the call since your yes, as text, with which side said it where that is clear, and up to five passages of the pages and tickets you brought, or that you ticked under "Search everything", with their titles and ticket numbers. A client's pages are only sent if your list allows it. Surnames and contact details are taken out first, as far as the filter finds them. Everything else stays in, also what somebody says about health or money.</p>
         <p>"Web" sends Claude the search words you confirm. Words that look private are only sent after you confirm them a second time. Claude decides what exactly it asks the search engine.</p>
         <p>Even before you agree, preparing a call and "Search everything" can fetch files from your cloud storage. If you set up Plane, they can send it your API key and workspace, project, and ticket IDs to get tickets and comments. These requests include nothing said on the call.</p>
-        <p>"Ask" and "Web" can download a language model that finds names from huggingface.co as soon as you press them. The Claude program can send usage data about itself.</p>
+        <p>"Ask" and "Web" need the name model before the call. Neither downloads it. A summary after a call can download it. The Claude program can send usage data about itself.</p>
       </div>
       <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>The list of your clients and sources is a file you write yourself; docs/live-help-rule.md of the project shows how. "Ask" and "Web" also need the parts that find names, and the Claude program, signed in. While Claude answers, what "Ask" sends is in a temporary file. All of this is described in docs/live-help-cards.md.</p></div>
       <label class="check"><input id="set-live_help" type="checkbox"> <span>Offer live help for my calls</span></label>
       <p id="set-live_help-note" class="soft" role="status"></p>
       <p class="default" id="default-live_help"></p>
+      <div id="help-checks">
+        <p id="claude-found"></p>
+        <label id="claude-picker" hidden>Claude for live help and summaries
+          <select id="claude-choice"></select>
+        </label>
+        <p class="soft">The name model comes from huggingface.co under AFL-3.0. Press Download to get it. You can close the window.</p>
+        <button type="button" id="names-download">Download the name model, 355 MB</button>
+        <progress id="names-progress" aria-label="Name model download" hidden></progress>
+        <button type="button" id="names-cancel" hidden>Cancel</button>
+        <p id="names-state" role="status"></p>
+        <p class="soft">Check what the program uses now, even with live help off. Everything stays on this computer.</p>
+        <button type="button" id="help-check">Check live help</button>
+        <ul id="help-lines" aria-live="polite"></ul>
+        <div id="help-trial" hidden>
+          <p class="risk">This sends one invented sentence to Anthropic through the Claude program on this computer and counts towards your Claude use. Nothing of yours is in it.</p>
+          <button type="button" id="help-try">Try Claude with an invented sentence</button>
+          <p id="help-result" role="status"></p>
+        </div>
+      </div>
     </section>
     <section class="setting" data-setting="inbox">
       <div class="head"><h3 id="label-inbox">Draft notes</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-inbox" aria-label="More about draft notes">i</button></div>

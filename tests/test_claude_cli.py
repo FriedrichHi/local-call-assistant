@@ -150,19 +150,23 @@ def test_disabled_claude_skips(spool: RecordingSpool, recorded: Manifest, tmp_pa
 def test_batch_launchers_are_never_executed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     launcher = tmp_path / "claude.cmd"
     launcher.write_text("@echo off\n", encoding="utf-8")
-    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: str(launcher))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(claude_cli, "WINDOWS", True)
+    monkeypatch.setattr(claude_cli, "_fallbacks", lambda: [])
     with pytest.raises(ClaudeError, match=r"\.cmd/\.bat launcher"):
         claude_cli.resolve_executable("claude")
 
 
 def test_npm_launcher_resolves_to_its_native_executable(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    launcher = tmp_path / "claude.CMD"
+    launcher = tmp_path / "claude.cmd"
     launcher.write_text("@echo off\n", encoding="utf-8")
     native = tmp_path / claude_cli.NPM_NATIVE_EXECUTABLE
     native.parent.mkdir(parents=True)
     native.write_bytes(b"MZ")
-    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: str(launcher))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(claude_cli, "WINDOWS", True)
+    monkeypatch.setattr(claude_cli, "_fallbacks", lambda: [])
     assert claude_cli.resolve_executable("claude") == str(native)
 
 
@@ -221,10 +225,78 @@ def test_npm_on_windows_is_followed_to_the_program_it_starts(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     launcher = tmp_path / "claude.cmd"
     launcher.write_text("")
-    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: str(launcher))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(claude_cli, "WINDOWS", True)
+    monkeypatch.setattr(claude_cli, "_fallbacks", lambda: [])
     with pytest.raises(ClaudeError, match="launcher"):
         claude_cli.resolve_executable("claude")
     native = tmp_path / claude_cli.NPM_NATIVE_EXECUTABLE
     native.parent.mkdir(parents=True)
     native.write_text("")
     assert claude_cli.resolve_executable("claude") == str(native)
+
+
+def _program(folder: Path, name: str = "claude") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / name
+    file.touch()
+    file.chmod(0o755)
+    return file
+
+
+def test_discovery_skips_relative_and_current_folders(tmp_path, monkeypatch):
+    import os
+    here = tmp_path / "here"
+    _program(here)
+    _program(here / "relative")
+    safe = _program(tmp_path / "safe")
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(claude_cli, "WINDOWS", False)
+    if os.name == "nt":
+        monkeypatch.setattr(claude_cli.shutil, "which", lambda path: path if Path(path).is_file() else None)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "", "relative", str(here), str(safe.parent)]))
+    assert claude_cli.resolve_executable("claude") == str(safe)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    local = _program(tmp_path / ".local/bin")
+    assert claude_cli.resolve_executable("claude") == str(local)
+    assert claude_cli.resolve_executable(str(safe)) == str(safe)
+
+
+def test_windows_fallbacks_and_incomplete_update(tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_cli, "WINDOWS", True, raising=False)
+    monkeypatch.setenv("PATH", ".")
+    for key in ("APPDATA", "LOCALAPPDATA", "USERPROFILE"):
+        monkeypatch.setenv(key, str(tmp_path))
+    _program(tmp_path / "npm", "claude.cmd")
+    with pytest.raises(ClaudeError, match="update"):
+        claude_cli.resolve_executable("claude")
+    native = tmp_path / "npm" / claude_cli.NPM_NATIVE_EXECUTABLE
+    _program(native.parent, native.name)
+    local = _program(tmp_path / ".local/bin", "claude.exe")
+    winget = _program(tmp_path / "Microsoft/WinGet/Links", "claude.exe")
+    assert [c.path for c in claude_cli.discover()] == [native, local, winget]
+
+
+@pytest.mark.parametrize("ext", [".cMd", ".BAT", ".cmd. "])
+def test_even_a_direct_call_cannot_start_batch(ext, monkeypatch):
+    monkeypatch.setattr(claude_cli.subprocess, "run", lambda *a, **k: pytest.fail("batch file"))
+    with pytest.raises(ClaudeError, match="launcher"):
+        claude_cli.run(["claude" + ext], "nothing", 1)
+
+
+def test_system_fallback_and_relative_result(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(claude_cli, "WINDOWS", False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    system = _program(tmp_path / "system")
+    looked = []
+
+    def which(path):
+        looked.append(path)
+        return str(system) if Path(path).as_posix() == "/usr/local/bin/claude" else "relative/claude"
+
+    monkeypatch.setattr(claude_cli.shutil, "which", which)
+    if Path("/usr/local/bin/claude").is_absolute():
+        assert claude_cli.resolve_executable("claude") == str(system)
+        assert all(Path(path).is_absolute() for path in looked)

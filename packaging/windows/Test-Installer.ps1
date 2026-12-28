@@ -224,6 +224,10 @@ foreach ($spot in 'Programs', 'DesktopDirectory') {
 }
 $shown = Get-ItemProperty -LiteralPath $Key
 Assert ($shown.DisplayVersion -match '^\d+\.\d+\.\d+\.\d+$') "Windows shows four numbers as the version ($($shown.DisplayVersion))"
+if ((Split-Path -Leaf $Setup) -eq 'LocalCallAssistant-0.2.0b1-Setup.exe') {
+    Assert ($shown.DisplayVersion -eq '0.2.0.31') 'Windows lists beta 1 as 0.2.0.31'
+    Assert ([version]$shown.DisplayVersion -gt [version]'0.1.0.100') 'beta 1 updates 0.1.0'
+}
 Assert ($shown.DisplayName -eq $Bundle.Name) "Windows shows the name ($($shown.DisplayName))"
 Assert (((Get-ChildItem -LiteralPath $App -Force | ForEach-Object Name | Sort-Object) -join ',') -eq 'program,unins000.dat,unins000.exe') 'the folder has the program and its removal, nothing else'
 Assert-DataUntouched 'after the installation'
@@ -242,6 +246,9 @@ Assert-DataUntouched 'after the speech parts were downloaded'
 # What takes the names out before Ask, Web and a summary comes with the speech parts. Its
 # model is not downloaded here.
 Invoke-Checked $Python @('-B', '-c', 'import numpy, onnxruntime, huggingface_hub; from tokenizers import Tokenizer; from local_call_assistant.privacy import names; print("the parts of the name filter import, onnxruntime", onnxruntime.__version__)')
+# Helpers of the program (a model's download, a device in a recording) talk to it through
+# pipes, and the installed program is pythonw, which has no console of its own.
+Invoke-Checked $Python @('-B', '-c', 'import pathlib, subprocess, sys; w = pathlib.Path(sys.executable).with_name(''pythonw.exe''); r = subprocess.run([str(w), ''-B'', ''-P'', ''-c'', ''import sys; sys.stdout.buffer.write(sys.stdin.buffer.read(4)); print(1, flush=True)''], input=b''ping'', capture_output=True, timeout=60, creationflags=0x08000000); assert r.stdout.startswith(b''ping1''), r; print(''a helper without a console answers through pipes'')')
 # The program makes its folders the first time it is used. From here on nothing may
 # change in the folder with recordings and settings.
 Invoke-Checked $Python @('-B', '-m', 'local_call_assistant', 'status')

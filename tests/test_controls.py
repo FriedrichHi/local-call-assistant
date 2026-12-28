@@ -46,14 +46,15 @@ def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tup
 
 
 def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
-    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 13
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 16
     page.server.controls = Controls(page.server, page.service, page.server.gate)
     host = PUBLIC.removeprefix("https://")
     _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
                               cookie="", host=host, origin=PUBLIC)
     elsewhere = headers["set-cookie"].split(";")[0]
     for route in CONTROL_ROUTES:
-        path = _example(route).replace("controls.js|controls.css|setup.js|setup.css", "setup.js")
+        path = _example(route).replace("check|trial|notice", "check")
+        path = path.replace("controls.js|controls.css|setup.js|setup.css", "setup.js")
         assert not route.public
         assert page.call(route.method, path, host="evil.example")[0] == 421
         assert page.call(route.method, path, cookie="x=y")[0] == 401
