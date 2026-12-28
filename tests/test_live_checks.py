@@ -400,31 +400,54 @@ def test_a_link_is_never_followed_by_the_check(controls, tmp_path, monkeypatch, 
     assert "link" in seen and "notes" not in seen
 
 
-def test_a_slow_start_of_a_download_does_not_hold_up_a_recording(controls, monkeypatch):
-    entered, go, recorded = threading.Event(), threading.Event(), threading.Event()
+@pytest.fixture
+def slow_disk(monkeypatch):
+    """The look at the disk before a download, held up until told."""
+    entered, go = threading.Event(), threading.Event()
+    look = download.shutil.disk_usage
 
-    def start():
+    def slow(path):
         entered.set()
         go.wait(5)
-        return {"running": False}
+        return look(path)
 
-    monkeypatch.setattr(controls.download, "start", start)
+    monkeypatch.setattr(download.shutil, "disk_usage", slow)
+    return entered, go
+
+
+def test_a_slow_start_of_a_download_holds_up_neither_quit_nor_a_recording(controls, slow_disk):
+    entered, go = slow_disk
+    recorded, refused = threading.Event(), threading.Event()
+    controls.download.command = [sys.executable, "-c", "import time; time.sleep(15)"]
     threading.Thread(target=controls.start_download, daemon=True).start()
     assert entered.wait(2)
+
+    def leave():
+        with pytest.raises(Busy):
+            controls.quit(False)
+        refused.set()
+
+    threading.Thread(target=leave, daemon=True).start()
+    assert refused.wait(1)
     threading.Thread(target=lambda: (controls.service.start_recording(), recorded.set()), daemon=True).start()
     assert recorded.wait(1)
     with pytest.raises(RequestError):
         controls.start_download()  # still one at a time
     go.set()
+    _wait(controls.download, lambda s: controls.download._child is not None)
+    controls.download.cancel()
 
 
-def test_a_download_that_starts_while_the_program_ends_is_stopped(controls, monkeypatch):
-    cancelled = []
-
-    def start():
-        controls.outcome = "quit"
-        return {"running": True}
-
-    monkeypatch.setattr(controls.download, "start", start)
-    monkeypatch.setattr(controls.download, "cancel", lambda run=None: cancelled.append(run) or {"running": False})
-    assert controls.start_download() == {"running": False} and cancelled == [None]
+@pytest.mark.parametrize("how", ["cancel", "quit"])
+def test_a_download_stopped_while_it_starts_never_runs(controls, slow_disk, how):
+    entered, go = slow_disk
+    controls.download.command = [sys.executable, "-c", "import time; time.sleep(15)"]
+    threading.Thread(target=controls.start_download, daemon=True).start()
+    assert entered.wait(2)
+    if how == "quit":
+        controls.quit(True)
+    else:
+        controls.download.cancel(controls.download.state()["run"])
+    go.set()
+    state = _wait(controls.download, lambda s: not s["running"])
+    assert controls.download._child is None and "cancelled" in state["message"]

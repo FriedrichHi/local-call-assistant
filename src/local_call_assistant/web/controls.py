@@ -87,7 +87,7 @@ class Controls:
         # this lock, so that nothing starts between "nothing is running" and the end.
         self._lock = threading.RLock()
         self.download = download.name_download()
-        self._checking = self._starting = False
+        self._checking = False
         self._offered: tuple[tuple[str, ...], list[claude_cli.Program]] | None = None
         self._numbers: list[int] = []
         service.start_recording = self._admitted(service.start_recording)
@@ -189,7 +189,7 @@ class Controls:
     def _available(self) -> None:
         if self.outcome is not None:
             raise RequestError(CLOSING, 409)
-        if self._checking or self._starting or self.download.state()["running"]:
+        if self._checking or self.download.state()["running"]:
             raise RequestError("Wait for the check or download to finish, or cancel the download.", 409)
 
     def _before_call(self) -> None:
@@ -200,15 +200,9 @@ class Controls:
     def start_download(self) -> dict[str, Any]:
         with self._lock:
             self._before_call()
-            self._starting = True
-        try:
-            # Outside the lock: a slow disk must not hold up a recording.
-            state = self.download.start()
-        finally:
-            with self._lock:
-                self._starting = False
-                ended = self.outcome is not None
-        return self.download.cancel() if ended else state
+            reserved = self.download.reserve()
+        # Outside the lock: a slow disk must not hold up a recording.
+        return self.download.launch() if reserved else self.download.state()
 
     def check(self, action: str) -> dict[str, Any]:
         with self._lock:
