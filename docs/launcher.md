@@ -61,7 +61,24 @@ opens the log, `.call-assistant\logs\setup.log`.
 - **Port taken:** if another program uses the port of the page, the page runs on a free one
   this time and says so at the top.
 - **Close:** close the window. The program ends about 20 seconds later, unless something
-  is being recorded, written or downloaded.
+  is being recorded, written or downloaded. With **Settings → Calls → When
+  a call starts → Ask me** active for any program, it stays on so it can ask.
+  Click the tray icon or open Call Assistant again to see the page.
+- **Start with Windows** in **Settings → Calls** is off by default. Only the
+  installed program offers it. Choose **Ask me** for at least one ticked
+  program, either at the top or in that program’s own choices. At sign-in
+  only the tray icon appears. Open the page from the icon or the Start
+  menu. A yes in the call question also opens it. Signing in never starts
+  a recording.
+  - Saving Settings updates an older startup command to use `--background`.
+    A second launch with that flag leaves the running program alone.
+    Without a program to watch, or during setup, an update or a settings
+    error, it exits quietly. Open Call Assistant normally to see what
+    needs attention.
+  - Untick the option or turn off the last **Ask me** start choice and
+    save to remove the `LocalCallAssistant` entry under
+    `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Uninstalling
+    removes it too. This affects only your account.
 - **Quit:** the button at the top right ends it at once.
 - **During a recording** nothing ends the program without asking. Quit asks whether to stop
   and save the recording first. If you close the window, the recording goes on, the window

@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import zlib
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -532,7 +533,6 @@ def test_when_the_program_ends_so_does_the_browser_it_started(
     assert not handed_over.terminated and asked == [(7, window.WM_CLOSE, 0, 0)]
 
 
-@pytest.mark.skipif(os.name != "nt", reason="windows are looked up through the Windows API")
 def test_only_the_windows_of_the_browser_with_this_profile_are_the_page(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     widget = window.BROWSER_WINDOW_CLASS
@@ -545,6 +545,8 @@ def test_only_the_windows_of_the_browser_with_this_profile_are_the_page(
                90: (window.PROFILE_WINDOW_CLASS, 10, False, ""),
                91: (window.PROFILE_WINDOW_CLASS, 20, False, "")}
     profiles = {str(window.profile(mine)): 90, str(window.profile(another_copy)): 91}
+
+    measured = []
 
     class User32:
         def FindWindowExW(self, parent, after, kind: str, title: str) -> int | None:  # noqa: N802
@@ -562,6 +564,7 @@ def test_only_the_windows_of_the_browser_with_this_profile_are_the_page(
             return windows[handle][2]
 
         def GetWindowTextLengthW(self, handle: int) -> int:  # noqa: N802
+            measured.append(handle)
             return len(windows[handle][3])
 
         def EnumWindows(self, look_at, _: int) -> None:  # noqa: N802
@@ -570,9 +573,14 @@ def test_only_the_windows_of_the_browser_with_this_profile_are_the_page(
 
     monkeypatch.undo()  # the real lookup, which the tests otherwise never reach
     monkeypatch.setattr(window, "_user32", User32)
+    monkeypatch.setattr(window, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *args: lambda callback: callback, raising=False)
     assert window._page_windows(mine) == [1]
+    assert measured == [1, 5]
+    measured.clear()
     assert window._page_windows(another_copy) == [2]  # same title or not: never mixed up
     assert window._page_windows(tmp_path / "not running") == []
+    assert measured == [2]
 
 
 # ----- the icon --------------------------------------------------------------------------
@@ -801,3 +809,94 @@ def test_prepare_for_settings_only_tries_the_model(tmp_path, monkeypatch, existi
     assert prepare.main(["--model", "tiny", "--home", str(tmp_path), "--no-settings"]) == 0
     assert tried == [(str(folder), "cuda")]
     assert file.read_text() == "# kept" if existing else not file.exists()
+
+
+def test_sign_in_is_quiet_only_on_first_start(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text('[recording]\nprograms = ["mint.exe|on|ask|same"]\n')
+    seen, opened = [], []
+    monkeypatch.setattr(window, "open_page", lambda url, root: opened.append(url))
+    monkeypatch.setattr(starter, "tell", pytest.fail)
+    monkeypatch.setattr(starter, "bring_up", lambda config: pytest.fail("brought forward"))
+
+    def run_page(config, pipeline, *, open_browser, desktop):
+        seen.append((open_browser, desktop.background))
+        if len(seen) == 1:
+            desktop.open_url("from tray")
+            desktop.outcome = controls_module.RESTART
+            (tmp_path / "config.toml").write_text("")
+        return 0
+
+    monkeypatch.setattr(starter, "serve", run_page)
+    args = ["--home", str(tmp_path)]
+    assert starter.main([*args, "--background"]) == 0
+    assert seen == [(False, True), (False, False)] and opened == ["from tray"]
+    assert starter.main(args) == 0
+    assert seen[-1] == (True, False)
+
+
+def test_second_sign_in_never_raises_the_page(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text('[recording]\ncall_start = "ask"\n')
+    raised = []
+    monkeypatch.setattr(starter, "bring_up", lambda config: raised.append(True) or 0)
+    monkeypatch.setattr(starter, "serve", lambda *a, **kw: ALREADY_RUNNING)
+    args = ["--home", str(tmp_path)]
+    assert starter.main([*args, "--background"]) == 0
+    assert not raised
+    assert starter.main(args) == 0
+    assert raised == [True]
+
+
+def test_nothing_to_watch_at_sign_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(starter, "tell", pytest.fail)
+    monkeypatch.setattr(starter, "serve", lambda *a, **kw: pytest.fail("started"))
+    args = ["--home", str(tmp_path), "--background"]
+    assert starter.main(args) == 0
+    (tmp_path / "config.toml").write_text('[recording]\ncall_start = "ask"\n')
+    monkeypatch.setattr(installed, "being_maintained", lambda: True)
+    starter.main(args)
+    monkeypatch.setattr(installed, "being_maintained", lambda: False)
+    monkeypatch.setattr(starter, "_setup_changed", lambda: True)
+    monkeypatch.setattr(starter, "_hand_over_to_launcher", lambda: pytest.fail("launcher"))
+    starter.main(args)
+    (tmp_path / "config.toml").write_text("[broken")
+    starter.main(args)
+    messages = []
+    monkeypatch.setattr(starter, "tell", messages.append)
+    assert starter.main(args[:-1]) == 2
+    assert "mistake" in messages[0]
+
+
+def test_sign_in_with_unfinished_setup_never_opens_a_port(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text('[recording]\ncall_start = "ask"\n')
+    monkeypatch.setattr(starter, "tell", pytest.fail)
+    monkeypatch.setattr(app_module.first_start.FirstStart, "here",
+                        lambda config: SimpleNamespace(held=True, stop=lambda: None))
+    monkeypatch.setattr(app_module, "_page_server", lambda *a: pytest.fail("server opened"))
+    starter.main(["--home", str(tmp_path), "--background"])
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_sign_in_only_serves_with_a_watcher_and_opens_from_tray(tmp_path, monkeypatch, available):
+    from contextlib import nullcontext
+
+    (tmp_path / "config.toml").write_text('[recording]\ncall_start = "ask"\n')
+    opened, icons, served = [], [], []
+
+    def add(service, show):
+        if available:
+            service.calls = SimpleNamespace(show_page=show, background=True, close=lambda: None,
+                                            watcher=SimpleNamespace(cancel=threading.Event()))
+
+    def wait():
+        served.append(True)
+        assert not opened and len(icons) == 1
+        icons[0]()
+
+    server = SimpleNamespace(server_address=("127.0.0.1", 9000), serve_forever=wait)
+    monkeypatch.setattr(app_module, "_page_server", lambda *args: nullcontext(server))
+    monkeypatch.setattr(app_module, "_add_recorder", add)
+    monkeypatch.setattr(app_module.call_background, "tray", lambda show, stop: icons.append(show))
+    monkeypatch.setattr(starter, "tell", pytest.fail)
+    monkeypatch.setattr(window, "open_page", lambda url, root: opened.append(url))
+    assert starter.main(["--home", str(tmp_path), "--background"]) == 0
+    assert bool(served) == bool(icons) == bool(opened) == available

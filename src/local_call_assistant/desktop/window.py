@@ -118,7 +118,7 @@ def _page_windows(runtime_root: Path) -> list[int]:
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def look_at(window: int, _: int) -> bool:
-        # With a title: the browser also has small helper windows without one.
+        # Only our profile’s browser. Its untitled helper windows are not the page.
         if (user32.IsWindowVisible(window) and _class_of(user32, window) == BROWSER_WINDOW_CLASS
                 and _process_of(user32, window) == owner
                 and user32.GetWindowTextLengthW(window) > 0):

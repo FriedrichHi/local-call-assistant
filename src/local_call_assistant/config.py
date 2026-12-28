@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from local_call_assistant import call_programs
+
 APP_DIR_NAME = "local-call-assistant"
 CONFIG_FILE_NAME = "config.toml"
 HOME_ENV = "LCA_HOME"
@@ -115,7 +117,7 @@ class ObsidianConfig:
     inbox: Path | None = None
 
 
-CALL_END_MODES = ("auto", "ask", "off")
+CALL_END_MODES = call_programs.END
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,8 @@ class Config:
     live: LiveConfig = field(default_factory=LiveConfig)
     live_help: LiveHelpConfig = field(default_factory=LiveHelpConfig)
     call_end: str = "auto"
+    call_start: str = "off"
+    programs: dict[str, call_programs.Rule] = field(default_factory=dict)
 
     @property
     def audio_destination(self) -> str:
@@ -368,6 +372,8 @@ def _from_dict(root: Path, data: dict[str, Any]) -> Config:
     recording = data.get("recording", {})
     if not isinstance(recording, dict) or recording.get("call_end", Config.call_end) not in CALL_END_MODES:
         raise ValueError("[recording] call_end must be auto, ask or off")
+    if recording.get("call_start", Config.call_start) not in call_programs.START:
+        raise ValueError("[recording] call_start must be off or ask")
     obsidian = data.get("obsidian", {})
     inbox = obsidian.get("inbox")
     max_attempts = int(data.get("max_attempts", 3))
@@ -382,6 +388,8 @@ def _from_dict(root: Path, data: dict[str, Any]) -> Config:
     homeserver = _homeserver_from(data.get("homeserver", {}), transcription)
     return Config(
         runtime_root=root,
+        call_start=recording.get("call_start", Config.call_start),
+        programs=call_programs.parse(recording.get("programs", [])),
         call_end=recording.get("call_end", Config.call_end),
         max_attempts=max_attempts,
         ingest_min_age_seconds=float(data.get("ingest_min_age_seconds", 60.0)),

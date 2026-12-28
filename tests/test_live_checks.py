@@ -33,7 +33,7 @@ def controls(tmp_path, monkeypatch):
         path.touch()
         path.chmod(0o755)
     worker = SimpleNamespace(add=lambda job: None, busy_with=lambda: (None, []))
-    service = SimpleNamespace(config=load_config(tmp_path), worker=worker,
+    service = SimpleNamespace(config=load_config(tmp_path), worker=worker, calls=None,
                               start_recording=lambda: None, recorder_status=lambda: {"state": "idle"})
     made = Controls(SimpleNamespace(), service, None)
     monkeypatch.setattr(made, "_shut_down", lambda: None)

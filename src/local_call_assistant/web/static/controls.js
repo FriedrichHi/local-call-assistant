@@ -89,7 +89,7 @@
   const fields = {
     transcription: "set-transcription", model: "set-model", language: "set-language",
     device: "set-device", live: "set-live", summaries: "set-summaries",
-    call_end: "set-call_end", live_help: "set-live_help", inbox: "set-inbox",
+    call_start: "set-call_start", call_end: "set-call_end", live_help: "set-live_help", inbox: "set-inbox",
   };
   /** The only settings the first start chooses (desktop/first_start.py, chosen). */
   const FROM_SETUP = ["transcription", "model"];
@@ -107,6 +107,128 @@
 
   /** Whether the form says something else than the settings it was filled with. */
   const differs = (name) => plain(valueOf(name)) !== known.values[name];
+
+  const programs = new Map();
+  function callEdits() {
+    const edits = [];
+    for (const [name, { row, tick, start, end }] of programs) {
+      if (!row || row.enabled !== tick.checked || row.start !== start.value || row.end !== end.value) {
+        edits.push([name, tick.checked ? "on" : "off", start.value, end.value].join("|"));
+      }
+    }
+    return edits;
+  }
+
+  function canWatch() {
+    const main = byId("set-call_start");
+    if (main.disabled) return false;
+    const asks = (value, inherited) => value === "same" ? inherited : value === "ask";
+    const all = main.value === "ask";
+    const group = programs.get("Browsers");
+    const browsers = group?.tick.checked && asks(group.start.value, all);
+    if (group?.tick.checked && known.programs.hidden_browser_starts?.some(value => asks(value, browsers))) {
+      return true;
+    }
+    for (const [name, { row, tick, start }] of programs) {
+      if (!tick.checked || name === "Browsers") continue;
+      if (row?.group === "browser") {
+        if (group?.tick.checked && asks(start.value, browsers)) return true;
+      } else if (asks(start.value, all)) return true;
+    }
+    return false;
+  }
+
+  function startupChanged() {
+    return known?.startup != null && known.startup !== byId("set-startup").checked;
+  }
+
+  function callRow(row, parent, browsers = [], added = false) {
+    const box = document.createElement("div");
+    box.className = "call-row";
+    const label = document.createElement("label");
+    label.className = "check";
+    const tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.checked = row.enabled;
+    label.append(tick, row.name);
+    box.append(label);
+    if (row.found) {
+      const note = document.createElement("small");
+      note.textContent = "Found on this computer";
+      box.append(note);
+    }
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    details.append(summary);
+    const select = (name, title) => {
+      const field = document.createElement("select");
+      field.setAttribute("aria-label", row.name + " — " + title);
+      field.add(new Option("Same as above", "same"));
+      for (const option of byId("set-call_" + name).options) {
+        field.add(new Option(option.dataset.label || option.text, option.value));
+      }
+      field.value = row[name];
+      const caption = document.createElement("label");
+      caption.append(title, field);
+      details.append(caption);
+      return field;
+    };
+    const start = select("start", "When a call starts");
+    const end = select("end", "When it ends");
+    programs.set(row.name, { row: added ? null : row, tick, start, end });
+    const describe = () => {
+      const own = start.value !== "same" || end.value !== "same";
+      summary.textContent = (browsers.length ? "Browsers · " : "") + (own ? "Own choices" : "Same as above");
+      summary.setAttribute("aria-label", row.name + " — " + summary.textContent);
+    };
+    describe();
+    for (const control of [tick, start, end]) {
+      control.addEventListener("change", () => { describe(); marks(); });
+    }
+    if (row.name === "Browsers") {
+      const note = document.createElement("p");
+      note.className = "soft";
+      note.textContent = "A browser on the microphone counts as a call. The program can't see which website it is, so a call with an AI assistant in a browser counts too.";
+      box.append(note);
+      for (const browser of browsers) callRow(browser, details);
+    }
+    box.append(details);
+    parent.append(box);
+    return tick;
+  }
+
+  function showCalls(data, keep) {
+    byId("watch-failed").hidden = !data.watch_failed;
+    byId("startup-option").hidden = data.startup == null;
+    if (keep && programs.size) return; // keep focus, folds and unsaved choices
+    byId("set-startup").checked = Boolean(data.startup);
+    programs.clear();
+    byId("call-first").replaceChildren();
+    byId("call-extra").replaceChildren();
+    byId("call-more").open = false;
+    if (!data.programs) return;
+    const { rows, add } = data.programs;
+    const browsers = rows.filter(row => row.group === "browser");
+    for (const row of rows) {
+      if (row.group !== "browser") callRow(row, byId(row.group === "more" ? "call-extra" : "call-first"),
+        row.name === "Browsers" ? browsers : []);
+    }
+    const picker = byId("call-add");
+    picker.replaceChildren(new Option(add.length ? "Choose a program" : "No other programs seen", ""),
+      ...add.map(({ file, product }) => new Option(product ? file + " — " + product : file, file)));
+    picker.disabled = !add.length;
+    picker.onchange = () => {
+      const name = picker.value;
+      if (!name || programs.has(name)) return;
+      const tick = callRow({ name, enabled: true, start: "same", end: "same", found: true },
+        byId("call-first"), [], true);
+      picker.selectedOptions[0].remove();
+      picker.value = "";
+      tick.focus();
+      marks();
+    };
+  }
+  byId("set-startup").addEventListener("change", marks);
 
   /** Show the settings. With keep, what the user changed and has not saved stays. */
   function fill(data, keep = false) {
@@ -140,11 +262,13 @@
     }
     language.value = values.language;
     byId("set-device").value = values.device;
+    byId("set-call_start").value = values.call_start;
+    byId("set-call_start").disabled = !data.session_watch;
     byId("set-call_end").value = values.call_end;
     byId("end-available").hidden = !data.session_watch;
     byId("end-unavailable").hidden = Boolean(data.session_watch);
     // A list names its default itself, so nothing at its side has to.
-    for (const name of ["language", "device", "call_end"]) {
+    for (const name of ["language", "device", "call_start", "call_end"]) {
       for (const option of byId(fields[name]).options) {
         option.dataset.label = option.dataset.label || option.text;
         option.text = option.dataset.label + (data.defaults && option.value === data.defaults[name] ? " (default)" : "");
@@ -153,6 +277,7 @@
     byId("set-live").checked = values.live;
     byId("set-summaries").checked = values.summaries;
     byId("set-live_help").checked = values.live_help;
+    showCalls(data, keep);
     showPrograms(data.claude, keep);
     showDownload(data.download);
     notes(data);
@@ -199,9 +324,12 @@
   function marks() {
     // For the button that leaves this window without saving (setup.js): is there
     // anything that Save would send?
+    const startup = byId("set-startup");
+    startup.disabled = !canWatch();
+    if (startup.disabled) startup.checked = false;
     const icons = known && known.shortcuts && (byId("set-icon-desktop").checked !== known.shortcuts.desktop
       || byId("set-icon-start").checked !== known.shortcuts.start_menu);
-    byId("settings").dataset.unsaved = Object.keys(chosenValues()).length || icons || choice.value ? "1" : "";
+    byId("settings").dataset.unsaved = Object.keys(chosenValues()).length || icons || choice.value || callEdits().length || startupChanged() ? "1" : "";
     if (!known || !known.defaults) return;
     for (const name of Object.keys(fields)) {
       const field = byId(fields[name]);
@@ -478,6 +606,9 @@
       const before = (await ask("/api/app")).answer.started;
       const sent = chosenValues();
       const program = choice.value ? { program: Number(choice.value) } : {};
+      const edits = callEdits();
+      if (edits.length) program.programs = edits;
+      if (startupChanged()) program.startup = byId("set-startup").checked;
       const send = (anyway) => ask("/api/app/settings", { values: sent, anyway, ...program });
       let { status, answer } = await send(false);
       if (status === 409 && answer.reason === "working") {
@@ -491,6 +622,10 @@
       // An answer that was asked for before the save shows the file as it was: it is dropped.
       asked += 1;
       choice.value = "";
+      if ("startup" in program) known.startup = program.startup;
+      for (const item of programs.values()) {
+        item.row = { ...item.row, enabled: item.tick.checked, start: item.start.value, end: item.end.value };
+      }
       known.values = { ...known.values, ...sent }; // what the file says now: from here on, "changed" means changed from this
       for (const name of Object.keys(sent)) if (!differs(name)) touched.delete(name);
       marks();

@@ -64,12 +64,13 @@ def _device(value: dict) -> Device:
 
 class _Child:
     def __init__(self, request: dict[str, str], cancel: threading.Event,
-                 *, command: tuple[str, ...] | None = None) -> None:
+                 *, command: tuple[str, ...] | None = None, timeout: float | None = None) -> None:
         if cancel.is_set():
             raise CaptureError("The change was cancelled.")
         self.process = subprocess.Popen(
             command or COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+        self.timeout = timeout or TIMEOUT
         self.job = None
         self.closed = threading.Event()
         self.active = self.samples = time.monotonic()
@@ -102,7 +103,7 @@ class _Child:
                 if now - self.active > START_TIMEOUT:
                     break
                 continue
-            if now - self.active > TIMEOUT or (self.microphone and now - self.samples > TIMEOUT):
+            if now - self.active > self.timeout or (self.microphone and now - self.samples > TIMEOUT):
                 break
         self.close()
         self._reap()
@@ -112,8 +113,12 @@ class _Child:
             from local_call_assistant.capture import windows_job
             windows_job.close(self.job)
         self.process.wait()
-        self.process.stdin.close()
-        self.process.stdout.close()
+        try:
+            self.process.stdin.close()
+        except OSError:  # a broken pipe; Windows also calls it an invalid argument
+            pass  # a killed watcher can leave a buffered poll request
+        finally:
+            self.process.stdout.close()
 
     def close(self) -> None:
         self.closed.set()

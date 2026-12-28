@@ -269,7 +269,14 @@ function remembered(side) {
   catch { return null; } // private browsing can disable storage
 }
 
+function shareChoice(side, id) {
+  if (/^[0-9a-f]{64}$/.test(id)) api("/api/recorder/preference", { side, id }).catch(error => {
+    byId("device-error").textContent = error.message;
+  });
+}
+
 function remember(side, id) {
+  shareChoice(side, id);
   try { localStorage.setItem(`record-${side}`, id); }
   catch { /* the choice still works for this page */ }
   choices[side] = id;
@@ -304,6 +311,7 @@ async function loadDevices() {
       // Preserve a selection made while this request was on its way.
       select.dataset.list = signature;
       const used = fillDevices(select, devices, id);
+      if (id && used?.id === id) shareChoice(side, id);
       byId(`fallback-${side}`).textContent = id && used?.id !== id
         ? (used ? `Your choice isn't available. Using ${used.name} instead.` : "Your choice isn't available.")
         : "";
@@ -391,6 +399,7 @@ for (const side of sides) {
   const select = byId(`device-${side}`);
   select.addEventListener("change", () => {
     choices[side] = select.value;
+    shareChoice(side, select.value);
     delete select.dataset.list;
     byId(`fallback-${side}`).textContent = "";
   });
@@ -569,6 +578,8 @@ function showRecording(status) {
     cardsView.edit = false;
   }
   byId("record").hidden = running || status.state === "unavailable";
+  setText("start-notice", status.call_question
+    ? "A program is using the microphone. Record this call? Answer below and press Start recording, or ignore this to skip." : "");
   if (!running) {
     document.title = "Local Call Assistant";
     showLive(null);
@@ -957,6 +968,7 @@ async function followRecorder() {
         answer();
       }
     } catch { /* retry below */ }
+    setText("start-notice", "");
     askForRecording();
     if (RUNNING.includes(recording.status.state)) {
       recording.disconnected = true;

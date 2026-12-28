@@ -1374,6 +1374,7 @@ begin
   end;
   if CurUninstallStep = usUninstall then
   begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'LocalCallAssistant');
     // Only icons that are still ours.
     RemoveOwnIcon('{userprograms}');
     RemoveOwnIcon('{userdesktop}');

@@ -33,6 +33,7 @@ from local_call_assistant.live_help.desk import Desk, DeskError, plane_tickets
 from local_call_assistant.privacy.deidentify import DeidentifyError, NameFinder
 
 if TYPE_CHECKING:  # it needs numpy and PyAV, which only recording installs
+    from local_call_assistant.web.calls import Calls
     from local_call_assistant.recording.recorder import Recorder
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ class Service:
         self.worker = worker
         self.incoming = config.runtime_root / INCOMING_DIR
         self.recorder: Recorder | None = None
+        self.calls: Calls | None = None
         self.no_recorder_reason = ""
         self.live_help: Desk | None = _desk(config)
         self.cards: dict[str, list[_StoredCard]] = {}  # per running recording, newest first
@@ -197,6 +199,9 @@ class Service:
 
     def _recorder_status(self) -> dict[str, Any]:
         status = self._recorder().status()
+        # The local page only needs a cue. Its existing form starts a manual recording.
+        if status["state"] == "idle" and self.calls and self.calls.asking():
+            status["call_question"] = True
         job_id = status.get("job_id")
         consent = self.spool.consent.get(job_id) if job_id else None
         if consent is not None and consent.confirmed:
@@ -421,13 +426,17 @@ class Service:
 
     def start_recording(self, state: str, remark: str, summary: bool,
                         chosen: dict[str, str], live_help: str = "off",
-                        live_help_note: str = "", sequence: str = "") -> str:
+                        live_help_note: str = "", sequence: str = "",
+                        *, question: Callable[[], bool] | None = None) -> str:
         consent = self._confirmation(state, remark, summary)
         choice = _live_help_choice(live_help)
         if choice is not LiveHelp.OFF:
             consent = replace(consent, live_help=choice, live_help_at=consent.at,
                               live_help_note=clean_remark(live_help_note))
-        job = self._recorder().start(consent, chosen, sequence)
+        if question is None:
+            job = self._recorder().start(consent, chosen, sequence)
+        else:
+            job = self._recorder().start(consent, chosen, sequence, question=question)
         if consent.live_help_allowed:
             self._preload()
         return job

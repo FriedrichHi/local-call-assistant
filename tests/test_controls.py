@@ -430,7 +430,7 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     shown = page.json("GET", "/api/app/settings")
     assert shown["values"] == {"transcription": True, "model": "small", "language": "",
                                "device": "auto", "live": False, "summaries": False,
-                               "live_help": False, "inbox": "", "call_end": "auto"}
+                               "live_help": False, "inbox": "", "call_start": "off", "call_end": "auto"}
     assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 9
     assert page.json("POST", "/api/app/settings", {"values": shown["values"]}) == {"restart": None}
     assert made.outcome is None and not (page.root / "config.toml").exists()
@@ -499,7 +499,7 @@ def test_only_what_was_asked_for_is_written(page: Page, monkeypatch: pytest.Monk
 
 
 def test_settings_report_when_the_running_program_needs_a_restart(tmp_path: Path) -> None:
-    service = Mock(config=load_config(tmp_path))
+    service = Mock(calls=None, config=load_config(tmp_path))
     controls = Controls(Mock(), service, Mock())
     assert controls.settings()["needs_restart"] is False
     # A file-only choice can require a restart even when both switches still match.
@@ -629,7 +629,7 @@ def test_ending_twice_ends_once(page: Page, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def speech_controls(tmp_path, monkeypatch):
-    service = Mock(config=load_config(tmp_path), recorder=None, live_help=None)
+    service = Mock(calls=None, config=load_config(tmp_path), recorder=None, live_help=None)
     service.recorder_status.return_value = {"state": "idle"}
     service.worker.busy_with.return_value = (None, [])
     made = Controls(Mock(), service, Mock(), desktop=True)

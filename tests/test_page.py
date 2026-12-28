@@ -149,7 +149,7 @@ def _example(route) -> str:
 
 
 def test_the_route_table_is_what_the_tests_below_walk_through() -> None:
-    assert len(ROUTES) == 38
+    assert len(ROUTES) == 39
     assert {_example(r) for r in ROUTES if r.public} == {
         "/sign-in", "/api/sign-in", "/static/sign-in.js", "/static/page.css", "/static/icon.svg"}
 
@@ -181,7 +181,7 @@ def test_the_microphone_cannot_be_controlled_from_another_device(page: Page) -> 
                               cookie="", host=host, origin=PUBLIC)
     cookie = headers["set-cookie"].split(";")[0]
     recorder_routes = [r for r in ROUTES if "/api/recorder" in r.pattern.pattern]
-    assert len(recorder_routes) == 10
+    assert len(recorder_routes) == 11
     for route in recorder_routes:
         assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
                          cookie=cookie)[0] == 403

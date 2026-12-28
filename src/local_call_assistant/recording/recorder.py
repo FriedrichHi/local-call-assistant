@@ -23,12 +23,12 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from local_call_assistant.capture import Backend, CaptureError, Device, RecorderError
-from local_call_assistant.capture.session_watch import Watcher
+from local_call_assistant.call_programs import Choices
 from local_call_assistant.desktop import recording_notice
 from local_call_assistant.consent import Consent, ConsentError
 from local_call_assistant.recording.call_end import CallEnd, Notice
@@ -37,6 +37,9 @@ from local_call_assistant.recording.resample import ToMono
 from local_call_assistant.recording.session import RecordingSession
 from local_call_assistant.recording.timeline import RATE, Timeline
 from local_call_assistant.storage.spool import RecordingSpool
+
+if TYPE_CHECKING:
+    from local_call_assistant.web.calls import Feed
 
 CHANNELS = 2
 TICK_SECONDS = 0.1
@@ -75,7 +78,7 @@ class _Running:
     last_tick: float
     last_disk_check: float
     end: CallEnd
-    watcher: Watcher | None = None
+    watcher: Feed | None = None
     window: threading.Event | None = None
     held: bytearray = field(default_factory=bytearray)
     trimmed: bool = False
@@ -100,9 +103,10 @@ class Recorder:
                  live: Callable[[], Any] | None = None,
                  on_ended: Callable[[str], None] | None = None,
                  call_end: str = "auto",
-                 watcher: Callable[[], Watcher] | None = Watcher if sys.platform == "win32" else None) -> None:
+                 watcher: Callable[[], Feed] | None = None, choices: Choices | None = None) -> None:
         self._call_end = call_end
         self._watcher = watcher
+        self._choices = choices
         self._automatic = False
         self._spool = spool
         self._backend = backend
@@ -125,7 +129,8 @@ class Recorder:
     def devices(self) -> dict[str, list[Device]]:
         return self._backend.devices()
 
-    def start(self, consent: Consent, chosen: dict[str, str], sequence: str | None = None) -> str:
+    def start(self, consent: Consent, chosen: dict[str, str], sequence: str | None = None,
+              *, question: Callable[[], bool] | None = None) -> str:
         if not isinstance(consent, Consent) or not consent.confirmed:
             raise ConsentError("a recording cannot start before consent is confirmed")
         with self._lock:
@@ -136,9 +141,11 @@ class Recorder:
                 raise RecorderError("the program is stopping")
             if self._running is not None:
                 raise RecorderError("a recording is already running")
-            if not self._is_shown(self._clock()):
+            if question is None and not self._is_shown(self._clock()):
                 raise RecorderError("keep the page open while recording")
             self._require_space(0)
+            if question is not None and not question():
+                raise RecorderError("That question is no longer open.")
             running = self._open(consent, chosen)
             self._running, self._message, self._reopened = running, "", False
             self._alone_since = None
@@ -176,7 +183,7 @@ class Recorder:
             devices.close()
             raise
         return _Running(session=session, job_id=job_id, devices=devices,
-                        timeline=Timeline(started), end=CallEnd(self._call_end, started),
+                        timeline=Timeline(started), end=CallEnd(self._call_end, started, self._choices),
                         started=started, last_tick=started,
                         last_disk_check=started, heard_at=dict.fromkeys(Timeline.SIDES, started))
 
@@ -197,7 +204,8 @@ class Recorder:
                 return
             now = self._clock()
             self._reset_end(running, now)
-            self._stop_watch(running)
+            if not self._choices:
+                self._stop_watch(running)
             self._write_settled(running, now, everything=True)
             running.session.pause()
             running.paused_at = now
@@ -398,7 +406,7 @@ class Recorder:
     # ----- end of call --------------------------------------------------------
 
     def _start_watch(self, running: _Running) -> None:
-        if self._watcher and running.end.mode != "off":
+        if self._watcher and not running.watcher and (self._choices or running.end.mode != "off"):
             try:
                 running.watcher = self._watcher()
             except Exception:
@@ -425,7 +433,7 @@ class Recorder:
 
     def _check_end(self, running: _Running, now: float) -> None:
         end = running.end
-        if end.mode == "off":
+        if end.mode == "off" and not self._choices:
             return
         before = end.notice
         try:

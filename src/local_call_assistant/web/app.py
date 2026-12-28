@@ -13,7 +13,7 @@ from types import FrameType
 
 from local_call_assistant.capture import CaptureError, system_backend
 from local_call_assistant.config import Config
-from local_call_assistant.desktop import first_start, installed
+from local_call_assistant.desktop import call_background, first_start, installed
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.auth import Gate, load_or_create_key
@@ -46,6 +46,7 @@ class Desktop:
     started: Callable[[int], None] = lambda port: None  # the page is up, on this port
     port: int | None = None  # the port of the round before, when it starts again in place
     outcome: str | None = None  # why the page ended, set when serve returns
+    background: bool = False  # first launch from the Windows Run entry
 
 
 def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
@@ -70,6 +71,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
     # the work in progress is ended too and not left running on its own.
     signal.signal(signal.SIGTERM, _interrupt)
     try:
+        if desktop and desktop.background and setup and setup.held:
+            return 0
         gate = Gate(load_or_create_key(config.runtime_root))
         with _page_server(config, service, gate, desktop) as server:
             port = server.server_address[1]
@@ -83,12 +86,16 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
                 service.no_recorder_reason = first_start.NOT_SET_UP
             else:
                 _add_recorder(service, lambda: _open_page(gate, port, open_url))
+            if desktop and desktop.background and not (service.calls and service.calls.watcher):
+                return 0  # no recording backend, so nothing can watch for calls
             worker.start()
             controls.updates.schedule()
             _announce(config, port)
             if desktop is not None:
                 desktop.started(port)
-                if config.page.public_origin is None:  # other devices use it without a window
+                if service.calls and service.calls.background and service.calls.watcher:
+                    call_background.tray(service.calls.show_page, service.calls.watcher.cancel)
+                elif config.page.public_origin is None:  # other devices use it without a window
                     controls.watch()
             # Also when it starts again in place on another port: the window that is
             # open only knows the old one (the starter closes it).
@@ -117,6 +124,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
             service.live_help.dispose("The page closed.")
         if setup is not None:
             setup.stop()  # a download in progress ends with the program
+        if service.calls:
+            service.calls.close()
         if service.recorder is not None:
             service.recorder.close()
         worker.close()
@@ -174,9 +183,16 @@ def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
         service.no_recorder_reason = (f"The recording part is incomplete ({error.name} is missing). "
                                       'Run: pip install -e ".[recording]"')
         return
+    if sys.platform == "win32":
+        from local_call_assistant.web.calls import Calls
+        service.calls = Calls(service, show_page)
     service.recorder = Recorder(service.spool, backend, service.recording_saved, show_page,
+                                watcher=service.calls.subscribe if service.calls else None,
+                                choices=service.calls.choices if service.calls else None,
                                 live=_live_factory(service.config),
                                 on_ended=service.recording_ended, call_end=service.config.call_end)
+    if service.calls:
+        service.calls.run()
 
 
 def _live_factory(config: Config) -> Callable[[], object] | None:

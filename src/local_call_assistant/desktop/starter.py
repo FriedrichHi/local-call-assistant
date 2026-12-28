@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
+from local_call_assistant.call_programs import Choices
 from local_call_assistant.config import Config, config_path, load_config
 from local_call_assistant.desktop import installed, window
 from local_call_assistant.storage.filelock import JobLock
@@ -65,6 +66,7 @@ class Refused(Exception):
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="call-assistant", description=NAME)
     parser.add_argument("--home", help="runtime root (default: per-user app data folder)")
+    parser.add_argument("--background", action="store_true", help="watch for calls at sign-in")
     parser.add_argument("--quit", action="store_true", help="ask the running program to end")
     parser.add_argument("--anyway", action="store_true",
                         help="with --quit: also when a transcript is being written")
@@ -103,8 +105,8 @@ def _main(args: argparse.Namespace) -> int:
     home = Path(args.home) if args.home else None
     try:
         config = load_config(home)
-    except (ValueError, TypeError, tomllib.TOMLDecodeError, OSError) as error:
-        if not args.quit:  # asked by a script, which must not wait for a click on a window
+    except (ValueError, TypeError, AttributeError, tomllib.TOMLDecodeError, OSError) as error:
+        if not args.quit and not args.background:
             tell(_settings_mistake(home, error))
         return 2
     try:
@@ -112,16 +114,19 @@ def _main(args: argparse.Namespace) -> int:
             return ask_to_end(config, args.anyway, _own_folder())
         inside = _inside_the_program(config)
         if inside is not None:
-            tell(inside)
+            if not args.background:
+                tell(inside)
             return 2
+        if args.background:
+            return run(config, home, background=True)
         return run(config, home)
     except Exception:  # noqa: BLE001 - there is no console to show it on
-        if args.quit:  # asked by an installer or a script: never a window to click on
+        if args.quit or args.background:  # unattended launch
             try:
                 _log(config.runtime_root, traceback.format_exc())
             except OSError:
                 pass
-            return NO_ANSWER
+            return NO_ANSWER if args.quit else 1
         tell(f"{NAME} ran into a problem and has to close.\n\nThe details are in\n"
              f"{_log(config.runtime_root, traceback.format_exc())}")
         return 1
@@ -131,10 +136,14 @@ def _inside_the_program(config: Config) -> str | None:
     return installed.kept_inside(config.runtime_root, config_path(config.runtime_root))
 
 
-def run(config: Config, home: Path | None) -> int:
-    if _setup_changed():
+def run(config: Config, home: Path | None, *, background: bool = False) -> int:
+    if background:
+        if (_is_running(config) or installed.being_maintained() or _setup_changed()
+                or not Choices(config.call_start, config.call_end, config.programs).watches()):
+            return 0
+    elif _setup_changed():
         return _hand_over_to_launcher()
-    if installed.being_maintained():
+    elif installed.being_maintained():
         # Nothing new starts. Only the window of a program that already runs is brought
         # up: that is how somebody gets to a recording to stop it.
         if _is_running(config):
@@ -153,22 +162,24 @@ def run(config: Config, home: Path | None) -> int:
 
         # After new settings the page comes back on the port its window knows.
         desktop = Desktop(open_url=lambda address: window.open_page(address, root),
-                          started=started, port=ports[-1] if ports else None)
+                          started=started, port=ports[-1] if ports else None,
+                          background=background)
         from local_call_assistant.cli import build_pipeline  # imports the whole program
 
         try:
-            code = serve(config, build_pipeline(config), open_browser=first, desktop=desktop)
+            code = serve(config, build_pipeline(config), open_browser=first and not background,
+                         desktop=desktop)
         finally:
             _remove_own(state)
         if code == ALREADY_RUNNING:
-            return bring_up(config)
+            return 0 if background else bring_up(config)
         if desktop.outcome != RESTART:
             window.close(root)  # no dead window stays behind, and no browser in the background
             return code
-        first = False
+        first = background = False  # a restart follows a choice on the page
         try:
             config = load_config(home)
-        except (ValueError, TypeError, tomllib.TOMLDecodeError, OSError) as error:
+        except (ValueError, TypeError, AttributeError, tomllib.TOMLDecodeError, OSError) as error:
             tell(_settings_mistake(home, error))
             return 2
 

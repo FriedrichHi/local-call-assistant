@@ -74,6 +74,24 @@ test("recording screen, with the offline recorder", async t => {
   assert.equal(await page.locator("#record-consent input:checked[name=record-consent]").count(), 0);
   assert.ok(await page.locator("#record-button").isDisabled());
   assert.equal(await page.evaluate(()=>posts.filter(p=>p.url.endsWith("/start")).length), 0);
+  const answer = page.locator('#record-consent input[value="only-me"]');
+  await answer.focus();
+  await page.evaluate(()=>display({state:"idle", sequence:"new", call_question:true}));
+  assert.match(await page.locator("#start-notice[role=status]").innerText(), /Record this call/);
+  assert.ok(await answer.evaluate(el=>document.activeElement===el));
+  assert.ok(await page.locator("#record-button").isDisabled());
+  await page.keyboard.press("Space");
+  await page.selectOption("#device-microphone", "mic");
+  await page.selectOption("#device-computer", "out");
+  await page.locator("#record-button").press("Enter");
+  await page.waitForFunction(()=>posts.some(p=>p.url.endsWith("/start")));
+  const start = await page.evaluate(()=>posts.find(p=>p.url.endsWith("/start")));
+  assert.equal(start.url, "/api/recorder/start");
+  assert.equal(start.sequence, "new");
+  assert.equal(start.state, "only-me");
+  assert.ok(!("token" in start));
+  await page.evaluate(()=>display({state:"idle", sequence:"next"}));
+  assert.equal(await page.locator("#start-notice").textContent(), "");
   await scene("short");
   await field.focus();
   for (const selector of ["#live-help-ask", "#ask-span", ".card-item summary", ".card-item button", "#sound"]) {
