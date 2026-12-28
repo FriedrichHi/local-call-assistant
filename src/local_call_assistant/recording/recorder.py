@@ -73,6 +73,7 @@ class _Running:
     paused_at: float | None = None
     not_recorded: float = 0.0  # seconds of pause and sleep, left out of the file
     written: int = 0
+    low_space: bool = False
     overflows: int = 0
     level: dict[str, float] = field(default_factory=lambda: dict.fromkeys(Timeline.SIDES, 0.0))
     heard_at: dict[str, float] = field(default_factory=dict)
@@ -126,18 +127,20 @@ class Recorder:
             running = self._open(consent, chosen)
             self._running, self._message, self._reopened = running, "", False
             self._alone_since = None
-            running.live = self._start_live()
+            running.live = self._start_live(consent.live_help_allowed)
             self._thread = threading.Thread(target=self._write, args=(running,),
                                             name="lca-recorder")
             self._thread.start()
             return running.job_id
 
-    def _start_live(self) -> Any:
+    def _start_live(self, allowed: bool) -> Any:
         """The draft transcript, if switched on. If it cannot start, the recording still does."""
         if self._live is None:
             return None
         try:
             live = self._live()  # cheap: the model loads on the draft's own thread
+            if allowed:
+                live.reset_help(True, 0.0)
             live.start()
             return live
         except Exception as error:  # noqa: BLE001 - the recording must not depend on it
@@ -258,6 +261,7 @@ class Recorder:
             state = ("saving" if running.stop_reason is not None
                      else "paused" if running.paused_at is not None else "recording")
             return {
+                "low_space": running.low_space,
                 "state": state, "sequence": self._sequence, "job_id": running.job_id, "message": self._message,
                 "seconds": round((now if running.paused_at is None else running.paused_at) - running.started
                                  - running.not_recorded, 1),
@@ -271,6 +275,12 @@ class Recorder:
                                     max(0, math.ceil(DEVICE_WAIT_SECONDS - (now - running.lost_since)))),
                 "live": _live_status(running.live),
             }
+
+    def reset_help(self, job_id: str, allowed: bool, since: float) -> None:
+        with self._lock:
+            running = self._running
+            if running and running.job_id == job_id and running.live is not None:
+                running.live.reset_help(allowed, since)
 
     def recent_lines(self, job_id: str, seconds: float) -> tuple[list[Any], float]:
         """The live draft's lines of the last seconds of audio of this recording, if it is
@@ -412,13 +422,15 @@ class Recorder:
         elif now - running.last_disk_check > DISK_CHECK_SECONDS:
             running.last_disk_check = now
             try:
-                self._require_space(running.written)
+                running.low_space = self._require_space(running.written) < DISK_RESERVE_BYTES
             except RecorderError:
                 running.stop_reason = "The disk is almost full. The recording was stopped and saved."
 
-    def _require_space(self, written: int) -> None:
-        if shutil.disk_usage(self._spool.root).free < written + DISK_RESERVE_BYTES:
+    def _require_space(self, written: int) -> int:
+        remaining = shutil.disk_usage(self._spool.root).free - written - DISK_RESERVE_BYTES
+        if remaining < 0:
             raise RecorderError("there is not enough free disk space to record")
+        return remaining
 
     def _check_alone(self, running: _Running, now: float) -> None:
         if self._is_shown(now):

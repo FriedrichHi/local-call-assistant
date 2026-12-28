@@ -16,7 +16,7 @@ isolated:
 - surnames and contact details are taken out of the transcript first (see
   analysis.py); without that nothing is sent;
 - the transcript goes in on standard input, never on the command line, from
-  a temporary file that is deleted when the call ends.
+  a temporary file for summaries. Live cards use a pipe.
 
 Error messages are fixed texts and never include CLI output.
 """
@@ -28,6 +28,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -207,6 +209,38 @@ def isolated_command(config: ClaudeConfig, system_prompt: str, model: str | None
     return command + (["--model", model] if model else [])
 
 
+def run_live(command: list[str], message: str, timeout_seconds: float) -> str:
+    """Live text must never use a temporary file. Write concurrently so the same
+    subprocess timeout covers a child that never reads stdin, including on Windows."""
+    deadline = time.monotonic() + timeout_seconds
+    data = message.encode("utf-8")
+    read_fd, write_fd = os.pipe()
+    complete = threading.Event()
+
+    def write() -> None:
+        try:
+            with os.fdopen(write_fd, "wb") as stream:
+                stream.write(data)
+        except OSError:
+            return  # child exited or timed out
+        complete.set()
+
+    with os.fdopen(read_fd, "rb") as reader:
+        writer = threading.Thread(target=write, daemon=True)
+        try:
+            writer.start()
+        except RuntimeError:
+            os.close(write_fd)
+            raise ClaudeError("could not start sending the card") from None
+        result = _run(command, reader, timeout_seconds)
+    writer.join(max(0.0, deadline - time.monotonic()))
+    if writer.is_alive():
+        raise TimedOut("claude did not finish within the timeout")
+    if not complete.is_set():
+        raise ClaudeError("Claude did not read the card")
+    return result
+
+
 def run(command: list[str], message: str, timeout_seconds: float) -> str:
     """Run one isolated call with the message on standard input; the result text."""
     if command[0].rstrip(" .").lower().endswith(BATCH_SUFFIXES):
@@ -216,12 +250,17 @@ def run(command: list[str], message: str, timeout_seconds: float) -> str:
     # its timed wait, so a child that never reads stdin would block us forever.
     # The empty working directory is left behind if a stray descendant still
     # holds it open (Windows), so cleanup never masks the fixed error texts.
-    with tempfile.TemporaryDirectory(prefix="lca-claude-",
-                                     ignore_cleanup_errors=True) as empty_directory, \
-            tempfile.TemporaryFile(prefix="lca-claude-stdin-") as stdin_file:
+    with tempfile.TemporaryFile(prefix="lca-claude-stdin-") as stdin_file:
         stdin_file.write(message.encode("utf-8"))
-        stdin_file.flush()
         stdin_file.seek(0)
+        return _run(command, stdin_file, timeout_seconds)
+
+
+def _run(command: list[str], stdin_file: Any, timeout_seconds: float) -> str:
+    if command[0].rstrip(" .").lower().endswith(BATCH_SUFFIXES):
+        raise ClaudeError(UPDATING)
+    with tempfile.TemporaryDirectory(prefix="lca-claude-",
+                                     ignore_cleanup_errors=True) as empty_directory:
         try:
             completed = subprocess.run(
                 command, stdin=stdin_file, capture_output=True,

@@ -13,7 +13,7 @@ function page() {
     if (!elements.has(id)) elements.set(id, {
       dataset: {}, value: "", handlers: {}, textContent: "",
       addEventListener(event, handler) { this.handlers[event] = handler; },
-      querySelectorAll: () => [], replaceChildren(...children) { this.children = children; },
+      append() {}, querySelectorAll: () => [], replaceChildren(...children) { this.children = children; },
       focus() { document.activeElement = this; }, setAttribute(key, value) { this[key] = value; },
       classList: { toggle() {} },
       pause() { this.paused = true; }, close() { this.open = false; },
@@ -201,4 +201,51 @@ test("both devices lost offers a change without claiming the other side is runni
   assert.match(find("rec-countdown").textContent, /42 seconds/);
   assert.match(find("warning-computer").textContent, /has stopped/);
   assert.equal(find("change-computer").disabled, false);
+});
+
+test("Enter sends the typed question, Shift+Enter and composing do not", async () => {
+  const {find,run} = soundPage();
+  run('showRecording({...active, live:{lines:[]}, live_help:{choice:"asked"}, help_revision:"yes", help_seconds:480})');
+  const field = find("call-question");
+  const span = find("ask-span");
+  assert.equal(span.value, "90");
+  field.value = "Where are the notes?";
+  field.handlers.input();
+  assert.equal(span.value, "600");
+  assert.match(find("ask-info").textContent, /your question.*8 minutes/);
+  const event = {key:"Enter", preventDefault() {this.prevented = true;}};
+  for (const extra of [{shiftKey:true},{isComposing:true}]) {
+    const key = {...event,...extra};
+    await field.handlers.keydown(key);
+    assert.ok(!key.prevented);
+  }
+  assert.equal(run("posts.length"),0);
+  await field.handlers.keydown(event);
+  assert.ok(event.prevented);
+  assert.equal(run("posts[0].question"), "Where are the notes?");
+  assert.equal(run("posts[0].revision"), "yes");
+  assert.equal(span.value, "90");
+  span.value = "all";
+  span.handlers.change();
+  field.value = "Another";
+  field.handlers.input();
+  assert.equal(span.value, "all");
+  run('showRecording({...recording.status, help_revision:"no", live_help:{choice:"off"}})');
+  assert.equal(field.value, "");
+  assert.equal(field.disabled, true);
+});
+
+test("a new answer leaves the reader's typing alone and names a trimmed range", () => {
+  const {find,run} = soundPage();
+  const field = find("call-question");
+  run('showRecording({...active, live:{lines:[]}, live_help:{choice:"asked"}, help_revision:"a"})');
+  field.value = "Still here";
+  field.focus();
+  run('showRecording({...recording.status,seconds:10,silent:["microphone"]})');
+  assert.equal(run("document.activeElement"),field);
+  assert.equal(field.value,"Still here");
+  assert.equal(find("sound-devices").hidden,false);
+  const text = run(`el=(tag,attrs,...children)=>({tag,...attrs,children});
+    JSON.stringify(cardNode({kind:"ask", asked:"Q",points:[],limited_from:461,seconds:1}))`);
+  assert.match(text,/newest part fit.*07:41/);
 });

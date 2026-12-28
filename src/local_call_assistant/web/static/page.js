@@ -246,9 +246,9 @@ async function submitAdd(event) {
 
 // ----- recording on this computer --------------------------------------------------
 
-const recording = { status: { state: "unavailable", message: "" }, question: null, busy: false, problem: "", answeredAt: 0, liveHidden: false };
+const recording = { status: { state: "unavailable", message: "" }, question: null, busy: false, problem: "", answeredAt: 0, liveHidden: true };
 const ANSWER_MS = 5000;
-const RUNNING = ["recording", "paused", "saving"];
+const RUNNING = ["starting", "recording", "paused", "saving"];
 const sides = ["microphone", "computer"];
 
 /** A fresh, unanswered question for every recording. */
@@ -416,6 +416,7 @@ window.addEventListener("focus", loadDevices);
 async function startRecording(event) {
   event.preventDefault();
   recording.busy = true;
+  byId("record-button").textContent = "Starting…";
   byId("record-button").disabled = true;
   byId("record-message").textContent = "";
   try {
@@ -433,6 +434,7 @@ async function startRecording(event) {
     byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
   } finally {
     recording.busy = false;
+    byId("record-button").textContent = "Start recording";
     askForRecording(); // one answer is good for one attempt
   }
 }
@@ -447,76 +449,146 @@ async function controlRecording(action) {
   }
 }
 
+function setText(id, text) {
+  const node = byId(id);
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function sound(open) {
+  byId("sound-devices").hidden = !open;
+  byId("sound").setAttribute("aria-expanded", String(open));
+}
+
+function togglePackage(open) {
+  byId("call-package").hidden = !open;
+  byId("search-open").setAttribute("aria-expanded", String(open));
+}
+
+byId("sound").addEventListener("click", () => sound(byId("sound-devices").hidden));
+byId("search-open").addEventListener("click", () => togglePackage(byId("call-package").hidden));
+
+const MODES = {
+  recording: ["●", "Recording"], paused: ["Ⅱ", "Paused"], saving: ["↓", "Saving"],
+  starting: ["◷", "Starting"], waiting: ["◷", "Waiting for a device"], warning: ["⚠", "Check recording"],
+};
+
+function showBar(status, before) {
+  const problem = [...status.lost, ...status.silent];
+  if (problem.some(side => !before.lost?.includes(side) && !before.silent?.includes(side))) sound(true);
+  const warning = recording.disconnected
+    ? "No connection to the program. It may have stopped recording." : recordingWarning(status);
+  const waiting = status.waiting_seconds != null && status.state === "recording";
+  const mode = recording.disconnected ? "warning" : waiting ? "waiting" :
+    status.state === "recording" && (warning || problem.length) ? "warning" : status.state;
+  const [icon, label] = MODES[mode];
+  byId("rec-bar").dataset.mode = mode;
+  setText("rec-state", label);
+  setText("rec-icon", icon);
+  setText("rec-clock", clock(status.seconds));
+  setText("overflows", status.overflows ? `Sound lost ${status.overflows} times.` : "");
+  document.title = `${icon} ${label} · Local Call Assistant`;
+  setText("rec-pause", status.state === "paused" ? "Continue" : "Pause");
+  const stopped = ["saving", "starting"].includes(status.state);
+  byId("rec-pause").disabled = byId("rec-stop").disabled = stopped;
+  byId("rec-trouble").hidden = !warning;
+  setText("rec-warning", warning);
+  setText("rec-countdown", waiting ? `${status.waiting_seconds} seconds left.` : "");
+  const action = byId("rec-action");
+  action.hidden = stopped;
+  setText("rec-action", recording.disconnected ? "Try again" : problem.length ? "Check sound" : "Stop and save");
+  action.onclick = recording.disconnected ? () => recording.reconnect?.() :
+    problem.length ? () => { sound(true); byId("change-" + problem[0]).focus(); } :
+      () => controlRecording("stop");
+}
+
 function showRecording(status) {
   const before = recording.status;
   recording.status = status;
+  recording.disconnected = false;
   const running = RUNNING.includes(status.state);
   byId("recording").dataset.job = status.job_id || "";
   if (status.job_id !== before.job_id || status.state === "saving") {
-    for (const side of sides) {
-      if (pickers[side]) closePicker(side, false);
-    }
+    for (const side of sides) if (pickers[side]) closePicker(side, false);
   }
   if (status.state !== before.state || status.sequence !== before.sequence) {
     recording.problem = "";
-    // A form that was filled in before this recording must not start the next one.
     if (status.state !== "unavailable") askForRecording();
     if (status.state === "idle") loadDevices();
   }
   byId("recording").hidden = !running;
-  if (!running) showLive(null); // no draft text stays in the page after a recording
   const job = running ? status.job_id : null;
-  if (job !== cardsView.job) resetCards(job); // a new or ended call: nothing of the last stays
-  byId("record").hidden = running || status.state === "unavailable";
-  const waiting = status.state === "recording" && status.waiting_seconds != null; // no device left
-  document.title = running ? `● ${status.state === "paused" ? "Paused" : waiting ? "No device" : "REC"} · Local Call Assistant` : "Local Call Assistant";
-  if (running) {
-    byId("recording").classList.toggle("paused", status.state === "paused");
-    byId("rec-state").textContent = waiting ? "Waiting for a device" : { recording: "Recording", paused: "Paused, nothing is recorded", saving: "Saving" }[status.state];
-    byId("rec-clock").textContent = clock(status.seconds);
-    for (const side of sides) {
-      showDevice(side, status, before);
-      // Loudness is heard in steps of ten, so the bar shows it that way.
-      byId(`level-${side}`).value = Math.max(0, 1 + Math.log10(Math.max(status.level[side], 0.001)) / 3);
-    }
-    byId("rec-pause").textContent = status.state === "paused" ? "Continue" : "Pause";
-    byId("rec-pause").disabled = byId("rec-stop").disabled = status.state === "saving";
-    const warning = recordingWarning(status);
-    if (byId("rec-warning").textContent !== warning) byId("rec-warning").textContent = warning;
-    byId("rec-countdown").textContent = status.waiting_seconds == null || status.state === "saving"
-      ? "" : `${status.waiting_seconds} seconds left.`;
-    byId("names-problem").textContent = status.names_problem || "";
-    showLiveHelpChoice(status.live_help);
-    showCards(status.cards || [], status.live_help?.choice || "off");
-    showLive(status.live);
-  } else if (RUNNING.includes(before.state)) {
-    byId("record-message").textContent = status.message || "Saved.";
-    refresh();
-  } else if (status.message && status.state !== before.state) {
-    byId("record-message").textContent = status.message;
+  if (job !== cardsView.job) {
+    resetCards(job);
+    cardsView.range = "";
+    cardsView.edit = false;
+    sound(false);
+    togglePackage(false);
+    recording.liveHidden = true;
+    byId(running ? "call-package" : "package-place").append(byId("package"));
+  } else if (before.help_revision !== status.help_revision) {
+    resetCards(job);
+    cardsView.edit = false;
   }
+  byId("record").hidden = running || status.state === "unavailable";
+  if (!running) {
+    document.title = "Local Call Assistant";
+    showLive(null);
+    if (RUNNING.includes(before.state)) {
+      byId("record-message").textContent = status.message || "Saved.";
+      refresh();
+    } else if (status.message && status.state !== before.state) {
+      byId("record-message").textContent = status.message;
+    }
+    return;
+  }
+  showBar(status, before);
+  for (const side of sides) {
+    showDevice(side, status, before);
+    byId(`level-${side}`).value = Math.max(0, 1 + Math.log10(Math.max(status.level[side], 0.001)) / 3);
+  }
+  showLiveHelpChoice(status.live_help);
+  showCards(status.cards || [], status.live_help?.choice || "off");
+  showLive(status.live);
 }
 
-const LIVE_HELP_NAMES = { off: "off", asked: "on, everyone agreed during the call", already: "on, I already had everyone's consent" };
+const LIVE_HELP_NAMES = { off: "off", asked: "on, everyone agreed", already: "on, I already had everyone's consent" };
+const localTime = value => new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-/** The live-help answer of the running recording: one tap changes it, at any moment. */
 function showLiveHelpChoice(answer) {
   const choice = answer?.choice || "off";
-  byId("live-help-now").textContent = LIVE_HELP_NAMES[choice] + (answer?.note ? ` (${answer.note})` : "");
-  for (const button of byId("live-help-choice").querySelectorAll("button")) {
+  const at = recording.status.help_revision;
+  const line = `Live help ${LIVE_HELP_NAMES[choice]}${at && choice !== "off" ? " at " + localTime(at) : ""}`;
+  setText("live-help-now", line + (answer?.note ? ` (${answer.note})` : ""));
+  byId("help-change").hidden = !at;
+  byId("help-choices").hidden = Boolean(at) && !cardsView.edit;
+  byId("help-change").setAttribute("aria-expanded", String(!byId("help-choices").hidden));
+  for (const button of byId("live-help-choice").querySelectorAll("[data-choice]")) {
     button.setAttribute("aria-pressed", String(button.dataset.choice === choice));
+    button.disabled = !answer || ["starting", "saving"].includes(recording.status.state);
   }
 }
 
+byId("help-change").addEventListener("click", () => {
+  cardsView.edit = !cardsView.edit;
+  showLiveHelpChoice(recording.status.live_help);
+});
+
 async function chooseLiveHelp(choice) {
+  const job = cardsView.job;
+  const note = byId("live-help-note").value;
   if (choice === "off") clearWeb();
   try {
-    const answer = await api("/api/recorder/live-help", { job_id: recording.status.job_id, choice, note: byId("live-help-note").value });
-    if (choice === "off") { recording.status.cards = []; showCards([], "off"); }
-    showLiveHelpChoice(answer);
-    byId("live-help-note").value = "";
+    await api("/api/recorder/live-help", { job_id: job, choice, note });
+    if (job !== cardsView.job) return;
+    if (choice === "off") {
+      recording.status.cards = [];
+      recording.status.live_help = {choice:"off"};
+      showCards([], "off");
+    }
+    // The stream owns the choice and its revision. A late POST cannot overwrite either.
+    if (byId("live-help-note").value === note) byId("live-help-note").value = "";
   } catch (error) {
-    recording.problem = `Live help: ${error.message}`;
+    if (job === cardsView.job) recording.problem = `Live help: ${error.message}`;
   }
 }
 
@@ -528,6 +600,10 @@ const cardsView = { revision: 0, hidden: false, shown: "", asking: false, job: n
 function resetCards(job) {
   cardsView.revision += 1;
   cardsView.job = job;
+  cardsView.follow = "";
+  byId("follow-clear").hidden = true;
+  setText("follow-name", "");
+  question.value = "";
   cardsView.shown = "";
   cardsView.confirm = null;
   byId("web-form").hidden = true;
@@ -545,22 +621,125 @@ function clearWeb() {
   byId("cards-message").textContent = "";
 }
 
-function showCards(list, choice) {
-  const off = choice === "off";
-  byId("live-help-ask").disabled = byId("web-start").disabled = off || cardsView.hidden || cardsView.asking;
-  if (off || cardsView.hidden) clearWeb();
-  // With live help off, the cards of this call are not shown either.
-  const now = JSON.stringify([off ? [] : list, cardsView.hidden]);
-  if (now === cardsView.shown) return;
-  cardsView.shown = now;
-  byId("cards-hide").textContent = cardsView.hidden ? "Show cards" : "Hide cards";
-  byId("cards-list").replaceChildren(...(cardsView.hidden || off ? [] : list.map(cardNode)));
+const question = byId("call-question");
+const span = byId("ask-span");
+
+function follow(card) {
+  cardsView.follow = card?.id || "";
+  byId("follow-clear").hidden = !card;
+  setText("follow-name", card ? `About “${card.asked || "From the call"}”` : "");
+  if (card) question.focus();
+  updateAsk();
 }
 
+function updateAsk() {
+  const status = recording.status;
+  const typed = Boolean(question.value.trim());
+  const selected = cardsView.range || (typed ? "600" : "90");
+  if (span.value !== selected) span.value = selected;
+  const off = !status.live_help || status.live_help.choice === "off";
+  const busy = cardsView.asking || status.card_busy;
+  const problem = recording.disconnected ? "Wait for the connection to return." :
+    status.state === "saving" ? "Saving. Ask is closed." :
+    status.state === "starting" ? "Wait for recording to start." :
+    off ? "Ask needs everyone’s consent. Choose a live help answer above." :
+    status.names_problem || status.claude_problem || "";
+  const reason = problem || (!status.live ? "Live text is off. Turn it on in Settings before your next call." :
+    status.live.problem ? status.live.problem + " Check live text in Settings." : "");
+  question.disabled = span.disabled = Boolean(reason) || cardsView.hidden;
+  byId("live-help-ask").disabled = question.disabled || busy || (cardsView.follow && !typed);
+  byId("web-start").disabled = Boolean(problem || busy || cardsView.hidden);
+  byId("web-search").disabled = byId("web-start").disabled;
+  const seconds = Math.min(status.help_seconds || 0, span.value === "all" ? Infinity : Number(span.value));
+  const duration = seconds >= 120 ? Math.ceil(seconds / 60) + " minutes" :
+    Math.ceil(seconds) + (Math.ceil(seconds) === 1 ? " second" : " seconds");
+  const previous = cardsView.follow ? "up to two earlier questions and answers, " : "";
+  const count = pack.searching ? Math.min(5, tickedPassages().length || 5) : 0;
+  const notes = count ? ` and up to ${count} passage${count === 1 ? "" : "s"}` : "";
+  const info = `Sends Claude ${typed ? "your question, " : ""}${previous}up to ${duration} of call text since your latest yes${notes}. Names and contact details are taken out first, as far as the filter finds them.`;
+  const waiting = !status.live?.lines?.length;
+  setText("ask-info", cardsView.hidden ? "Cards hidden." : reason ||
+    (waiting ? "Waiting for live text. " : "") + info);
+  if (busy && !byId("cards-message").textContent) setText("cards-message", "Writing the card ...");
+  if (!busy && byId("cards-message").textContent === "Writing the card ...") setText("cards-message", "");
+}
+
+function showCards(list, choice) {
+  const off = choice === "off";
+  if (off || cardsView.hidden) {
+    clearWeb();
+    question.value = "";
+    list = [];
+  }
+  if (cardsView.follow && !list.some(card => card.id === cardsView.follow)) {
+    follow(null);
+  }
+  updateAsk();
+  const now = JSON.stringify(list.map(card => card.id));
+  if (now === cardsView.shown) return;
+  cardsView.shown = now;
+  setText("cards-hide", cardsView.hidden ? "Show cards" : "Hide cards");
+  const area = byId("cards-list");
+  if (!list.length) {
+    area.replaceChildren();
+    return;
+  }
+  // Keep the actual nodes, including open disclosures, focus and the reader's place.
+  const first = area.firstElementChild;
+  const reading = first && (area.scrollTop > 2 || area.contains(document.activeElement));
+  const top = first?.offsetTop;
+  const keep = new Set(list.map(card => card.id));
+  for (const node of [...area.children]) if (!keep.has(node.dataset.id)) node.remove();
+  for (const card of [...list].reverse()) {
+    if ([...area.children].some(node => node.dataset.id === card.id)) continue;
+    const node = cardNode(card);
+    node.dataset.id = card.id;
+    area.prepend(node);
+  }
+  if (reading && first.isConnected) area.scrollTop += first.offsetTop - top;
+  else area.scrollTop = 0;
+}
+
+async function ask() {
+  if (byId("live-help-ask").disabled) return;
+  const value = question.value;
+  const parent = cardsView.follow;
+  const answer = await cardAction("/api/live-help/ask", {
+    question: value, span: span.value, follow: parent, revision: recording.status.help_revision,
+    generation: pack.searching ? pack.generation : null,
+    ticked: pack.where === "everything" ? tickedPassages() : [],
+  });
+  if (answer && question.value === value && parent === cardsView.follow) {
+    question.value = "";
+    follow(null);
+  }
+}
+question.addEventListener("input", () => {
+  if (byId("cards-message").textContent === "Card ready.") setText("cards-message", "");
+  updateAsk();
+});
+span.addEventListener("change", () => { cardsView.range = span.value; updateAsk(); });
+question.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!event.repeat) return ask();
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey ||
+      event.target.matches("input, textarea, select, [contenteditable]") ||
+      question.disabled || !question.getClientRects().length) return;
+  event.preventDefault();
+  question.focus();
+});
+byId("follow-clear").addEventListener("click", () => follow(null));
+byId("live-help-ask").addEventListener("click", ask);
+
 function cardNode(card) {
+  const time = card.at ? localTime(card.at) + " · " : "";
   if (card.kind === "web") {
     return el("div", { class: "card-item" },
-      el("p", { class: "meta", text: `Web: ${card.words} · ${card.seconds} s` }),
+      el("p", { class: "meta", text: `${time}Web: ${card.words} · ${card.seconds} s` }),
       ...(card.results.length ? card.results.map((r) => el("p", {},
         el("strong", { text: r.title || r.url }), el("br"),
         el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url }),
@@ -568,15 +747,21 @@ function cardNode(card) {
         el("span", { text: r.line }))) : [el("p", { text: "No results." })]));
   }
   return el("div", { class: "card-item" },
-    card.asked ? el("p", {}, el("strong", { text: card.asked })) : null,
+    el("p", {}, el("strong", { text: card.asked || "From the call" })),
+    card.limited_from != null ? el("p", { class: "meta",
+      text: `Only the newest part fit. Call text starts at ${clock(card.limited_from)}.` }) : null,
     ...card.points.map((point) => el("p", {}, el("span", { text: `• ${point.text} ` }),
       el("span", { class: "meta", text: point.no_source ? "(no source)"
         : `(${point.sources.map((s) => `${s.title}, ${s.source} · ${s.where}, ${s.changed || "no date"}`).join("; ")})` }))),
-    el("p", { class: "meta", text: `${card.seconds} s${card.held ? ` · ${card.held} passages not sent: their client does not allow it` : ""}` }));
+    card.sent ? el("details", {}, el("summary", { text: "What was sent" }),
+      el("pre", { class: "sent", text: card.sent })) : null,
+    el("button", { type: "button", text: "Ask about this", on: { click: () => follow(card) } }),
+    el("p", { class: "meta", text: `${time}${card.seconds} s${card.held ? ` · ${card.held} passages not sent: their client does not allow it` : ""}` }));
 }
 
 /** One request for this recording; an answer that arrives for an earlier one is dropped. */
 async function cardAction(path, body) {
+  if (cardsView.asking) return null;
   const { job, revision } = cardsView;
   cardsView.asking = true;
   byId("live-help-ask").disabled = byId("web-start").disabled = true;
@@ -584,13 +769,14 @@ async function cardAction(path, body) {
   try {
     const answer = await api(path, { ...body, job_id: job });
     if (revision !== cardsView.revision || job !== cardsView.job) return null;
-    byId("cards-message").textContent = "";
+    byId("cards-message").textContent = answer.kind ? "Card ready." : "";
     return answer; // Hide stays as the user left it
   } catch (error) {
     if (revision === cardsView.revision && job === cardsView.job) byId("cards-message").textContent = error.message;
     return null;
   } finally {
     cardsView.asking = false;
+    updateAsk();
   }
 }
 
@@ -599,8 +785,6 @@ function tickedPassages() {
     .map((box) => [box.dataset.document, Number(box.dataset.passage)]);
 }
 
-byId("live-help-ask").addEventListener("click", () => cardAction("/api/live-help/ask",
-  { generation: pack.searching ? pack.generation : null, ticked: pack.where === "everything" ? tickedPassages() : [] }));
 byId("web-start").addEventListener("click", async () => {
   const { job, revision } = cardsView;
   try {
@@ -642,20 +826,19 @@ byId("cards-hide").addEventListener("click", () => {
 
 /** The draft transcript, when it is switched on. Text goes in as text, never as markup. */
 function showLive(live) {
-  byId("live").hidden = !live;
+  const visible = Boolean(live && !recording.liveHidden);
+  byId("live").hidden = !visible;
   const lines = byId("live-lines");
-  if (!live) {
+  const button = byId("live-hide");
+  button.disabled = !live;
+  button.setAttribute("aria-expanded", String(visible));
+  const state = !live ? "off" : live.problem || (live.pass_seconds === null ? "starting" : "running");
+  setText("live-hide", "Live text: " + state + (visible ? " · Hide" : ""));
+  if (!visible) {
     lines.replaceChildren();
     byId("live-behind").textContent = "";
     return;
   }
-  if (recording.liveHidden) {
-    lines.replaceChildren();
-    byId("live-behind").textContent = "Hidden";
-    byId("live-hide").textContent = "Show";
-    return;
-  }
-  byId("live-hide").textContent = "Hide";
   const skipped = live.skipped ? `, ${live.skipped} s too fast to follow` : "";
   byId("live-behind").textContent = live.problem || (live.pass_seconds === null
     ? "starting" : `${live.behind} s behind${skipped}`);
@@ -672,9 +855,15 @@ function showLive(live) {
 
 function recordingWarning(status) {
   const lines = [recording.problem, status.message].filter(Boolean);
-  if (status.overflows) lines.push(`The computer was too busy and lost some sound (${status.overflows} times). Close other programs if you can.`);
+  if (status.low_space) lines.push("Disk space is low. Free up space or stop and save.");
+  if (status.overflows) lines.push("Some sound was lost. Close other programs if you can.");
   if (status.waiting_seconds != null && status.state !== "saving") {
-    lines.push("Nothing is being recorded right now. Choose a device within a minute or the recording will stop and save.");
+    lines.push("Nothing is being recorded. Choose a device or recording will stop and save.");
+  }
+  if (status.waiting_seconds == null && status.state === "recording") {
+    if (status.lost.length) lines.push("A sound device stopped. Choose another one.");
+    else if (status.silent.length) lines.push(status.silent.includes("microphone")
+      ? "Silent microphone. Check for mute." : "Silent speakers. Check your output.");
   }
   return lines.join(" ");
 }
@@ -696,7 +885,7 @@ function answer() {
  */
 async function followRecorder() {
   for (;;) {
-    let broken = false;
+
     askForRecording();
     try {
       const response = await fetch("/api/recorder");
@@ -713,12 +902,15 @@ async function followRecorder() {
         if (lines.length) showRecording(JSON.parse(lines[lines.length - 1]));
         answer();
       }
-    } catch { broken = true; } // tried again below
+    } catch { /* retry below */ }
     askForRecording();
-    if (broken && RUNNING.includes(recording.status.state)) {
-      byId("rec-warning").textContent = "No connection to the program. It may have stopped recording.";
+    if (RUNNING.includes(recording.status.state)) {
+      recording.disconnected = true;
+      showBar(recording.status, recording.status);
+      updateAsk();
     }
-    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+    await new Promise(resolve => { recording.reconnect = resolve; setTimeout(resolve, 1000); });
+    recording.reconnect = null;
   }
 }
 
@@ -995,6 +1187,7 @@ async function loadPackage() {
   if (now === pack.shown) return; // a redraw would undo ticks and choices being made
   pack.shown = now;
   showPackage(state);
+  if (cardsView.job) updateAsk();
 }
 
 function packageAction(path, body) {
@@ -1157,8 +1350,9 @@ byId("live-hide").addEventListener("click", () => {
   recording.liveHidden = !recording.liveHidden;
   showLive(recording.status.live);
 });
+byId("package-found").addEventListener("change", updateAsk);
 byId("package-search").addEventListener("submit", searchPackage);
-for (const button of byId("live-help-choice").querySelectorAll("button")) {
+for (const button of byId("live-help-choice").querySelectorAll("[data-choice]")) {
   button.addEventListener("click", () => chooseLiveHelp(button.dataset.choice));
 }
 byId("package-clear").addEventListener("click", () => {

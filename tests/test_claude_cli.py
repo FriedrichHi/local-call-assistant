@@ -300,3 +300,15 @@ def test_system_fallback_and_relative_result(tmp_path, monkeypatch):
     if Path("/usr/local/bin/claude").is_absolute():
         assert claude_cli.resolve_executable("claude") == str(system)
         assert all(Path(path).is_absolute() for path in looked)
+
+
+def test_live_input_uses_only_a_pipe_and_times_out_even_if_not_read(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("live text on disk")
+
+    monkeypatch.setattr(claude_cli.tempfile, "TemporaryFile", forbidden)
+    message = "Frage für morgen?" * 20000
+    echo = "import json,sys; print(json.dumps({'result':sys.stdin.buffer.read().decode()}))"
+    assert claude_cli.run_live([sys.executable, "-c", echo], message, 5) == message
+    with pytest.raises(claude_cli.TimedOut):
+        claude_cli.run_live([sys.executable, "-c", "import time; time.sleep(10)"], message, .2)

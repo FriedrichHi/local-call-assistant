@@ -46,6 +46,10 @@ Download the name model under **Live help** (355 MB from huggingface.co,
 AFL-3.0) before using Ask or Web. Only **Try Claude with an invented sentence** contacts
 Anthropic during the check. [How the check works](docs/live-help-cards.md#before-a-call).
 
+During a call, press **/** to [ask about the call or your notes](docs/live-help-cards.md#ask).
+Enter sends your question. Shift+Enter adds a line. Leave it empty for a card about
+the last 90 seconds. Open **What was sent** on a card to see the filtered text.
+
 ## Install
 
 ### Windows, with a click
@@ -149,7 +153,7 @@ Call content stays local by default. For summaries, a second computer and the no
 |---|---|
 | Claude summaries | With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery. |
 | Hermes summaries | On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text. |
-| Ask | With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings. |
+| Ask | With live help agreed, Ask sends Claude your question and call text with speaker labels since the latest yes. Choose the last 90 seconds, the last 10 minutes or the whole call. Only the newest lines that fit go. Up to five passages and titles can go too, including ticket names and IDs or results you ticked in Search everything. Client material needs permission in Settings. A follow-up includes up to two previous questions and answers. All of this goes through the filter first. |
 | Web | Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website. |
 | Trying Claude | Check live help runs on this computer. Only the separate trial sends an invented sentence to Anthropic through Claude. It counts towards your Claude use. |
 | Claude usage data | Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC. |

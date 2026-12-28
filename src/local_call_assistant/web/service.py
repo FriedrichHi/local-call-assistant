@@ -9,7 +9,7 @@ import shutil
 import threading
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
@@ -59,6 +59,14 @@ class RequestError(ValueError):
         self.status = status
 
 
+@dataclass(frozen=True)
+class _StoredCard:
+    shown: dict[str, Any]
+    history: cards.History
+    generation: int | None
+    revision: str
+
+
 class Service:
     def __init__(self, config: Config, pipeline: Pipeline, worker: Worker) -> None:
         self.config = config
@@ -69,7 +77,7 @@ class Service:
         self.recorder: Recorder | None = None
         self.no_recorder_reason = ""
         self.live_help: Desk | None = _desk(config)
-        self.cards: dict[str, list[dict[str, Any]]] = {}  # per running recording, newest first
+        self.cards: dict[str, list[_StoredCard]] = {}  # per running recording, newest first
         self._card_busy = threading.Lock()  # one card at a time
         # A package ending and a card being published must be serialized together.
         self._cards_lock = self.live_help._lock if self.live_help else threading.RLock()
@@ -80,7 +88,8 @@ class Service:
         self._names: NameFinder | None = None
         self._loading = threading.Lock()
         self._names_problem = ""
-        self.call_claude: Callable[[list[str], str, float], str] = claude_cli.run
+        self.call_claude: Callable[[list[str], str, float], str] = claude_cli.run_live
+        self._claude_problem = ""
 
     def prepare(self) -> None:
         """What ``lca process`` does first, plus clearing uploads that were cut off."""
@@ -182,7 +191,11 @@ class Service:
     def recorder_status(self) -> dict[str, Any]:
         if self.recorder is None:
             return {"state": "unavailable", "message": self.no_recorder_reason}
-        status = self.recorder.status()
+        with self._cards_lock:
+            return self._recorder_status()
+
+    def _recorder_status(self) -> dict[str, Any]:
+        status = self._recorder().status()
         job_id = status.get("job_id")
         consent = self.spool.consent.get(job_id) if job_id else None
         if consent is not None and consent.confirmed:
@@ -190,25 +203,58 @@ class Service:
                                    "note": consent.live_help_note}
             if consent.live_help_allowed and self._names_problem:
                 status["names_problem"] = self._names_problem
-            status["cards"] = self.cards.get(job_id, []) if consent.live_help_allowed else []
+            status["help_revision"] = consent.live_help_at
+            status["help_seconds"] = max(0, status.get("seconds", 0) - self._help_since.get(job_id, 0))
+            status["claude_problem"] = self._claude_problem
+            status["card_busy"] = self._card_busy.locked()
+            status["cards"] = [c.shown for c in self.cards.get(job_id, [])
+                               if consent.live_help_allowed and c.revision == consent.live_help_at]
         elif job_id:
             status["live"] = None
         return status
 
     # ----- live help: cards and web search --------------------------------
     def live_help_ask(self, job_id: str, generation: int | None,
-                      ticked: list[tuple[str, int]]) -> dict[str, Any]:
-        """One card from the last minute and a half and the package, through Claude."""
+                      ticked: list[tuple[str, int]], question: str = "", span: str = "",
+                      follow: str = "", expected: str | None = None) -> dict[str, Any]:
+        """Only the card id comes from the page. Recover earlier turns here, before restoration."""
         revision = self.live_help_allowed(job_id)
+        if expected is not None and revision != expected:
+            raise RequestError("Live help changed. Check the answer for this call.", 409)
+        if len(question) > cards.MAX_QUESTION_CHARS or "\x00" in question:
+            raise RequestError("Use up to 500 characters for your question.")
+        try:
+            question.encode("utf-8")
+        except UnicodeError:
+            raise RequestError("Check the text of your question.") from None
+        question = question.strip()
+        span = span or ("600" if question else "90")
+        if span not in ("90", "600", "all") or (follow and not question):
+            raise RequestError("Choose a range and type a question for a follow-up.")
         finder = self._name_finder()
-        lines = self._recent(job_id)
-        found, held = self._desk().passages_for_ask(generation, " ".join(l.text for l in lines),
-                                                   ticked)
-        settings = self.config.live_help
+        seconds = float("inf") if span == "all" else float(span)
+        lines, heard = self._allowed_lines(job_id, seconds)
+        if not lines:
+            raise RequestError(NO_LIVE_TEXT if self.config.live.enabled else LIVE_TEXT_OFF, 409)
+        history = self._history(job_id, revision, generation, follow) if follow else ()
+        # A longer range must not move keyword search to the start of the call.
+        words = question or " ".join(line.text for line in lines
+                                     if line.start >= heard - cards.ASK_SECONDS)
+        found, held = self._desk().passages_for_ask(generation, words, ticked)
         command = self._claude(cards.CARD_PROMPT)
-        send = self._guarded(job_id, revision, command, settings.card_timeout_seconds, generation)
+        timeout = self.config.live_help.card_timeout_seconds
+        send = self._guarded(job_id, revision, command, timeout, generation)
         return self._card(job_id, revision, lambda: cards.ask_card(
-            lines, found, finder, send, held), generation)
+            lines, found, finder, send, held, question=question, history=history), generation)
+
+    def _history(self, job_id: str, revision: str, generation: int | None,
+                 follow: str) -> cards.History:
+        with self._cards_lock:
+            for entry in self.cards.get(job_id, []):
+                if (entry.shown["id"] == follow and entry.history and entry.revision == revision
+                        and entry.generation == generation):
+                    return entry.history
+        raise RequestError("That card is no longer available. Ask a new question.", 409)
 
     def live_help_web_words(self, job_id: str) -> dict[str, Any]:
         """Search words proposed from the last question, on this computer, without Claude."""
@@ -286,12 +332,13 @@ class Service:
             raise RequestError(f"no card: {error}", 502) from None
         finally:
             self._card_busy.release()
-        shown = card.shown()
+        shown = dict(card.shown(), id=uuid.uuid4().hex, at=datetime.now(timezone.utc).isoformat())
         with self._cards_lock:  # the same lock as the end of the recording: never one after it
             if not self._still_allowed(job_id, revision, generation):
                 raise RequestError("the card came too late: the call ended or live help changed",
                                    409)
-            self.cards.setdefault(job_id, []).insert(0, shown)
+            entry = _StoredCard(shown, card.history, generation, revision)
+            self.cards.setdefault(job_id, []).insert(0, entry)
             del self.cards[job_id][MAX_CARDS:]
         return shown
 
@@ -304,17 +351,11 @@ class Service:
         if self.live_help is not None:
             self.live_help.dispose("The package ended with the recording. Nothing of it is kept.")
 
-    def _allowed_lines(self, job_id: str) -> tuple[list[Any], float]:
+    def _allowed_lines(self, job_id: str, seconds: float = cards.ASK_SECONDS) -> tuple[list[Any], float]:
         with self._cards_lock:
-            lines, heard = self._recorder().recent_lines(job_id, cards.ASK_SECONDS)
+            lines, heard = self._recorder().recent_lines(job_id, seconds)
             boundary = self._help_since.get(job_id, 0.0)
-        return [line for line in lines if line.start >= boundary], heard
-
-    def _recent(self, job_id: str) -> list[Any]:
-        lines, _ = self._allowed_lines(job_id)
-        if not lines:
-            raise RequestError(NO_LIVE_TEXT if self.config.live.enabled else LIVE_TEXT_OFF, 409)
-        return lines
+        return [line for line in lines if line.start >= max(boundary, heard - seconds)], heard
 
     def _private_words(self) -> cards.PrivateWords:
         try:
@@ -339,6 +380,11 @@ class Service:
             self._loading.release()
 
     def _preload(self) -> None:
+        try:
+            claude_cli.resolve_executable(self.config.claude.command[0])
+            self._claude_problem = ""
+        except claude_cli.ClaudeError:
+            self._claude_problem = "Claude is missing. Install Claude Code and sign in."
         if self.live_help is None or self._names is not None or not self._loading.acquire(False):
             return
         self._names_problem = ""
@@ -385,7 +431,10 @@ class Service:
             # Status rounds to tenths. Round the permission boundary up, including
             # unsettled audio still waiting to reach the draft.
             seconds = self._recorder().status().get("seconds")
-            self._help_since[job_id] = seconds + 0.1 if seconds is not None else 0.0
+            boundary = seconds + 0.1 if seconds is not None else 0.0
+            self._help_since[job_id] = boundary
+            if seconds is not None:
+                self._recorder().reset_help(job_id, changed.live_help_allowed, boundary)
         if changed.live_help_allowed:
             self._preload()
         return {"choice": str(changed.live_help), "note": changed.live_help_note}
@@ -513,6 +562,11 @@ class Service:
         return {"finished": self.spool.delete(job_id), "kept_note": kept_note}
 
     def _stop_all_work(self, job_id: str) -> None:
+        with self._cards_lock:
+            self.cards.pop(job_id, None)
+            self._help_since.pop(job_id, None)
+            if self._web_confirm and self._web_confirm[1] == job_id:
+                self._web_confirm = None
         if self.recorder is not None:
             self.recorder.stop_job(job_id)
         self.worker.stop_job(job_id)
@@ -577,9 +631,8 @@ def _set_recorded_time(path: Path, seconds: float) -> None:
 
 LIVE_HELP_OFF = "live help is switched off; switch it on in Settings"
 LIVE_TEXT_OFF = "this needs the live text; switch it on in Settings"
-NO_LIVE_TEXT = ("there is no live text yet. Only what is said after your latest yes counts, and only "
-                "the last minute and a half; wait for the next sentences and press again. "
-                "If no live text appears at all, look for a warning in the recording panel")
+NO_LIVE_TEXT = ("There is no live text in this range after your latest yes. "
+                "Wait for the next sentence or choose a longer range.")
 
 
 def _desk(config: Config) -> Desk | None:
