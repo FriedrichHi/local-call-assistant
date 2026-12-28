@@ -495,27 +495,46 @@ def test_a_chosen_graphics_card_that_fails_is_not_hidden() -> None:
 
 # ----- inside the recorder, when things go wrong ---------------------------------------
 
-def test_a_slow_model_never_holds_up_starting_or_stopping(tmp_path: Path) -> None:
-    release, busy = threading.Event(), threading.Event()
+def test_a_slow_model_never_holds_up_starting_or_stopping(tmp_path: Path, monkeypatch) -> None:
+    release, busy, finished = threading.Event(), threading.Event(), threading.Event()
 
     def loading(samples):
         busy.set()
         release.wait(10)  # as a model still loading, or a pass that hangs
+        finished.set()
         return []
 
     desk = _desk(tmp_path, lambda: LiveTranscript(loading, window_seconds=5, step_seconds=0.1))
+    clock = desk.recorder._clock
+    disk_seconds = 0.0
+
+    # Keep the latency limits on the recorder and draft. Opening the spool
+    # and sealing the WAV can each take seconds on a busy disk.
+    def timed(operation):
+        def measure(*args, **kwargs):
+            nonlocal disk_seconds
+            before = clock()
+            result = operation(*args, **kwargs)
+            disk_seconds += clock() - before
+            return result
+        return measure
+
+    monkeypatch.setattr(desk.spool, "start", timed(desk.spool.start))
+    monkeypatch.setattr(desk.spool, "finalize", timed(desk.spool.finalize))
     try:
-        started = time.monotonic()
+        started = clock()
         job_id = desk.recorder.start(AGREED, {})
-        assert time.monotonic() - started < 1.0
+        assert clock() - started - disk_seconds < 1.0
+        recording_start = desk.recorder._running.started
         assert busy.wait(10)  # the first audio reached it, and it is stuck
         time.sleep(0.5)
         assert desk.recorder.status()["live"]["pass_seconds"] is None  # still loading
-        stopping = time.monotonic()
+        disk_seconds = 0.0
+        stopping = clock()
         desk.recorder.stop()
-        lasted = time.monotonic() - started
-        assert time.monotonic() - stopping < 1.5
-        assert desk.saved == [job_id]
+        assert clock() - stopping - disk_seconds < 1.5
+        assert desk.saved == [job_id] and not finished.is_set()
+        lasted = desk.backend.captures[0].closed_at - recording_start
         # Nothing was added while the draft was closed: no silence at the end.
         assert abs(len(desk.audio(job_id)) / RATE - lasted) < 0.3
     finally:
