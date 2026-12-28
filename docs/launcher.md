@@ -61,7 +61,7 @@ opens the log, `.call-assistant\logs\setup.log`.
 - **Port taken:** if another program uses the port of the page, the page runs on a free one
   this time and says so at the top.
 - **Close:** close the window. The program ends about 20 seconds later, unless something
-  is being recorded or written.
+  is being recorded, written or downloaded.
 - **Quit:** the button at the top right ends it at once.
 - **During a recording** nothing ends the program without asking. Quit asks whether to stop
   and save the recording first. If you close the window, the recording goes on, the window
@@ -85,6 +85,26 @@ The **Settings** button changes what you would otherwise edit in `config.toml`:
 - live help on or off; each call still asks, and starts with it off ([live help](live-help-package.md))
 - the folder for draft notes
 - the two icons
+
+**Speech models.** The installed program’s setup lists **On this computer** first.
+**Installed, no download** means the model is already here. The suggestion still
+depends on your graphics card. The summary counts only what needs downloading.
+
+In Settings, pick a model under **Speech model**. Installed models come first.
+For a missing one, check the size, source and license, then press **Download**.
+You can close the window and come back to see progress or cancel. Files already
+on disk stay there, even unfinished ones. Removing the program leaves models
+downloaded in Settings alone.
+
+Wait for the try-out, then choose **Save** to change models. If another computer
+writes the transcript, it uses its own copy. **Live text** has its own model.
+Download it there before a call. Its name is still chosen in the file. A missing
+model named in the file can download with the next transcript or live text
+without asking again.
+
+Only one model downloads at a time. Start before recording or after saving.
+You can start a call during a download. The try-out waits for the recording
+and transcript to finish. Quit and restart ask before stopping the download.
 
 The program starts again by itself to use new settings, and refuses while a recording runs.
 Still only in the file, which Settings can open for you:

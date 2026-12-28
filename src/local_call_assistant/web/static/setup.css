@@ -42,6 +42,9 @@ label.pick:has(input:checked) { border: 2px solid var(--accent); padding: calc(.
 label.pick input { margin: .2rem 0 0; }
 label.pick b, label.pick .soft { display: block; }
 label.pick .soft { font-size: .95rem; }
+label.pick b { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
+label.pick .installed { border: 2px solid currentColor; padding: 0 .4rem; color: var(--accent); }
+label.pick .tag { white-space: normal; }
 
 /* The name on the left, what is so on the right. */
 dl.facts { display: grid; grid-template-columns: minmax(8rem, 12.5rem) minmax(0, 1fr); margin: .9rem 0; }

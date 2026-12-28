@@ -89,6 +89,7 @@ class Controls:
         # this lock, so that nothing starts between "nothing is running" and the end.
         self._lock = threading.RLock()
         self.download = download.name_download()
+        self.speech = download.SpeechDownload(self._call_work)
         self._checking = False
         self._picker = threading.Lock()
         self._requests: list[str] = []
@@ -167,7 +168,7 @@ class Controls:
                     raise updates.Refused("Wait for setup to finish.")
                 if needed:
                     raise updates.Refused("Set up the speech parts first.")
-                if self.download.state()["running"]:
+                if self._downloading():
                     raise updates.Refused("Wait for the model download to finish.")
                 if self._checking:
                     raise updates.Refused("Wait for the check to finish.")
@@ -187,7 +188,7 @@ class Controls:
             return RECORDING
         if self.setup is not None and self.setup.running():
             return SETTING_UP
-        if self.download.state()["running"]:
+        if self._downloading():
             return "download"
         if self._checking:
             return "checking"
@@ -227,6 +228,7 @@ class Controls:
                 return
             self.updates.close()
             self.download.cancel()
+            self.speech.cancel()
             self.outcome = outcome
         threading.Thread(target=self._shut_down, name="lca-end", daemon=True).start()
 
@@ -256,17 +258,29 @@ class Controls:
                         if not self.server.streams.count() and self.busy() is None:
                             self._end(CLOSED)
 
+    def _downloading(self) -> bool:
+        return self.download.state()["running"] or self.speech.state()["running"]
+
+    def _call_work(self) -> bool:
+        # The recorder can already say idle just before it queues the transcript.
+        if any(t.name in ("lca-recorder", "lca-live-transcript") for t in threading.enumerate()):
+            return True
+        if self.service.recorder_status()["state"] in RECORDING_STATES:
+            return True
+        return any(self.service.worker.busy_with())
+
     def _available(self) -> None:
         if self.updates.phase == "updating":
             raise RequestError(updates.UPDATING, 409)
         if self.outcome is not None:
             raise RequestError(CLOSING, 409)
-        if self._checking or self.download.state()["running"]:
+        if self._checking or self._downloading():
             raise RequestError("Wait for the check or download to finish, or cancel the download.", 409)
 
     def _before_call(self) -> None:
         self._available()
-        if self.busy() in (RECORDING, SETTING_UP):
+        if (self.service.recorder_status()["state"] in RECORDING_STATES
+                or self.setup is not None and self.setup.running()):
             raise RequestError("Finish the recording or setup first.", 409)
 
     def start_download(self) -> dict[str, Any]:
@@ -275,6 +289,16 @@ class Controls:
             reserved = self.download.reserve()
         # Outside the lock: a slow disk must not hold up a recording.
         return self.download.launch() if reserved else self.download.state()
+
+    def start_speech(self, model: str, *, try_only: bool = False) -> dict[str, Any]:
+        if not isinstance(model, str) or model not in settings.DOWNLOADABLE:
+            raise RequestError("Choose a speech model from the download list.")
+        with self._lock:
+            self._before_call()
+            if any(t.name == "lca-recorder" for t in threading.enumerate()):
+                raise RequestError("Wait for the recording to finish saving.", 409)
+            reserved = self.speech.reserve_model(model, try_only)
+        return self.speech.launch() if reserved else self.speech.state()
 
     def check(self, action: str) -> dict[str, Any]:
         with self._lock:
@@ -291,8 +315,17 @@ class Controls:
                 return {"warn": checks.needs_attention(config)}
             saved = self._settings_now()
             if saved.live_help.rule_file != config.live_help.rule_file:
-                return checks.local(config, saved)
-            return checks.local(config)
+                result = checks.local(config, saved)
+            else:
+                result = checks.local(config)
+            if (saved.live.model == config.live.model and config.live.model in settings.DOWNLOADABLE
+                    and not settings.model_is_here(config.live.model)):
+                result["lines"] = [
+                    line.replace("The first live text downloads it.",
+                                 "Settings can download it under Live text. Otherwise the first "
+                                 "live text can download it without asking again.")
+                    for line in result.get("lines", [])]
+            return result
         except Exception:
             raise RequestError("Could not check live help. Check the settings file.", 409) from None
         finally:
@@ -337,6 +370,7 @@ class Controls:
         now = self._settings_now()
         return {**settings.describe(now), "shortcuts": shortcuts.state(),
                 "claude": self._choices(now), "download": self.download.state(),
+                "speech": self.speech.state(),
                 "needs_restart": self._runs_on_older(now),
                 "setup": self.setup is not None, "ends_with_window": self.ends_with_window,
                 "from_setup": self.setup.chosen() if self.setup is not None else {},
@@ -393,6 +427,15 @@ class Controls:
                 # made in an editor meanwhile can be taken back here too.
                 now = self._settings_now()
                 changes = settings.changes_from(values, now)
+                speech = self.speech.state()
+                if not now.homeserver.enabled:
+                    for change in changes:
+                        if change.key != "model":
+                            continue
+                        if speech["running"] and change.value == speech["model"]:
+                            raise RequestError("Wait for the speech model to finish its try-out before saving.", 409)
+                        if change.value in speech["unchecked"]:
+                            raise RequestError("Try the speech model again before saving or choose another.", 409)
                 if "program" in body:
                     changes.append(self._pick(now, body["program"]))
                 # Whether a new start is needed is a question of its own: the program
@@ -572,6 +615,7 @@ class Controls:
                 return {"restart": None}  # nothing was held back, so nothing has to start again
             if not self.desktop:
                 return {"restart": "by hand"}
+            self._available()
             self._end(RESTART)
             return {"restart": "now"}
 
@@ -724,6 +768,22 @@ def post_download(handler: Handler) -> None:
         raise RequestError("the request is malformed")
 
 
+def get_speech(handler: Handler) -> None:
+    handler._json(_controls(handler).speech.state())
+
+
+def post_speech(handler: Handler) -> None:
+    body, controls = handler._body(), _controls(handler)
+    if set(body) == {"model"}:
+        handler._json(controls.start_speech(body["model"]))
+    elif set(body) == {"retry"}:
+        handler._json(controls.start_speech(body["retry"], try_only=True))
+    elif set(body) == {"cancel"} and _is_number(body["cancel"]):
+        handler._json(controls.speech.cancel(body["cancel"]))
+    else:
+        raise RequestError("the request is malformed")
+
+
 def post_shortcuts(handler: Handler) -> None:
     body, controls = handler._body(), _controls(handler)
     handler._json(controls.save_shortcuts(body))
@@ -785,6 +845,8 @@ ROUTE_SPECS = (
     ("POST", r"/api/app/settings/(check|trial|notice)", post_check, True),
     ("GET", "/api/app/settings/download", get_download, True),
     ("POST", "/api/app/settings/download", post_download, True),
+    ("GET", "/api/app/settings/speech", get_speech, True),
+    ("POST", "/api/app/settings/speech", post_speech, True),
     ("POST", "/api/app/shortcuts", post_shortcuts, True),
     ("POST", "/api/app/open-folder", post_open_folder, True),
     ("GET", "/api/app/setup", get_setup, True),

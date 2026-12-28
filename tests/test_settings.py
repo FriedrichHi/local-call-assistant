@@ -4,6 +4,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from conftest import install_model
 
 from local_call_assistant import settings
 from local_call_assistant.config import load_config
@@ -96,6 +97,7 @@ def test_the_first_save_makes_a_file_the_program_loads(tmp_path: Path) -> None:
 
 
 def test_the_page_can_only_ask_for_what_it_shows(tmp_path: Path) -> None:
+    install_model("medium", 1_527_906_378)
     current = load_config(tmp_path)
     same = settings.describe(current)["values"]
     assert settings.changes_from(same, current) == []
@@ -127,6 +129,8 @@ def test_it_knows_which_speech_models_are_on_this_computer(
     snapshot.mkdir(parents=True)
     assert not settings.model_is_here("small")  # a download that only began
     (snapshot / "model.bin").write_bytes(b"x")
+    assert not settings.model_is_here("small")
+    install_model("small", 483_546_902)
     here = {m["name"]: m["here"] for m in settings.describe(load_config(tmp_path))["models"]}
     assert here == {"tiny": False, "base": False, "small": True, "medium": False, "large-v3": False}
     monkeypatch.delenv("HF_HUB_CACHE")
@@ -193,3 +197,67 @@ def test_documented_rule_file_uses_the_application_folder():
     from local_call_assistant.config import APP_DIR_NAME
     doc = (Path(__file__).parents[1] / "docs/live-help-package.md").read_text(encoding="utf-8")
     assert f"Local/{APP_DIR_NAME}/live-help.toml" in doc
+
+
+def test_one_complete_snapshot_in_the_right_repository(monkeypatch):
+    name = "large-v3-turbo"
+    minimum = (1_617_884_929 * 95 + 99) // 100
+    folder = install_model(name, minimum)
+    assert folder.parents[1].name == "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo"
+    wrong = settings.model_cache() / "models--Systran--faster-whisper-large-v3-turbo"
+    folder.parents[1].rename(wrong)
+    assert not settings.model_is_here(name)
+    other = folder.parent / "other"
+    other.mkdir(parents=True)
+    folder = install_model(name, minimum - 1)
+    assert not settings.model_is_here(name)
+    install_model(name, minimum)
+    assert settings.model_is_here(name)
+    (folder / "vocabulary.txt").rename(folder / "vocabulary.json")
+    assert settings.model_is_here(name)
+    for file in ("vocabulary.json", "tokenizer.json", "config.json", "model.bin"):
+        (folder / file).rename(other / file)
+        assert not settings.model_is_here(name)
+        (other / file).rename(folder / file)
+    (folder / "config.json").write_bytes(b"")
+    assert not settings.model_is_here(name)
+    install_model(name, minimum)
+    monkeypatch.setattr(Path, "iterdir", lambda self: (_ for _ in ()).throw(PermissionError()))
+    assert not settings.model_is_here(name)
+
+
+def test_broken_weight_link_is_not_installed():
+    folder = install_model("tiny")
+    weights = folder / "model.bin"
+    weights.unlink()
+    try:
+        weights.symlink_to(folder / "missing")
+    except OSError:
+        pytest.skip("Cannot make links on this computer")
+    assert not settings.model_is_here("tiny")
+
+
+def test_only_installed_extras_are_offered(tmp_path):
+    install_model("tiny.en")
+    install_model("large-v3-turbo", 1_617_884_929)
+    models = settings.describe(load_config(tmp_path))["models"]
+    assert [m["name"] for m in models] == ["tiny.en", "large-v3-turbo"] + [m.name for m in settings.MODELS]
+    assert "English only" in models[0]["about"]
+    assert "Not recommended" in models[1]["about"]
+    assert "repeated whole sentences" in models[1]["about"]
+
+
+def test_a_missing_model_cannot_be_chosen_locally(tmp_path):
+    now = load_config(tmp_path)
+    for model in ("tiny", "tiny.en", "custom"):
+        with pytest.raises(SettingsError, match="installed"):
+            settings.changes_from({"model": model}, now)
+    assert not settings.changes_from({"model": "small"}, now)
+    install_model("tiny.en")
+    assert settings.changes_from({"model": "tiny.en"}, now)
+    file = tmp_path / "config.toml"
+    file.write_text('[transcription]\nmodel = "custom"\n')
+    assert not settings.changes_from({"model": "custom"}, load_config(tmp_path))
+    file.write_text('[transcription]\nenabled = true\n[homeserver]\nenabled = true\n'
+                    'host = "example"\nremote_command = "/opt/lca"\n')
+    assert settings.changes_from({"model": "medium"}, load_config(tmp_path))

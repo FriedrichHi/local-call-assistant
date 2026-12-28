@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from conftest import install_model
 from test_first_start import Bench, bench  # noqa: F401
 from test_page import NO_JOB, PUBLIC, Page, StandInRecorder, _example, page  # noqa: F401
 
@@ -46,7 +47,7 @@ def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tup
 
 
 def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
-    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 19
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 21
     page.server.controls = Controls(page.server, page.service, page.server.gate)
     host = PUBLIC.removeprefix("https://")
     _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
@@ -251,6 +252,7 @@ def test_saving_settings_leaves_what_the_setup_chose(
     _until_done(setup)
     chosen = {"model": "tiny", "transcription": True}
     assert page.json("GET", "/api/app/settings")["from_setup"] == chosen
+    install_model("base", 145_217_532)
     page.json("POST", "/api/app/settings", {"values": {"model": "base", "transcription": False}})
     after = page.json("GET", "/api/app/settings")
     assert after["values"]["model"] == "base" and after["values"]["transcription"] is False
@@ -436,6 +438,8 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
         page.json("POST", "/api/app/settings", body, expect=400)
     for values in ({"port": 1}, {"model": "../x"}, {"inbox": str(tmp_path / "missing")}):
         assert "error" in page.json("POST", "/api/app/settings", {"values": values}, expect=409)
+    page.json("POST", "/api/app/settings", {"values": {"model": "large-v3"}}, expect=409)
+    install_model("large-v3", 3_087_284_237)
     assert page.json("POST", "/api/app/settings", {"values": {
         "model": "large-v3", "language": "de", "inbox": str(tmp_path)}}) == {"restart": "now"}
     assert ends.happened.wait(5) and made.outcome == RESTART
@@ -621,3 +625,238 @@ def test_ending_twice_ends_once(page: Page, monkeypatch: pytest.MonkeyPatch) -> 
     time.sleep(0.2)
     assert made.outcome == QUIT and not ends.happened.is_set()
     assert NO_JOB  # (imported for the examples above)
+
+
+@pytest.fixture
+def speech_controls(tmp_path, monkeypatch):
+    service = Mock(config=load_config(tmp_path), recorder=None, live_help=None)
+    service.recorder_status.return_value = {"state": "idle"}
+    service.worker.busy_with.return_value = (None, [])
+    made = Controls(Mock(), service, Mock(), desktop=True)
+    Ends(made, monkeypatch)
+    assert made.speech.command[0] == sys.executable
+    assert "--no-settings" in made.speech.command
+    yield made
+    made.speech.cancel()
+    made.download.cancel()
+
+
+def speech_state(controls, condition):
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        state = controls.speech.state()
+        assert "private" not in str(state) and "example.org" not in str(state)
+        if condition(state):
+            return state
+        time.sleep(0.01)
+    pytest.fail(str(state))
+
+
+# Run the real child and its pipe with the network and hardware replaced.
+SPEECH_CHILD = """
+import os, sys, time
+from pathlib import Path
+from local_call_assistant.desktop import prepare
+from local_call_assistant import settings
+def fetch(name, progress, may_download):
+    print("private https://example.org", flush=True)
+    print("25", flush=True)
+    folder = settings.model_folder(name) / "snapshots" / "example"
+    while not (settings.model_cache() / "continue").exists():
+        time.sleep(.02)
+    return str(folder), True
+
+def attempt(folder, device):
+    (settings.model_cache() / device).touch()
+    if device == "cuda" or os.getenv("FAIL_TRIAL"):
+        return "private error"
+
+prepare.fetch_model = fetch
+prepare.try_out = attempt
+sys.exit(prepare.main())
+"""
+
+
+def fake_speech(controls):
+    job = controls.speech
+    job.command = [sys.executable, "-c", SPEECH_CHILD, "--no-settings", "--wait-for-check"]
+    assert controls.start_speech("tiny")["running"]
+    state = speech_state(controls, lambda s: s["have"] == 25)
+    assert state["percent"] == 33 and state["model"] == "tiny"
+    return state["run"]
+
+
+def test_speech_waits_for_the_call_and_its_transcript(speech_controls, tmp_path):
+    c = speech_controls
+    run = fake_speech(c)
+    assert c.settings()["speech"]["run"] == run and c.busy() == "download"
+    with pytest.raises(controls_module.updates.Refused, match="model download"):
+        c.admit_update(final=True)
+    with pytest.raises(controls_module.Busy):
+        c.save_settings({"values": {"language": "en"}})
+    c.service.start_recording()
+    c.service.recorder_status.return_value = {"state": "recording"}
+    install_model("tiny")
+    cache = settings.model_cache()
+    (cache / "continue").touch()
+    speech_state(c, lambda s: "Waiting" in s["message"])
+    assert not (cache / "cuda").exists()
+    c.service.worker.busy_with.return_value = ("transcript", [])
+    c.service.recorder_status.return_value = {"state": "idle"}
+    with pytest.raises(controls_module.RequestError, match="try-out"):
+        c.save_settings({"values": {"model": "tiny"}, "anyway": True})
+    time.sleep(0.5)
+    assert not (cache / "cuda").exists()
+    c.service.worker.busy_with.return_value = (None, [])
+    state = speech_state(c, lambda s: not s["running"])
+    assert state["ok"] and state["percent"] == 100
+    assert state["message"] == "tiny is installed and works on this computer. Choose Save to use it."
+    assert (cache / "cuda").exists() and (cache / "cpu").exists()
+    assert c.busy() is None and not config_path(tmp_path).exists()
+    assert c.save_settings({"values": {"model": "tiny"}}) == {"restart": "now"}
+
+
+@pytest.mark.parametrize("quit_program", [True, False])
+def test_one_download_across_both_jobs_until_cancel_or_quit(speech_controls, quit_program):
+    c = speech_controls
+    run = fake_speech(c)
+    assert c.speech.cancel(run + 1)["running"]
+    with pytest.raises(controls_module.RequestError):
+        c.start_download()
+    with pytest.raises(controls_module.RequestError):
+        c.start_speech("base")
+    with pytest.raises(controls_module.Busy):
+        c.quit(False)
+    child = c.speech._child
+    if quit_program:
+        c.quit(True)
+    else:
+        c.speech.cancel(run)
+    assert child.poll() is not None
+    assert c.busy() is None and "unfinished" in c.speech.state()["message"]
+    if not quit_program:
+        c.download.command = [sys.executable, "-c", "import time; time.sleep(30)"]
+        assert c.start_download()["running"]
+        with pytest.raises(controls_module.RequestError):
+            c.start_speech("tiny")
+
+
+def test_speech_routes_and_refusals(speech_controls, monkeypatch):
+    c = speech_controls
+    routes = [(verb, local) for verb, path, _, local in controls_module.ROUTE_SPECS
+              if path == "/api/app/settings/speech"]
+    assert routes == [("GET", True), ("POST", True)]
+    handler = Mock()
+    handler.server.controls = c
+    for body in ({}, {"model": "tiny.en"}, {"model": "../path"}, {"model": []},
+                 {"cancel": True}, {"model": "small", "path": "example"}):
+        handler._body.return_value = body
+        with pytest.raises(controls_module.RequestError):
+            controls_module.post_speech(handler)
+    for state in ("recording", "paused", "saving", "setup"):
+        c.service.recorder_status.return_value = {"state": state}
+        c.setup = Mock()
+        c.setup.running.return_value = state == "setup"
+        with pytest.raises(controls_module.RequestError, match="recording or setup"):
+            c.start_speech("tiny")
+    c.setup = None
+    monkeypatch.setattr(controls_module.download.shutil, "disk_usage", lambda path: Mock(free=80 * 2**20))
+    assert "Make room" in c.start_speech("tiny")["message"] and c.busy() is None
+
+
+@pytest.mark.parametrize(("marker", "reason"), [("offline", "online"), ("disk", "room"),
+                                                ("other", "failed"), ("ready", "failed")])
+def test_download_failures_are_fixed_words(speech_controls, marker, reason):
+    c = speech_controls
+    c.speech.command = [sys.executable, "-c", f"print('private'); print('{marker}'); exit(1)"]
+    c.start_speech("tiny")
+    assert reason in speech_state(c, lambda s: not s["running"])["message"]
+
+
+def test_speech_that_does_not_run_is_reported(speech_controls, monkeypatch):
+    monkeypatch.setenv("FAIL_TRIAL", "1")
+    fake_speech(speech_controls)
+    (settings.model_cache() / "continue").touch()
+    state = speech_state(speech_controls, lambda s: not s["running"])
+    assert not state["ok"] and "did not run" in state["message"]
+    install_model("tiny")
+    with pytest.raises(controls_module.RequestError, match="again"):
+        speech_controls.save_settings({"values": {"model": "tiny"}})
+    monkeypatch.delenv("FAIL_TRIAL")
+    speech_controls.start_speech("tiny", try_only=True)
+    assert "--no-download" in speech_controls.speech._command()
+    assert speech_state(speech_controls, lambda s: not s["running"])["ok"]
+
+
+def test_check_says_where_to_get_the_live_model(speech_controls, monkeypatch):
+    def local(config):
+        return {"lines": ["The live speech model is not here yet. The first live text downloads it."]}
+
+    monkeypatch.setattr(controls_module.checks, "local", local)
+    assert "Settings can download it under Live text" in str(speech_controls.check("check"))
+
+
+def test_slow_disk_does_not_hold_up_a_call_or_cancel(speech_controls, monkeypatch):
+    c = speech_controls
+    entered, finish = threading.Event(), threading.Event()
+
+    def slow(path):
+        entered.set()
+        finish.wait(5)
+        return Mock(free=100 * 2**20)
+
+    monkeypatch.setattr(controls_module.download.shutil, "disk_usage", slow)
+    launch = threading.Thread(target=c.start_speech, args=("tiny",))
+    launch.start()
+    try:
+        assert entered.wait(2)
+        assert c.busy() == "download"
+        recording = threading.Thread(target=c.service.start_recording)
+        recording.start()
+        recording.join(1)
+        assert not recording.is_alive()
+        c.speech.cancel()
+    finally:
+        finish.set()
+        launch.join(3)
+    assert "cancelled" in c.speech.state()["message"] and c.busy() is None
+
+
+def test_a_call_during_the_try_out_releases_the_card_and_retries_from_disk(speech_controls):
+    c = speech_controls
+    c.speech.command = [sys.executable, "-c", """
+import os, sys, time
+print('check', flush=True)
+if os.read(0, 1) != b'1':
+    sys.exit(1)
+if '--no-download' not in sys.argv:
+    time.sleep(20)
+print('ready')
+"""]
+    c.start_speech("tiny")
+    run = speech_state(c, lambda s: "Trying out" in s["message"])["run"]
+    first = c.speech._child
+    c.service.start_recording()
+    c.service.recorder_status.return_value = {"state": "recording"}
+    speech_state(c, lambda s: "Waiting" in s["message"])
+    assert first.poll() is not None
+    c.service.recorder_status.return_value = {"state": "idle"}
+    state = speech_state(c, lambda s: not s["running"])
+    assert state["run"] == run and state["ok"]
+
+
+def test_closing_the_last_window_waits_for_a_speech_download(speech_controls, monkeypatch):
+    c = speech_controls
+    fake_speech(c)
+    monkeypatch.setattr(controls_module, "WATCH_SECONDS", 0.01)
+    monkeypatch.setattr(controls_module, "FIRST_PAGE_SECONDS", 0)
+    monkeypatch.setattr(controls_module, "CLOSED_SECONDS", 0.05)
+    c.server.streams.count.return_value = 0
+    c.watch()
+    time.sleep(0.2)
+    assert c.outcome is None
+    c.speech.cancel()
+    deadline = time.monotonic() + 3
+    while c.outcome is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert c.outcome == CLOSED

@@ -122,14 +122,15 @@
     byId("set-transcription").checked = values.transcription;
     // What is on this computer says nothing when another computer writes the transcripts.
     const where = (model) => (data.transcription_elsewhere ? ""
-      : (model.here ? " (on this computer)" : " (" + size(model.megabytes) + " to download)"));
+      : (model.here ? " (installed)" : " (" + size(model.megabytes) + " to download)"));
     // The model the setup chose is where this person starts, so the list names that one.
     const chosen = data.from_setup || {};
     const usual = (name) => ("model" in chosen ? (chosen.model === name ? " (from the setup)" : "")
       : (data.defaults && data.defaults.model === name ? " (default)" : ""));
-    const models = data.models.map((model) => new Option(model.name + usual(model.name) + ": " + model.about + where(model), model.name));
+    const models = data.models.map((model) => new Option(model.name + where(model) + usual(model.name) + " — " + model.about, model.name));
     if (!data.models.some((model) => model.name === values.model)) {
-      models.push(new Option(values.model + " (from the settings file)", values.model));
+      const label = values.model === data.values.model ? " (from the settings file)" : " (no longer installed)";
+      models.push(new Option(values.model + label, values.model));
     }
     byId("set-model").replaceChildren(...models);
     byId("set-model").value = values.model;
@@ -164,8 +165,7 @@
       if (!touched.has("set-icon-desktop")) byId("set-icon-desktop").checked = data.shortcuts.desktop;
       if (!touched.has("set-icon-start")) byId("set-icon-start").checked = data.shortcuts.start_menu;
     }
-    noteModel();
-    noteLive();
+    showSpeech(data.speech);
     marks();
     byId("set-parts").hidden = !data.setup;
     const box = window.callAssistant && window.callAssistant.where; // setup.js draws it
@@ -241,7 +241,7 @@
     if (field.type === "checkbox") field.checked = value;
     else field.value = value;
     touched.add(name);
-    if (name === "model") noteModel();
+    if (name === "model" || name === "language") noteModel();
     noteLive();
     marks();
     field.focus(); // the button that was pressed is gone now
@@ -276,20 +276,118 @@
     if (status === 200 && byId("settings").open) fill(answer, true);
   }
 
+  let speechPoll, speechRequest = 0;
+  let speech = {}, liveRun = null;
+  const picked = () => known.models.find((model) => model.name === valueOf("model"));
+
+  function offerDownload(id, model) {
+    const button = byId(id);
+    const retry = model?.here && speech.unchecked?.includes(model.name);
+    button.hidden = !model?.megabytes || (model.here && !retry) || Boolean(speech.running);
+    if (button.hidden) return "";
+    button.disabled = checking || known.download.running;
+    button.dataset.action = retry ? "retry" : "model";
+    if (retry) {
+      button.textContent = "Try " + model.name + " again";
+      return "";
+    }
+    const amount = size(model.megabytes);
+    button.textContent = "Download " + model.name + ", " + amount;
+    return amount + " from Systran on huggingface.co, under the MIT license.";
+  }
+
+  function cannotSave() {
+    if (known.transcription_elsewhere || !differs("model")) return "";
+    if (speech.running && speech.model === valueOf("model")) return "Wait for the try-out before saving.";
+    if (picked()?.here && speech.unchecked?.includes(valueOf("model"))) return "Try the model again before saving or choose another.";
+    return picked()?.here ? "" : "Download the speech model before saving or choose an installed one.";
+  }
+
   function noteModel() {
-    const chosen = known && known.models.find((model) => model.name === byId("set-model").value);
-    byId("set-model-note").textContent = chosen && !chosen.here && !known.transcription_elsewhere
-      ? "This model is not on this computer yet. The next transcript with it downloads " + size(chosen.megabytes)
-        + " from huggingface.co, without asking again."
-      : "";
+    const model = picked();
+    const lines = [];
+    if (valueOf("model").endsWith(".en") && valueOf("language") !== "en") {
+      lines.push("English only. Other languages come out wrong.");
+    }
+    if (model?.name === "large-v3-turbo") lines.push(model.about + ".");
+    const source = offerDownload("model-download", known.transcription_elsewhere ? null : model);
+    if (source) lines.push(source);
+    if (!known.transcription_elsewhere && !model?.here && !differs("model") && !speech.running) {
+      lines.push("The next transcript can download the model named in the settings file without asking again.");
+    }
+    write("set-model-note", lines.join(" "));
+    const why = cannotSave();
+    write("save-model", why);
+    byId("settings-save").disabled = saving || Boolean(why);
+  }
+
+  function showSpeech(state = {}) {
+    clearTimeout(speechPoll);
+    speech = state;
+    const running = Boolean(state.running);
+    const live = state.model && state.model === known.live_model.name
+      && (state.run === liveRun || state.model !== valueOf("model") || known.transcription_elsewhere);
+    const place = byId(live ? "live-job" : "model-job");
+    const job = byId("speech-job");
+    if (job.parentNode !== place) place.append(job);
+    const progress = byId("speech-progress");
+    progress.hidden = byId("speech-cancel").hidden = !running;
+    byId("names-download").disabled = byId("help-check").disabled = checking || running || known.download.running;
+    let message = state.message || "";
+    if (state.ok && (state.model !== valueOf("model") || !differs("model"))) {
+      message = state.model + " is installed and works on this computer.";
+    }
+    if (state.ok && !known.models.some((model) => model.name === state.model && model.here)) message = "";
+    // Announce step changes and quarter marks, not every number.
+    write("speech-state", message);
+    const amount = running ? state.percent + "% · " + state.have + " of " + state.megabytes + " MB" : "";
+    write("speech-size", amount);
+    const quarter = running ? Math.floor(state.percent / 25) : 0;
+    const spoken = byId("speech-spoken");
+    if (spoken.dataset.quarter !== String(quarter)) {
+      spoken.dataset.quarter = String(quarter);
+      spoken.textContent = quarter && quarter < 4 ? amount : "";
+    }
+    if (running) {
+      progress.value = state.percent;
+      if (byId("settings").open) speechPoll = setTimeout(() => speechDownload(), 750);
+    }
+    noteModel();
+    noteLive();
+  }
+
+  async function speechDownload(body, fromLive = false) {
+    clearTimeout(speechPoll);
+    const mine = ++speechRequest;
+    const { status, answer } = await ask(helpPath + "speech", body);
+    if (mine !== speechRequest || !byId("settings").open) return;
+    if (status !== 200) {
+      say(answer.error || "Could not check the download.", true);
+      if (speech.running || !status || status === 409) speechPoll = setTimeout(() => speechDownload(), 1500);
+      return;
+    }
+    if (body) {
+      asked += 1;
+      say("");
+      clearCheck();
+      if (fromLive) liveRun = answer.run;
+    }
+    showSpeech(answer);
+    if (body && answer.running) byId("speech-cancel").focus();
+    if (!answer.running) {
+      await refreshNotes();
+      notice();
+    }
   }
 
   /** What the two live switches need: the model before the switch, the rest once live help is on. */
   function noteLive() {
     const live = byId("set-live").checked;
     const model = known.live_model;
-    write("set-live-note", model.here ? "" : 'It uses the speech model "' + model.name + '", which is not on this computer yet. '
-      + "The first recording with live text can download " + (model.megabytes ? size(model.megabytes) : "it") + " from huggingface.co, without asking again.");
+    const source = offerDownload("live-download", model);
+    write("set-live-note", model.here ? "It uses " + model.name + " (installed)." : 'It uses the speech model "' + model.name + '", which is not on this computer yet. '
+      + "The first recording with live text can download " + (model.megabytes ? size(model.megabytes) : "it") + " from huggingface.co, without asking again."
+      + (source ? " You can get it here first from Systran under the MIT license." : ""));
     const needs = [];
     if (byId("set-live_help").checked) {
       const list = known.live_help_file;
@@ -320,6 +418,7 @@
     fill(answer);
     if (!byId("settings").open) byId("settings").showModal();
     if (answer.download.running) showDownload(answer.download);
+    if (answer.speech?.running) showSpeech(answer.speech);
   }
 
   /** What is sent: the choices that differ from what was shown, never one that is switched off. */
@@ -360,12 +459,12 @@
 
   function lockSettings(locked) {
     byId("settings-form").inert = locked;
-    byId("settings-save").disabled = locked;
+    byId("settings-save").disabled = locked || Boolean(cannotSave());
     byId("settings-cancel").disabled = locked;
   }
 
   async function save() {
-    if (saving) return;
+    if (saving || cannotSave()) return;
     say("");
     lockSettings(true); // a choice made after sending would be lost on restart
     let reloading = false;
@@ -460,9 +559,12 @@
     clearTimeout(poll);
     const progress = byId("names-progress");
     downloadRun = state.run;
+    known.download = state;
+    byId("names-download").disabled = checking || Boolean(speech.running);
+    byId("model-download").disabled = byId("live-download").disabled = checking || state.running;
     byId("names-download").hidden = state.running;
     byId("names-cancel").hidden = progress.hidden = !state.running;
-    byId("help-check").disabled = checking || state.running;
+    byId("help-check").disabled = checking || state.running || Boolean(speech.running);
     if (state.running && byId("settings").open) {
       progress.max = state.total;
       if (state.done) progress.value = state.done;
@@ -559,7 +661,7 @@
     byId("app-notice").hidden = !answer.notice;
     byId("settings-version").textContent = answer.version ? "Version " + answer.version + "." : "";
     byId("settings-closing").textContent = answer.ends_with_window
-      ? "Closing the program's window ends the program once nothing is being recorded or written. Quit asks before it stops and saves a recording or interrupts other work."
+      ? "Closing the program's window ends the program once nothing is being recorded, written or downloaded. Quit asks before it stops and saves a recording or interrupts other work."
       : "The program keeps running when this window is closed. Quit ends it.";
   }
 
@@ -569,7 +671,17 @@
   byId("settings-form").addEventListener("submit", (event) => { event.preventDefault(); save(); });
   byId("settings-cancel").addEventListener("click", () => byId("settings").close());
   byId("settings-open-file").addEventListener("click", () => { openFile(); });
-  byId("set-model").addEventListener("change", noteModel);
+  byId("set-model").addEventListener("change", () => showSpeech(speech));
+  byId("set-language").addEventListener("change", noteModel);
+  for (const id of ["model-download", "live-download"]) {
+    const button = byId(id);
+    button.addEventListener("click", () => {
+      const name = id === "model-download" ? valueOf("model") : known.live_model.name;
+      speechDownload({ [button.dataset.action]: name }, id === "live-download");
+    });
+  }
+  byId("speech-cancel").addEventListener("click", () => speechDownload({ cancel: speech.run }));
+  byId("settings").addEventListener("close", () => { clearTimeout(speechPoll); speechRequest += 1; });
   for (const id of ["set-live", "set-live_help"]) byId(id).addEventListener("change", noteLive);
   for (const [name, id] of Object.entries(fields)) {
     for (const kind of ["input", "change"]) byId(id).addEventListener(kind, () => { touched.add(name); marks(); });

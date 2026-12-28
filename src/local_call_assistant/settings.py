@@ -35,8 +35,9 @@ MAX_PATH_CHARS = 1000
 @dataclass(frozen=True)
 class Model:
     name: str
-    megabytes: int  # the download, as Hugging Face lists it
+    megabytes: int  # download size, zero for models we never offer to download
     about: str
+    weight_bytes: int
     # Seconds the measured call took with a graphics card and on the processor.
     # None: not measured, and the page says so. Never a number that was worked out.
     card_seconds: int | None = None
@@ -53,12 +54,25 @@ MEASURED_ON = "one laptop with an NVIDIA RTX 4060 (8 GB) and a 14-core processor
 
 # Sizes read from huggingface.co on 2026-12-26.
 MODELS = (
-    Model("tiny", 75, "smallest, many mistakes", 30, 68),
-    Model("base", 141, "fast, rough", 23, 137),
-    Model("small", 464, "good without a graphics card", 45, 371),
-    Model("medium", 1460, "better, wants a graphics card", 145, 973),
-    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick", 171, 2614),
+    Model("tiny", 75, "smallest, many mistakes", 75_538_270, 30, 68),
+    Model("base", 141, "fast, rough", 145_217_532, 23, 137),
+    Model("small", 464, "good without a graphics card", 483_546_902, 45, 371),
+    Model("medium", 1460, "better, wants a graphics card", 1_527_906_378, 145, 973),
+    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick", 3_087_284_237, 171, 2614),
 )
+
+# Recognise these in the shared folder, but never offer to fetch them.
+EXTRA = (
+    Model("tiny.en", 0, "English only", 75_537_502),
+    Model("base.en", 0, "English only", 145_216_508),
+    Model("small.en", 0, "English only", 483_545_366),
+    Model("medium.en", 0, "English only", 1_527_904_330),
+    Model("large-v2", 0, "earlier large model", 3_086_912_962),
+    Model("large-v3-turbo", 0, "Not recommended. In our test it was fast but repeated "
+          "whole sentences", 1_617_884_929),
+)
+KNOWN = {m.name: m for m in (*MODELS, *EXTRA)}
+DOWNLOADABLE = {m.name: m for m in MODELS}
 
 # What only the file can change, in the words the page shows.
 ONLY_IN_FILE = (
@@ -111,7 +125,7 @@ def describe(config: Config) -> dict[str, Any]:
             "inbox": str(config.obsidian.inbox) if config.obsidian.inbox else "",
         },
         "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
-                    "here": model_is_here(m.name)} for m in MODELS],
+                    "here": here} for m, here in model_choices()],
         "live_model": _live_model(config.live.model),
         "live_help_file": live_help_file(config),
         "defaults": dict(DEFAULTS),
@@ -126,8 +140,9 @@ def describe(config: Config) -> dict[str, Any]:
 
 def _live_model(name: str) -> dict[str, Any]:
     """The live text has a speech model of its own, chosen in the file."""
+    model = DOWNLOADABLE.get(name)
     return {"name": name, "here": model_is_here(name),
-            "megabytes": next((m.megabytes for m in MODELS if m.name == name), None)}
+            "megabytes": model.megabytes if model else None}
 
 
 def live_help_file(config: Config) -> dict[str, Any]:
@@ -163,15 +178,50 @@ def model_cache() -> Path:
 
 
 def model_folder(name: str) -> Path:
-    return model_cache() / ("models--" + MODEL_REPOSITORY.format(name=name).replace("/", "--"))
+    repository = ("mobiuslabsgmbh/faster-whisper-large-v3-turbo" if name == "large-v3-turbo"
+                  else MODEL_REPOSITORY.format(name=name))
+    return model_cache() / ("models--" + repository.replace("/", "--"))
+
+
+def _readable_size(path: Path) -> int:
+    try:
+        if path.is_file() and os.access(path, os.R_OK):
+            return path.stat().st_size
+    except OSError:
+        return 0
+    return 0
+
+
+def model_snapshot(name: str) -> Path | None:
+    """One complete copy, even if a newer download was interrupted."""
+    model = KNOWN[name]
+    try:
+        for folder in (model_folder(name) / "snapshots").iterdir():
+            if (os.access(folder, os.R_OK)
+                    and _readable_size(folder / "model.bin") * 100 >= model.weight_bytes * 95
+                    and _readable_size(folder / "config.json")
+                    and _readable_size(folder / "tokenizer.json")
+                    and (_readable_size(folder / "vocabulary.txt")
+                         or _readable_size(folder / "vocabulary.json"))):
+                return folder
+    except OSError:
+        return None
+    return None
 
 
 def model_is_here(name: str) -> bool:
-    """Whether the speech model was downloaded before, without asking the network."""
+    if name in KNOWN:
+        return model_snapshot(name) is not None
     try:
         return any(model_folder(name).glob("snapshots/*/model.bin"))
     except OSError:
         return False
+
+
+def model_choices() -> list[tuple[Model, bool]]:
+    choices = [(m, model_is_here(m.name)) for m in MODELS]
+    choices.extend((m, True) for m in EXTRA if model_is_here(m.name))
+    return sorted(choices, key=lambda pair: (not pair[1], pair[0].weight_bytes))
 
 
 # ----- what the page asks for ----------------------------------------------------------
@@ -184,7 +234,12 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
         if name not in now:
             raise SettingsError("the page cannot change this setting")
         if value != now[name]:
-            changes.append(_change(name, value))
+            change = _change(name, value)
+            if name == "model" and not current.homeserver.enabled:
+                model = str(change.value)
+                if model not in KNOWN or not model_is_here(model):
+                    raise SettingsError("Choose an installed speech model or download one before saving.")
+            changes.append(change)
     return changes
 
 

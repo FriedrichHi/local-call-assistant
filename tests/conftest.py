@@ -47,3 +47,21 @@ def recorded(spool: RecordingSpool) -> Manifest:
     manifest = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(manifest.job_id, b"\x00\x01" * 16_000)
     return spool.finalize(manifest.job_id)
+
+
+@pytest.fixture(autouse=True)
+def temporary_models(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+
+
+def install_model(name: str, size: int = 75_538_270) -> Path:
+    """A sparse file stands in for the weights. No model is loaded."""
+    from local_call_assistant import settings
+
+    folder = settings.model_folder(name) / "snapshots" / "example"
+    folder.mkdir(parents=True, exist_ok=True)
+    for file in ("config.json", "tokenizer.json", "vocabulary.txt"):
+        (folder / file).write_bytes(b"{}")
+    with (folder / "model.bin").open("wb") as stream:
+        stream.truncate(size)
+    return folder

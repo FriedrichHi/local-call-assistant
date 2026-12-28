@@ -4,6 +4,9 @@ There are no releases yet.
 
 ## Unreleased (0.2.0, now as beta 1)
 
+- Setup and Settings list installed speech models first, including six more models
+  when already here. Download and try a model in Settings before switching to it.
+  Live text has a Download button too. You can start recording while it downloads.
 - Make or change the list for live help in **Settings → Live help → Clients and sources**.
   See what each call can read and what Ask may send before saving. New sources stay
   hidden until sorted. Windows also has a folder picker.
