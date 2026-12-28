@@ -452,6 +452,12 @@ class Recorder:
             at = time.strftime("%H:%M", time.localtime(time.time() - (now - end.cut)))
             why = "when the call ended" if end.notice.kind == "call" else "after a long silence"
             running.automatic = f"Stopped by itself at {at}, {why}. Saved."
+            # Include unsettled frames still on the timeline as well as the held tail.
+            elapsed = self._recorded_time(running, now) - running.started
+            omitted = round(elapsed - running.written / (RATE * CHANNELS * 2))
+            if omitted > 0:
+                duration = "second was" if omitted == 1 else "seconds were"
+                running.automatic += f" The last {omitted} {duration} left out."
             running.stop_reason = ""
 
     def _show_notice(self, running: _Running, notice: Notice) -> None:
@@ -462,7 +468,7 @@ class Recorder:
 
         running.window = threading.Event()
         try:
-            recording_notice.show(running.window, notice.deadline, notice.kind == "pause", answer)
+            recording_notice.show(running.window, notice.deadline, notice.kind, answer)
         except Exception:
             self._dismiss(running)  # the page still asks
 

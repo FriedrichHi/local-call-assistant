@@ -7,7 +7,10 @@ There are no releases yet.
 - **When a call ends** (experimental). Windows checks microphone and playback
   use during recording. By default a warning gives you 30 seconds before an
   automatic save. Long silences get a two-minute warning. Settings can make
-  it ask or do nothing instead.
+  it ask or do nothing instead. A browser can open a call app and still
+  count separately. If a possible helper is active, or playback continues
+  for three minutes without the microphone, the page asks without a countdown.
+  An automatic save shows how many seconds were left out.
 - Setup and Settings list installed speech models first, including six more models
   when already here. Download and try a model in Settings before switching to it.
   Live text has a Download button too. You can start recording while it downloads.

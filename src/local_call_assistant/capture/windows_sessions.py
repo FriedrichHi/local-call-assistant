@@ -13,6 +13,7 @@ kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 RENDER, CAPTURE = 0, 1
 ACTIVE, CLSCTX_ALL = 1, 23
 TH32CS_SNAPPROCESS, ERROR_NO_MORE_FILES = 2, 18
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
 class ProcessEntry(ctypes.Structure):
@@ -40,6 +41,23 @@ def _processes() -> dict[int, tuple[int, str]]:
         if ctypes.get_last_error() != ERROR_NO_MORE_FILES:
             raise OSError
         return table
+    finally:
+        kernel.CloseHandle(win.HANDLE(handle))
+
+
+def created(pid: int) -> int:
+    """Windows creation time in 100 ns units. Only queried along relevant chains."""
+    kernel.OpenProcess.restype = win.HANDLE
+    kernel.OpenProcess.argtypes = [win.DWORD, win.BOOL, win.DWORD]
+    handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        raise OSError
+    try:
+        start, exit_time, system, user = (win.FILETIME * 4)()
+        if not kernel.GetProcessTimes(win.HANDLE(handle), byref(start), byref(exit_time),
+                                      byref(system), byref(user)):
+            raise OSError
+        return (start.dwHighDateTime << 32) | start.dwLowDateTime
     finally:
         kernel.CloseHandle(win.HANDLE(handle))
 

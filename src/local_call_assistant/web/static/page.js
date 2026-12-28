@@ -486,6 +486,7 @@ function showEndNotice(status) {
   const {kind, seconds, token} = notice;
   const job_id = status.job_id;
   const reason = kind === "pause" ? "Paused for 30 minutes. Save the recording?" :
+    kind === "playback" ? "No program has used the microphone for 3 minutes. Is the call still on?" :
     kind === "quiet" ? "Nothing has been heard for 10 minutes." : "The call seems to be over.";
   const timing = seconds == null ? "" : seconds === 0 ? "Checking again…" :
     `The recording stops and is saved in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;

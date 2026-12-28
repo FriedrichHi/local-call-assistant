@@ -1,4 +1,4 @@
-"""Non-activating Windows reminder. The child knows only timing and button labels."""
+"""Non-activating Windows reminder. The child knows only the notice type and timing."""
 
 from __future__ import annotations
 
@@ -17,10 +17,10 @@ from local_call_assistant.capture.side_process import _Child, _lifeline, _read, 
 COMMAND = (sys.executable, "-B", "-m", "local_call_assistant.desktop.recording_notice")
 
 
-def show(cancel: threading.Event, deadline: float | None, paused: bool,
+def show(cancel: threading.Event, deadline: float | None, kind: str,
          answer: Callable[[str], None]) -> None:
     def listen() -> None:
-        request = {"deadline": str(deadline or 0), "paused": "yes" if paused else "no"}
+        request = {"deadline": str(deadline or 0), "kind": kind}
         try:
             child = _Child(request, cancel, command=COMMAND)
             while not cancel.is_set():
@@ -43,7 +43,8 @@ def show(cancel: threading.Event, deadline: float | None, paused: bool,
     threading.Thread(target=listen, daemon=True).start()
 
 
-def _window(deadline: float, paused: bool) -> None:
+def _window(deadline: float, kind: str) -> None:
+    paused = kind == "pause"
     user = ctypes.WinDLL("user32")
     create = user.CreateWindowExW
     create.restype = win.HWND
@@ -96,7 +97,9 @@ def _window(deadline: float, paused: bool) -> None:
     while selected is None and user.IsWindow(parent):
         if time.monotonic() >= next_update:
             text = "Save the paused recording?" if paused else "Stop and save the recording?"
-            if deadline:
+            if kind == "playback":
+                text = "No program has used the microphone for 3 minutes. Is the call still on?"
+            elif deadline:
                 seconds = max(0, math.ceil(deadline - time.perf_counter()))
                 text = (f"Recording stops and is saved in {seconds} seconds."
                         if seconds else "Checking again…")
@@ -115,6 +118,6 @@ if __name__ == "__main__":
         _, data = _read(sys.stdin.buffer, (b"?",))
         threading.Thread(target=_lifeline, daemon=True).start()
         request = json.loads(data)
-        _window(float(request["deadline"]), request["paused"] == "yes")
+        _window(float(request["deadline"]), request["kind"])
     finally:
         os._exit(0)

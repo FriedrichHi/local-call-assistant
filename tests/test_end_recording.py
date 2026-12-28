@@ -40,7 +40,7 @@ def call(tmp_path, monkeypatch):
     call.rec.close()
 
 
-def advance(call, start, through, *, back=False, silent=False):
+def advance(call, start, through, *, back=False, silent=False, playback=False):
     rec = call.rec
     with rec._lock:
         running = rec._running
@@ -55,7 +55,7 @@ def advance(call, start, through, *, back=False, silent=False):
             rec.answered()
             if not silent:
                 active = (9876543,) if second <= 10 or back else ()
-                call.watcher.sample = Sample(call.now, frozenset(active), frozenset())
+                call.watcher.sample = Sample(call.now, frozenset(active), frozenset({9876543} if playback else ()))
             rec._tick(running, call.now)
         return rec.status().get("notice")
 
@@ -69,7 +69,8 @@ def test_call_end_discards_tail_on_both_channels_and_in_draft(call, caplog):
     until(lambda: call.saved)
     assert call.watcher.cancel.is_set()
     status = call.rec.status()
-    assert status["automatic"] and "when the call ended. Saved." in status["message"]
+    assert status["automatic"] and status["message"].endswith(
+        ", when the call ended. Saved. The last 45 seconds were left out.")
     data = call.finish()
     assert len(data) == 16 * RATE
     assert np.all(data == [1200, 2200])
@@ -158,7 +159,8 @@ def test_silence_with_failed_watcher(tmp_path, monkeypatch, caplog):
         assert advance(call, 600, 600, silent=True)["kind"] == "quiet"
         advance(call, 601, 720, silent=True)
         until(lambda: call.saved)
-        assert "long silence" in call.rec.status()["message"]
+        assert call.rec.status()["message"].endswith(
+            "after a long silence. Saved. The last 115 seconds were left out.")
         assert len(call.finish()) == 605 * RATE
         assert "Mist.exe" not in caplog.text
     finally:
@@ -182,8 +184,8 @@ def test_desktop_callback_is_bound_to_one_notice_even_after_reconnect(call, monk
     monkeypatch.setattr(recorder, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(recorder.recording_notice, "show", lambda *args: windows.append(args))
     advance(call, 0, 35)
-    cancel, deadline, paused, first = windows[0]
-    assert not paused and deadline == 71 and not cancel.is_set()
+    cancel, deadline, kind, first = windows[0]
+    assert kind == "call" and deadline == 71 and not cancel.is_set()
     advance(call, 36, 36, back=True)
     assert cancel.is_set()
     advance(call, 37, 57)
@@ -225,3 +227,14 @@ def test_pause_question_never_auto_saves(call):
         rec.answer_notice(call.job, question["token"], "keep")
         assert rec.status()["notice"] is None
     assert len(call.finish()) == 33 * RATE
+
+
+def test_playback_question_keeps_every_frame_in_file_and_draft(call):
+    notice = advance(call, 0, 200, playback=True)
+    assert notice["kind"] == "playback" and notice["seconds"] is None
+    assert not call.rec._running.held
+    assert len(b"".join(call.live)) >= 197 * RATE * 4
+    call.rec.answer_notice(call.job, notice["token"], "stop")
+    until(lambda: call.saved)
+    assert not call.rec.status()["automatic"]
+    assert len(call.finish()) == 200 * RATE

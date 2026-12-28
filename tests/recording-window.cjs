@@ -59,7 +59,17 @@ test("recording screen, with the offline recorder", async t => {
   await page.evaluate(()=>display({...recording.status, notice:{kind:"quiet", seconds:null, token:"again"}}));
   assert.match(await page.title(), /10 minutes/);
   assert.equal(await page.locator("#end-time").textContent(), "");
-  await page.evaluate(()=>display({state:"idle", sequence:"new", automatic:true, message:"Saved."}));
+  await page.evaluate(()=>display({...recording.status, notice:{kind:"playback", seconds:null, token:"third"}}));
+  const question = "No program has used the microphone for 3 minutes. Is the call still on?";
+  assert.equal(await page.locator("#end-reason").textContent(), question);
+  assert.ok((await page.title()).includes(question));
+  assert.equal(await page.locator("#end-time").textContent(), "");
+  assert.equal(await page.locator("#end-keep").textContent(), "Keep recording");
+  assert.equal(await page.locator("#end-stop").textContent(), "Stop now");
+  await fits();
+  const saved = "Stopped by itself at 15:04, when the call ended. Saved. The last 48 seconds were left out.";
+  await page.evaluate(message=>display({state:"idle", sequence:"new", automatic:true, message}), saved);
+  assert.equal(await page.locator("#end-message").textContent(), saved);
   await page.locator("#record-again").click();
   assert.equal(await page.locator("#record-consent input:checked[name=record-consent]").count(), 0);
   assert.ok(await page.locator("#record-button").isDisabled());
