@@ -11,13 +11,22 @@ class _Attributes(c.Structure):
     _fields_ = [("length", w.DWORD), ("descriptor", w.LPVOID), ("inherit", w.BOOL)]
 
 
+def _windows() -> tuple[c.WinDLL, c.WinDLL]:
+    api = c.WinDLL("advapi32", use_last_error=True)
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    # Without its type the handle of this process (-1) is cut to 32 bits and refused.
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    kernel.CreateFileW.restype = w.HANDLE
+    api.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, c.POINTER(w.HANDLE)]
+    return api, kernel
+
+
 def _check(ok: int) -> None:
     if not ok:
-        raise c.WinError()
+        raise c.WinError(c.get_last_error())
 
 
-def _user_sid() -> str:
-    api, kernel = c.windll.advapi32, c.windll.kernel32
+def _user_sid(api: c.WinDLL, kernel: c.WinDLL) -> str:
     token, size = w.HANDLE(), w.DWORD()
     _check(api.OpenProcessToken(kernel.GetCurrentProcess(), 8, c.byref(token)))  # TOKEN_QUERY
     try:
@@ -38,7 +47,7 @@ def create(path: Path) -> int:
     import msvcrt
     import os
 
-    api, kernel = c.windll.advapi32, c.windll.kernel32
+    api, kernel = _windows()
     flags = w.DWORD()
     _check(kernel.GetVolumeInformationW(path.anchor, None, 0, None, None, c.byref(flags), None, 0))
     if not flags.value & 8:  # FILE_PERSISTENT_ACLS
@@ -47,13 +56,12 @@ def create(path: Path) -> int:
     # never a window in which another user can open the temporary file for reading.
     descriptor = w.LPVOID()
     _check(api.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        f"D:P(A;;FA;;;{_user_sid()})", 1, c.byref(descriptor), None))
+        f"D:P(A;;FA;;;{_user_sid(api, kernel)})", 1, c.byref(descriptor), None))
     try:
         attributes = _Attributes(c.sizeof(_Attributes), descriptor, False)
-        kernel.CreateFileW.restype = w.HANDLE
         handle = kernel.CreateFileW(str(path), 0x40000000, 0, c.byref(attributes), 1, 0x80, None)
         if handle == w.HANDLE(-1).value:
-            raise c.WinError()
+            raise c.WinError(c.get_last_error())
         try:
             return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
         except OSError:

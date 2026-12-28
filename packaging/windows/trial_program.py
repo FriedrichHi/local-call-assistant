@@ -37,7 +37,8 @@ import numpy as np
 from local_call_assistant.capture import Device, OnAudio
 from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, load_config
-from local_call_assistant.desktop import first_start, starter, update_manifest, updates
+from local_call_assistant.desktop import (
+    first_start, starter, update_files, update_manifest, updates)
 from local_call_assistant.web import app
 from local_call_assistant.web.controls import Controls
 from local_call_assistant.web.server import LOOPBACK
@@ -57,6 +58,7 @@ class Tone:
         self.on_audio = on_audio
         self.told = told
         self.closed = threading.Event()
+        self.selected = {side: Device(side, side, True) for side in SIDES}
         for side in SIDES:
             threading.Thread(target=self._play, args=(side,), daemon=True).start()
 
@@ -77,6 +79,9 @@ class Tone:
 
     def overflows(self) -> int:
         return 0
+
+    def close_side(self, side: str) -> None:
+        raise NotImplementedError("the trial changes no device")
 
     def close(self) -> None:
         self.closed.set()
@@ -207,6 +212,11 @@ def record(config: Config, port: int, kept: dict[str, Any], says: Path, only_ope
                 else:
                     raise RuntimeError("Install was accepted while recording.")
         while only_open and not told.failure:
+            if install:  # how the handover stands, for the message of the test
+                manager = kept["updates"]
+                says.write_text(f"open, phase '{manager.phase}', message '{manager.message}', "
+                                f"outcome '{manager.outcome}', start {kept.get('start', 'not reached')}",
+                                encoding="utf-8")
             time.sleep(1.0)
         while not told.failure:
             status = kept["service"].recorder.status()
@@ -251,6 +261,18 @@ def _run(says: Path, only_open: bool) -> int:
             return c
 
         app.Controls = controls
+        launch = update_files.launch
+
+        def launch_and_tell(path: Path) -> Any:
+            try:
+                child = launch(path)
+            except Exception as error:
+                kept["start"] = f"failed: {type(error).__name__}: {error}"
+                raise
+            kept["start"] = "done"
+            return child
+
+        update_files.launch = launch_and_tell
     told = Told()
     add_recorder = app._add_recorder
 

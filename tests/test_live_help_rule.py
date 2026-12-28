@@ -1072,3 +1072,154 @@ def test_a_root_at_the_top_of_the_disk_still_works(tmp_path, monkeypatch) -> Non
     page.write_text("Agenda", encoding="utf-8")
     verdict = reader._every_step_allowed(the_rule, scope, Mode.ASK, str(page))
     assert verdict.allowed, verdict
+
+
+@pytest.mark.parametrize("name", [
+    "keyword", "Keywords", "Keyword-Recherche", "Keyword-Analyse", "Keywordanalyse",
+    "Fokus-Keyword", "Haupt-Keywords", "focus_keyword", "Long-Tail-Keywords",
+])
+def test_keyword_notes_pass(laptop, the_rule, scope, name) -> None:
+    page = laptop / "wiki/20-projects/garden.md"
+    note = f"{name}: rote Tulpen\n{name}=blue lilies\n{name}: flores de verão"
+    _write(page, f"{GOOD}\n\n{note}")
+    assert read_file(the_rule, scope, Mode.ASK, str(page)).passages == (GOOD, note)
+
+
+@pytest.mark.parametrize("name", [
+    "keyword_api_key", "keyword-token", "keyword_password", "KeywordKey", "api-key-word",
+    "keyword_passwort", "senha_keyword", "monkey", "turkey", "key", "keyword_secret",
+])
+def test_only_the_key_in_keyword_is_exempt(name) -> None:
+    for separator in ":=":
+        assert content.has_strong_credential(f"{name}{separator} blue")
+
+
+@pytest.mark.parametrize("value", [
+    KEY, "aZ9v8X7b6Y5c4D3f2G1h0L", "https://demo:blue@example.invalid/",
+    "cor\nKeyword,Senha\nazul,verde", "Farbe\n## Passwort\nblau",
+])
+def test_keyword_values_still_get_every_check(the_rule, scope, value) -> None:
+    assert content.held_in_text(the_rule, scope, f"Keyword: {value}") is Held.CREDENTIALS
+
+
+@pytest.mark.parametrize(("suffix", "separator"), [(".csv", ","), (".csv", ";"), (".tsv", "\t")])
+def test_table_records_stay_intact(laptop, the_rule, scope, suffix, separator) -> None:
+    page = laptop / ("wiki/20-projects/garden" + suffix)
+    header = f"Keyword{separator}Notes"
+    rows = [f'{i}{separator}"Blumen{separator} ""azul""\n\nsummer garden"' for i in range(800)]
+    text = "\n".join([header, *rows])
+    page.write_bytes(text.replace("\n", "\r\n").encode())
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert not reading.held_back and 1 < len(reading.passages) < len(rows) // 2
+    for part in reading.passages:
+        assert part.startswith(header + "\n") and len(part) <= reader.MAX_PASSAGE_CHARS
+        assert part.endswith('summer garden"')
+    assert "\n".join(p[len(header) + 1:] for p in reading.passages) == "\n".join(rows)
+
+
+@pytest.mark.parametrize("border", ["|", ""])
+def test_markdown_table_repeats_both_header_lines(laptop, the_rule, scope, border) -> None:
+    page = laptop / "wiki/20-projects/garden.md"
+    header = f"{border}Keyword | Cor{border}\n{border}:--- | ---:{border}"
+    rows = [f"{border}Garten {i} | flores amarelas{border}" for i in range(900)]
+    table = "\n".join([header, *rows])
+    _write(page, f"Spring\n\n{table}\n\nHerbst")
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert not reading.held_back
+    first, *parts, last = reading.passages
+    assert (first, last) == ("Spring", "Herbst")
+    assert 1 < len(parts) < len(rows) // 2
+    assert all(p.startswith(header + "\n") and len(p) <= reader.MAX_PASSAGE_CHARS for p in parts)
+    assert "\n".join(p[len(header) + 1:] for p in parts) == "\n".join(rows)
+
+
+@pytest.mark.parametrize(("header", "tail", "held"), [
+    ("Name,Password", "azul,blue", Held.CREDENTIALS),
+    ("Name,Passwort", "blau,blue", Held.CREDENTIALS),
+    ("Name,Senha", "azul,blue", Held.CREDENTIALS),
+    ("Name,Cor", "azul,no-calls", Held.NO_CALLS_TAG),
+    ("Name,Cor", f"azul,{KEY}", Held.CREDENTIALS),
+    ("Name,Cor", "azul,Kellerhof", Held.OTHER_CLIENT),
+])
+def test_whole_table_checks_precede_splitting(laptop, the_rule, scope, header, tail, held) -> None:
+    page = laptop / "wiki/20-projects/garden.csv"
+    _write(page, header + "\n" + "tulip,blue\n" * 2100 + tail)
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert reading.held_whole and reading.held_back[0].held is held
+
+
+@pytest.mark.parametrize(("neighbours", "held"), [
+    ("heart\nattack,azul", Held.HEALTH),
+    ("extrato\nbancário,azul", Held.FINANCE),
+    ("DE44 5001 0517\n5407 3249 31,blau", Held.FINANCE),
+    ("API_KEY\n=blue,blau", Held.CREDENTIALS),
+    ("aZ9v8X7b6Y5c4D3f2G1h0L\nblue,blau", Held.CREDENTIALS),
+])
+def test_neighbouring_records_keep_their_protection(laptop, the_rule, scope, neighbours, held) -> None:
+    page = laptop / "wiki/20-projects/garden.csv"
+    # Each record is larger than the target. Repeating the header separates the two.
+    _write(page, "Name,Cor\n" + "a" * 11000 + "," + neighbours + "b" * 11000)
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert reading.held_whole and reading.held_back[0].held is held
+
+
+@pytest.mark.parametrize(("suffix", "text"), [
+    (".csv", 'a,b\n1,ok\n2,"' + "rose\n\n" * 4000 + '"\n3,ok'),
+    (".csv", 'a,b\n1,ok\n2,"' + "rose,blue\n" * 2500),
+    (".md", "|A|B|\n|---|---|\n|rose|blue|\n|1|" + "x" * 20001 + "|"),
+    (".md", "prose | more prose\n" * 1500),
+])
+def test_oversized_records_or_invalid_tables_are_held(laptop, the_rule, scope, suffix, text) -> None:
+    page = laptop / ("wiki/20-projects/garden" + suffix)
+    _write(page, text)
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert reading.held_whole and reading.held_back[0].held is Held.TOO_LARGE
+
+
+def test_bad_csv_falls_back_to_paragraphs(laptop, the_rule, scope) -> None:
+    page = laptop / "wiki/20-projects/garden.csv"
+    _write(page, 'a,b\n1,"blue"oops\n\nSpring')
+    assert read_file(the_rule, scope, Mode.ASK, str(page)).passages == ('a,b\n1,"blue"oops', 'Spring')
+
+
+def test_table_checks_cover_the_whole_export_and_every_complete_passage(
+        laptop, the_rule, scope, monkeypatch) -> None:
+    page = laptop / "wiki/20-projects/garden.csv"
+    header = "Keyword,Notes\n"
+    rows = "".join(f"rose,{i} tulips for the garden\n" for i in range(1200))
+    text = header + rows
+    _write(page, text)
+    checked = []
+    original = reader.held_in_text
+
+    def track(rule, scope, part):
+        checked.append(part)
+        return original(rule, scope, part)
+
+    monkeypatch.setattr(reader, "held_in_text", track)
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert len(reading.passages) > 1
+    assert tuple(checked) == reading.passages
+    assert all(len(p) <= reader.MAX_PASSAGE_CHARS for p in checked)
+    assert "".join(p.removeprefix(header) + "\n" for p in checked) == rows
+
+
+def test_table_limit_includes_header_and_padding(laptop, the_rule, scope) -> None:
+    page = laptop / "wiki/20-projects/garden.csv"
+    header = "Name,Notes\n"
+    row = "rose," + " " * (reader.MAX_PASSAGE_CHARS - len(header) - len("rose,blue")) + "blue"
+    _write(page, header + row + "\nlily,red")
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert reading.passages == (header + row, header + "lily,red")
+    _write(page, header + row + "s\nlily,red")
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert reading.held_whole and reading.held_back[0].held is Held.TOO_LARGE
+
+
+def test_random_value_holds_markdown_table_but_leaves_prose(laptop, the_rule, scope) -> None:
+    page = laptop / "wiki/20-projects/garden.md"
+    table = "| Keyword | Cor |\n|---|---|\n" + "| flor | azul |\n" * 1500
+    _write(page, f"Spring\n\n{table}| rose | aZ9v8X7b6Y5c4D3f2G1h0L |\n\nOutono")
+    reading = read_file(the_rule, scope, Mode.ASK, str(page))
+    assert reading.passages == ("Spring", "Outono")
+    assert [h.held for h in reading.held_back] == [Held.CREDENTIALS]

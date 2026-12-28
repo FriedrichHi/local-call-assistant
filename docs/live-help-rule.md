@@ -91,22 +91,39 @@ In this order, for every file:
    (`<h2>Password</h2><p>…` is a label on its own line), with paragraphs broken but bold and
    links joined, and the values of attributes such as `alt` and `title` on their own. Entities
    are decoded, and every reading is also checked with Markdown emphasis taken out
-   (`Keller**hof**`, `_Salary_`). Then:
-   - **the whole file is held** for a NUL character (text in another encoding, read
-     wrongly), a passage longer than 20,000 characters (text not checked cannot vouch for
-     what is near it; the limit also keeps every check fast: the slowest case measured,
-     built to be slow, takes 0.12 s), the tag `no-calls`, another client anywhere, or a
-     sure sign of a secret anywhere: a known key prefix, a private key block, a name such as
+   (`Keller**hof**`, `_Salary_`). The reader checks the original file before splitting
+   tables, including the names of secret columns such as `Password`, `Passwort` and `Senha`.
+   It also checks each passage in full.
+   - **The whole file is held** for a NUL character (text in another encoding, read
+     wrongly), a passage longer than 20,000 characters, the tag `no-calls`, another client
+     anywhere, a secret column, or a sure sign of a secret. These signs include a
+     known key prefix, a private key block, a name such as
      `API_KEY` with `=` or `:`, "password is", an `Authorization:` header, a login in a link,
      or a label line ending on a word such as "Password", "API key is" or "Authorization:"
      (up to 30 characters, a heading, the last line of a passage, or followed by a line of
-     up to 80 characters, as a value or passphrase is). The value of a secret can sit in any passage near its label, so
-     holding only some passages is not safe;
-   - **the whole file is also held** for a health detail, or a bank account, card number or
+     up to 80 characters, as a value or passphrase is). The value of a secret can sit in
+     any passage near its label. In a name before `:` or `=`, the letters
+     `key` inside `keyword` are harmless. `Keyword-Recherche:` and `focus_keyword=` pass.
+     `KeywordKey:` and `keyword_token=` still hold the file. The value gets all the usual
+     checks.
+   - **The whole file is also held** for a health detail, or a bank account, card number or
      personal finance word, in any passage or across passages (a number split over two). Each
-     of these is asked on its own, so a weaker reason in the same passage cannot hide it;
-   - **a single passage is held** only for a random-looking string without a label (a
-     possible key, or a hash).
+     of these is asked on its own, so a weaker reason in the same passage cannot hide it.
+   - **A single passage is held** only for a random-looking string without a label (a
+     possible key, or a hash). For this check a table stays together, so all its rows
+     are held even if they would appear in separate search results.
+
+Blank lines usually separate passages. For CSV files (comma, semicolon or tab) and TSV
+files (tab), the reader keeps quoted line breaks inside a record and repeats the first
+record as the header. If parsing fails it uses the usual blank-line rule. In a Markdown
+file, a table in its own paragraph repeats both its heading and its alignment row.
+
+The reader groups complete rows into passages of about 1,200 characters so several rows
+fit in a search result. Wide headers and long rows can take more space. If a single
+record with its header exceeds 20,000 characters, or header copies would more than
+double the table size, the whole file is held. Nothing is cut to fit. Checks for details
+such as a bank number across two rows run on the original sequence as well as the
+sequence with repeated headers.
 
 Tickets go through the same text checks. A ticket is held as private to-dos if its project,
 its source's project or the prefix of its key is the to-do project, and it is held if those
