@@ -4,6 +4,10 @@ There are no releases yet.
 
 ## Unreleased (0.2.0, now as beta 1)
 
+- **When a call ends** (experimental). Windows checks microphone and playback
+  use during recording. By default a warning gives you 30 seconds before an
+  automatic save. Long silences get a two-minute warning. Settings can make
+  it ask or do nothing instead.
 - Setup and Settings list installed speech models first, including six more models
   when already here. Download and try a model in Settings before switching to it.
   Live text has a Download button too. You can start recording while it downloads.

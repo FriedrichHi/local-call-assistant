@@ -482,6 +482,9 @@ class Service:
     def resume_recording(self, job_id: str) -> None:
         self._recorder().resume(job_id=job_id)
 
+    def answer_notice(self, job_id: str, token: str, choice: str) -> None:
+        self._recorder().answer_notice(job_id, token, choice)
+
     def stop_recording(self, job_id: str) -> None:
         self._recorder().stop(job_id=job_id)
 

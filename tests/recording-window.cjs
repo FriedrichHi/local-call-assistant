@@ -43,6 +43,27 @@ test("recording screen, with the offline recorder", async t => {
       .filter(s => {const e=document.querySelector(s); return e && e.scrollWidth > e.clientWidth+1;}));
     assert.deepEqual(wide, []);
   }
+  await scene("recording", 320);
+  await page.evaluate(() => {
+    const display = showRecording;
+    showRecording = () => {}; // hold the simulated stream on this question
+    window.display = display;
+    display({...recording.status, notice:{kind:"call", seconds:28, token:"question"}});
+  });
+  assert.match(await page.title(), /28 seconds/);
+  assert.match(await page.locator("#end-reason").textContent(), /call seems to be over/);
+  await fits();
+  await page.locator("#end-keep").click();
+  assert.deepEqual(await page.evaluate(()=>posts.find(p=>p.url.endsWith("/notice"))),
+    {url:"/api/recorder/notice", job_id:"invented", token:"question", choice:"keep"});
+  await page.evaluate(()=>display({...recording.status, notice:{kind:"quiet", seconds:null, token:"again"}}));
+  assert.match(await page.title(), /10 minutes/);
+  assert.equal(await page.locator("#end-time").textContent(), "");
+  await page.evaluate(()=>display({state:"idle", sequence:"new", automatic:true, message:"Saved."}));
+  await page.locator("#record-again").click();
+  assert.equal(await page.locator("#record-consent input:checked[name=record-consent]").count(), 0);
+  assert.ok(await page.locator("#record-button").isDisabled());
+  assert.equal(await page.evaluate(()=>posts.filter(p=>p.url.endsWith("/start")).length), 0);
   await scene("short");
   await field.focus();
   for (const selector of ["#live-help-ask", "#ask-span", ".card-item summary", ".card-item button", "#sound"]) {

@@ -53,7 +53,7 @@ class Stream:
 
 
 class Call:
-    def __init__(self, root):
+    def __init__(self, root, **options):
         self.now = 10.0
         self.live = []
         self.saved = []
@@ -61,7 +61,7 @@ class Call:
         self.release = threading.Event()
         self.spool = RecordingSpool(root)
         self.rec = recorder.Recorder(self.spool, self, self.saved.append, lambda: None,
-                                     clock=lambda: self.now,
+                                     clock=lambda: self.now, **options,
                                      live=lambda: SimpleNamespace(start=lambda: None, close=lambda: None,
                                                                   feed=self.live.append, snapshot=dict))
         self.page = self.rec.visible()

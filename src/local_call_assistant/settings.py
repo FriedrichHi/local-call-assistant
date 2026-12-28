@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from local_call_assistant.config import (
-    LANGUAGE_PATTERN, LIVE_HELP_RULE_FILE, WHISPER_MODEL_PATTERN, ClaudeConfig, Config,
+    CALL_END_MODES, LANGUAGE_PATTERN, LIVE_HELP_RULE_FILE, WHISPER_MODEL_PATTERN, ClaudeConfig, Config,
     LiveConfig, LiveHelpConfig, TranscriptionConfig, _from_dict, config_path,
 )
 from local_call_assistant.storage.atomic import atomic_write_text, create_new_text
@@ -90,7 +90,8 @@ ONLY_IN_FILE = (
 
 
 # What the program does when the file says nothing, for the "Default" marks of the page.
-DEFAULTS = {"transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
+DEFAULTS = {"call_end": Config.call_end,
+            "transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
             "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
             "live": LiveConfig().enabled, "summaries": ClaudeConfig().enabled,
             "live_help": LiveHelpConfig().enabled, "inbox": ""}
@@ -117,7 +118,9 @@ def describe(config: Config) -> dict[str, Any]:
     transcription = config.transcription
     return {
         "file": str(config_path(config.runtime_root)),
+        "session_watch": os.name == "nt",
         "values": {
+            "call_end": config.call_end,
             "transcription": transcription.enabled, "model": str(transcription.model),
             "language": transcription.language or "", "device": str(transcription.device),
             "live": config.live.enabled, "summaries": config.claude.enabled,
@@ -251,6 +254,10 @@ def _change(name: str, value: Any) -> Change:
     if not isinstance(value, str):
         raise SettingsError(f"'{name}' must be text")
     value = value.strip()
+    if name == "call_end":
+        if value not in CALL_END_MODES:
+            raise SettingsError("Choose what happens when a call ends.")
+        return Change("recording", "call_end", value)
     if name == "model":
         if not WHISPER_MODEL_PATTERN.fullmatch(value):
             raise SettingsError("the speech model must be a plain name such as \"small\"")

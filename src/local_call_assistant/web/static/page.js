@@ -472,6 +472,38 @@ const MODES = {
   starting: ["◷", "Starting"], waiting: ["◷", "Waiting for a device"], warning: ["⚠", "Check recording"],
 };
 
+byId("record-again").addEventListener("click", () => {
+  if (recording.status.state !== "idle" || recording.busy) return;
+  byId("end-saved").hidden = true;
+  askForRecording();
+  byId("record-consent").querySelector("input").focus();
+});
+
+function showEndNotice(status) {
+  const notice = recording.disconnected ? null : status.notice;
+  byId("end-notice").hidden = !notice;
+  if (!notice) return;
+  const {kind, seconds, token} = notice;
+  const job_id = status.job_id;
+  const reason = kind === "pause" ? "Paused for 30 minutes. Save the recording?" :
+    kind === "quiet" ? "Nothing has been heard for 10 minutes." : "The call seems to be over.";
+  const timing = seconds == null ? "" : seconds === 0 ? "Checking again…" :
+    `The recording stops and is saved in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
+  setText("end-reason", reason);
+  setText("end-time", timing);
+  setText("end-keep", kind === "pause" ? "Stay paused" : "Keep recording");
+  document.title = `${timing || reason} · Local Call Assistant`;
+  for (const choice of ["keep", "stop"]) {
+    byId("end-" + choice).onclick = async () => {
+      try {
+        await api("/api/recorder/notice", { job_id, token, choice });
+      } catch (error) {
+        if (recording.status.notice?.token === token) recording.problem = error.message;
+      }
+    };
+  }
+}
+
 function showBar(status, before) {
   const problem = [...status.lost, ...status.silent];
   if (problem.some(side => !before.lost?.includes(side) && !before.silent?.includes(side))) sound(true);
@@ -487,6 +519,7 @@ function showBar(status, before) {
   setText("rec-clock", clock(status.seconds));
   setText("overflows", status.overflows ? `Sound lost ${status.overflows} times.` : "");
   document.title = `${icon} ${label} · Local Call Assistant`;
+  showEndNotice(status);
   setText("rec-pause", status.state === "paused" ? "Continue" : "Pause");
   const stopped = ["saving", "starting"].includes(status.state);
   byId("rec-pause").disabled = byId("rec-stop").disabled = stopped;
@@ -513,6 +546,11 @@ function showRecording(status) {
   if (status.state !== before.state || status.sequence !== before.sequence) {
     recording.problem = "";
     if (status.state !== "unavailable") askForRecording();
+    byId("end-saved").hidden = !status.automatic;
+    if (status.automatic) {
+      setText("end-message", status.message);
+      byId("record-message").textContent = "";
+    }
     if (status.state === "idle") loadDevices();
   }
   byId("recording").hidden = !running;
@@ -533,7 +571,9 @@ function showRecording(status) {
   if (!running) {
     document.title = "Local Call Assistant";
     showLive(null);
-    if (RUNNING.includes(before.state)) {
+    if (status.automatic) {
+      if (RUNNING.includes(before.state)) refresh();
+    } else if (RUNNING.includes(before.state)) {
       byId("record-message").textContent = status.message || "Saved.";
       refresh();
     } else if (status.message && status.state !== before.state) {

@@ -17,6 +17,7 @@ import math
 import queue
 import secrets
 import shutil
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -27,7 +28,10 @@ from typing import Any
 import numpy as np
 
 from local_call_assistant.capture import Backend, CaptureError, Device, RecorderError
+from local_call_assistant.capture.session_watch import Watcher
+from local_call_assistant.desktop import recording_notice
 from local_call_assistant.consent import Consent, ConsentError
+from local_call_assistant.recording.call_end import CallEnd, Notice
 from local_call_assistant.recording.devices import Devices, Piece
 from local_call_assistant.recording.resample import ToMono
 from local_call_assistant.recording.session import RecordingSession
@@ -70,6 +74,12 @@ class _Running:
     started: float
     last_tick: float
     last_disk_check: float
+    end: CallEnd
+    watcher: Watcher | None = None
+    window: threading.Event | None = None
+    held: bytearray = field(default_factory=bytearray)
+    trimmed: bool = False
+    automatic: str = ""
     paused_at: float | None = None
     not_recorded: float = 0.0  # seconds of pause and sleep, left out of the file
     written: int = 0
@@ -88,7 +98,12 @@ class Recorder:
                  on_saved: Callable[[str], None], show_page: Callable[[], None],
                  clock: Callable[[], float] = time.perf_counter,
                  live: Callable[[], Any] | None = None,
-                 on_ended: Callable[[str], None] | None = None) -> None:
+                 on_ended: Callable[[str], None] | None = None,
+                 call_end: str = "auto",
+                 watcher: Callable[[], Watcher] | None = Watcher if sys.platform == "win32" else None) -> None:
+        self._call_end = call_end
+        self._watcher = watcher
+        self._automatic = False
         self._spool = spool
         self._backend = backend
         self._on_saved = on_saved
@@ -127,6 +142,8 @@ class Recorder:
             running = self._open(consent, chosen)
             self._running, self._message, self._reopened = running, "", False
             self._alone_since = None
+            self._automatic = False
+            self._start_watch(running)
             running.live = self._start_live(consent.live_help_allowed)
             self._thread = threading.Thread(target=self._write, args=(running,),
                                             name="lca-recorder")
@@ -159,7 +176,8 @@ class Recorder:
             devices.close()
             raise
         return _Running(session=session, job_id=job_id, devices=devices,
-                        timeline=Timeline(started), started=started, last_tick=started,
+                        timeline=Timeline(started), end=CallEnd(self._call_end, started),
+                        started=started, last_tick=started,
                         last_disk_check=started, heard_at=dict.fromkeys(Timeline.SIDES, started))
 
     def change_device(self, job_id: str, side: str, device_id: str) -> None:
@@ -170,6 +188,7 @@ class Recorder:
             if not self._is_shown(self._clock()):
                 raise RecorderError("Keep the page open to change devices.")
             running.devices.change(side, device_id)
+            self._reset_end(running, self._clock())
 
     def pause(self, job_id: str | None = None) -> None:
         with self._lock:
@@ -177,6 +196,8 @@ class Recorder:
             if running.paused_at is not None:
                 return
             now = self._clock()
+            self._reset_end(running, now)
+            self._stop_watch(running)
             self._write_settled(running, now, everything=True)
             running.session.pause()
             running.paused_at = now
@@ -195,6 +216,24 @@ class Recorder:
             running.timeline = Timeline(self._recorded_time(running, now))
             running.heard_at = dict.fromkeys(Timeline.SIDES, now)
             running.session.resume()
+            self._reset_end(running, now)
+            self._start_watch(running)
+
+    def answer_notice(self, job_id: str, token: str, choice: str) -> None:
+        """Both the signed-in local page and the private window come through here."""
+        with self._lock:
+            running = self._require_running(job_id)
+            notice = running.end.notice
+            if (not job_id or not notice or token != notice.token or choice not in ("keep", "stop")
+                    or not self._is_shown(self._clock())):
+                raise RecorderError("That question is no longer open.")
+            self._dismiss(running)
+            if choice == "keep":
+                running.end.keep(self._clock())
+            else:
+                running.trimmed = running.end.cut is not None and bool(running.held)
+                running.stop_reason = ""
+                running.devices.stop()
 
     def stop(self, reason: str = "", *, job_id: str | None = None) -> None:
         """Stop and save. Returns when the recording is saved (or has failed to)."""
@@ -255,12 +294,15 @@ class Recorder:
         with self._lock:
             running = self._running
             if running is None:
-                return {"state": "idle", "message": self._message, "sequence": self._sequence}
+                return {"state": "idle", "message": self._message, "sequence": self._sequence,
+                        "automatic": self._automatic}
             self._check_consent(running)
             now = self._clock()
             state = ("saving" if running.stop_reason is not None
                      else "paused" if running.paused_at is not None else "recording")
             return {
+                "notice": (running.end.notice.status(now) if running.end.notice and
+                           running.stop_reason is None else None),
                 "low_space": running.low_space,
                 "state": state, "sequence": self._sequence, "job_id": running.job_id, "message": self._message,
                 "seconds": round((now if running.paused_at is None else running.paused_at) - running.started
@@ -309,6 +351,8 @@ class Recorder:
                 running.stop_reason = _explain(error)
         with self._lock:
             running.devices.stop()
+            self._stop_watch(running)
+            self._dismiss(running)
         self._save(running)
 
     def _check_consent(self, running: _Running) -> bool:
@@ -323,6 +367,7 @@ class Recorder:
         if not self._check_consent(running):
             return
         if now - running.last_tick > SLEPT_SECONDS and running.paused_at is None:
+            self._reset_end(running, now)
             self._skip_sleep(running, now)
         running.last_tick = now
         self._check_alone(running, now)
@@ -333,7 +378,10 @@ class Recorder:
             running.stop_reason = "Both sound devices stopped. The recording was saved."
         if running.stop_reason is not None:
             return
+        changing = bool(running.devices.pending)
         running.devices.check(now)
+        if running.paused_at is None and (changing or running.devices.lost):
+            self._reset_end(running, now)
         running.overflows = running.devices.overflows()
         if running.devices.lost != set(Timeline.SIDES):
             running.lost_since = None
@@ -344,17 +392,106 @@ class Recorder:
         else:
             self._drop_waiting(running)
         self._check_limits(running, now)
+        if running.stop_reason is None:
+            self._check_end(running, now)
+
+    # ----- end of call --------------------------------------------------------
+
+    def _start_watch(self, running: _Running) -> None:
+        if self._watcher and running.end.mode != "off":
+            try:
+                running.watcher = self._watcher()
+            except Exception:
+                running.watcher = None  # the independent silence rule still works
+
+    @staticmethod
+    def _stop_watch(running: _Running) -> None:
+        watcher, running.watcher = running.watcher, None
+        if watcher:
+            try:
+                watcher.close()
+            except Exception:
+                return  # the writer must always reach save
+
+    @staticmethod
+    def _dismiss(running: _Running) -> None:
+        if running.window:
+            running.window.set()
+            running.window = None
+
+    def _reset_end(self, running: _Running, now: float) -> None:
+        self._dismiss(running)
+        running.end.reset(now)
+
+    def _check_end(self, running: _Running, now: float) -> None:
+        end = running.end
+        if end.mode == "off":
+            return
+        before = end.notice
+        try:
+            watcher = running.watcher
+            sample = watcher.poll() if watcher else None
+            if watcher and watcher.cancel.is_set():
+                end.unknown()
+                running.watcher = None
+                sample = None
+            if running.paused_at is None and (running.devices.pending or running.devices.lost):
+                return
+            end.tick(now, sample, heard=max(running.heard_at.values()),
+                     paused=running.paused_at is not None)
+        except Exception:
+            self._reset_end(running, now)
+            self._stop_watch(running)
+            return
+        if end.notice is not before:
+            self._dismiss(running)
+            if end.notice and sys.platform == "win32":
+                self._show_notice(running, end.notice)
+        if end.due and end.notice and end.cut is not None:
+            running.trimmed = True
+            at = time.strftime("%H:%M", time.localtime(time.time() - (now - end.cut)))
+            why = "when the call ended" if end.notice.kind == "call" else "after a long silence"
+            running.automatic = f"Stopped by itself at {at}, {why}. Saved."
+            running.stop_reason = ""
+
+    def _show_notice(self, running: _Running, notice: Notice) -> None:
+        job_id = running.job_id
+
+        def answer(choice: str) -> None:
+            self.answer_notice(job_id, notice.token, choice)
+
+        running.window = threading.Event()
+        try:
+            recording_notice.show(running.window, notice.deadline, notice.kind == "pause", answer)
+        except Exception:
+            self._dismiss(running)  # the page still asks
 
     def _write_settled(self, running: _Running, now: float, everything: bool) -> None:
         self._place(running, _drain(running))
         moment = self._recorded_time(running, now)
         timeline = running.timeline
         data = timeline.finish(moment) if everything else timeline.take(moment)
-        if data:
+        if data or running.held:
             self._keep(running, data)
 
     def _keep(self, running: _Running, data: bytes) -> None:
         """Every piece of audio goes to disk here, and from here to the draft text."""
+        # Do not put the tentative tail in crash recovery, the live draft or the WAV.
+        # A reversal releases it in order, through the usual consent check.
+        if running.end.cut is not None:
+            seconds = self._recorded_time(running, running.end.cut) - running.started
+            limit = round(seconds * RATE) * CHANNELS * 2
+            remaining = max(0, limit - running.written)
+            if remaining and running.held:  # switching from silence to a later call boundary
+                data = bytes(running.held) + data
+                running.held.clear()
+            running.held.extend(data[remaining:])
+            data = data[:remaining]
+        elif running.held:
+            data = bytes(running.held) + data
+            running.held.clear()
+        if not data:
+            return
         running.session.write(data)
         running.written += len(data)
         if running.live is None:
@@ -417,12 +554,13 @@ class Recorder:
         self._place(running, pieces[at:])
 
     def _check_limits(self, running: _Running, now: float) -> None:
-        if running.written > MAX_AUDIO_BYTES:
+        total = running.written + len(running.held)
+        if total > MAX_AUDIO_BYTES:
             running.stop_reason = "The recording reached the largest possible size and was saved."
         elif now - running.last_disk_check > DISK_CHECK_SECONDS:
             running.last_disk_check = now
             try:
-                running.low_space = self._require_space(running.written) < DISK_RESERVE_BYTES
+                running.low_space = self._require_space(total) < DISK_RESERVE_BYTES
             except RecorderError:
                 running.stop_reason = "The disk is almost full. The recording was stopped and saved."
 
@@ -457,7 +595,11 @@ class Recorder:
         cutoff = self._clock()
         try:
             with self._lock:
-                if running.paused_at is None and self._check_consent(running):
+                if running.trimmed:
+                    running.held.clear()
+                else:
+                    running.end.reset(cutoff)
+                if running.paused_at is None and self._check_consent(running) and not running.trimmed:
                     self._write_settled(running, cutoff, everything=True)
         except Exception as error:
             logger.warning("the last seconds could not be written: %s", type(error).__name__)
@@ -469,7 +611,9 @@ class Recorder:
         except Exception as error:
             logger.warning("the recording could not be finished: %s: %s", type(error).__name__, error)
         with self._lock:
-            self._message = running.stop_reason or ""
+            self._automatic = bool(saved and running.automatic and not running.stop_reason
+                                   and self._check_consent(running))
+            self._message = running.automatic if self._automatic else running.stop_reason or ""
             if not saved:
                 self._message = ("The recording could not be finished. What was recorded is kept, and "
                                  "is finished when the program starts again. " + self._message)

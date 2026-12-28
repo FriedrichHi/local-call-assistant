@@ -63,11 +63,12 @@ def _device(value: dict) -> Device:
 
 
 class _Child:
-    def __init__(self, request: dict[str, str], cancel: threading.Event) -> None:
+    def __init__(self, request: dict[str, str], cancel: threading.Event,
+                 *, command: tuple[str, ...] | None = None) -> None:
         if cancel.is_set():
             raise CaptureError("The change was cancelled.")
         self.process = subprocess.Popen(
-            COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            command or COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
         self.job = None
         self.closed = threading.Event()

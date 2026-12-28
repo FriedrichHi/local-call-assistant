@@ -32,6 +32,18 @@ During a recording, **Change** beside either level lets you
 [switch devices](recording.md#change-a-device), even while paused. Device
 names and controls are only available on the recording computer.
 
+## When a call ends
+
+The recording bar and page title show a warning before an automatic save.
+On Windows a small window also appears over other programs if possible.
+It leaves the keyboard with the program you are using. **Keep recording**
+cancels the countdown. **Stop now** saves. After an automatic save,
+**Record again** asks for consent again.
+
+**Settings → When a call ends** offers **Stop and save by itself** (default),
+**Ask me** and **Do nothing**. The choice also covers long silences.
+[How it decides and how much is saved](recording.md#when-a-call-ends).
+
 ## Signing in
 
 The browser that `lca serve` opens is signed in by itself, with a link that works
