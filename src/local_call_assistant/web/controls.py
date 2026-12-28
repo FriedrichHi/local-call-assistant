@@ -549,7 +549,7 @@ class Controls:
         with self._lock:  # not once the end is decided
             self._available()
             run = setup.again(body["run"]) if again else setup.begin(model, card, megabytes)
-        if self.updates.program and not self.updates.data["asked"]:
+        if self.updates.enabled and not self.updates.data["asked"]:
             try:
                 self.updates.preference(None)
             except updates.Refused:

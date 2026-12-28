@@ -361,10 +361,14 @@ class Updates:
             if self.closed.is_set() or attempt.is_set():
                 return
             child = files.launch(path)
-            self._held.append(stack.pop_all())
+            held = stack.pop_all()
+            self._held.append(held)
             while not attempt.is_set() and child.poll() is None:
                 if self.closed.wait(0.2):
                     return
+            if child.poll() is not None:  # it ended and we still run: nothing uses the file
+                self._held.remove(held)
+                held.close()
         finally:
             try:
                 if not self.closed.is_set() and not attempt.is_set():
