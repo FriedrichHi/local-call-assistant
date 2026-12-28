@@ -67,6 +67,24 @@ and writes it through `RecordingSession` into the spool, so everything the spool
 guarantees holds for it. `recording/timeline.py` puts both sound sources on one
 clock. See [recording](recording.md).
 
+PortAudio keeps the same device list while in use. The two starting streams
+stay in the main process. During a call each list request and each replacement
+gets a fresh interpreter running `capture/side_process.py`. A bounded pipe
+protocol carries the request, device list or format, PCM and stream activity.
+The helper watches its input for EOF. A Windows job also ends it on parent
+exit. A broken or stalled helper affects only its side.
+
+`recording/devices.py` opens a candidate off the writer thread. The writer
+accepts an active loopback or a microphone that has sent samples. It puts a
+change marker between the last old buffer and the first new one. Only this
+side settles at the cut and starts a fresh resampler. The other side keeps
+its timing history. The same stereo bytes go to the spool and the live draft.
+
+The local page stores only chosen device IDs in browser storage. Each ID
+hashes the Windows name and its occurrence number. Identical devices may
+trade places if Windows lists them in a different order. Device names and
+choices stay out of recordings and manifests.
+
 ## Configuration (`config.toml`)
 
 ```toml

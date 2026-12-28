@@ -378,6 +378,12 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self.server.service.set_live_help(_text(body, "job_id"),
                                                      _text(body, "choice"), _text(body, "note")))
 
+    def post_change_device(self) -> None:
+        body = self._body()
+        self.server.service.change_device(_text(body, "job_id"), _text(body, "side"),
+                                          _text(body, "device_id"))
+        self._json({})
+
     def post_pause(self) -> None:
         self.server.service.pause_recording(_text(self._body(), "job_id"))
         self._json({})
@@ -623,6 +629,7 @@ ROUTES = (
     _route("POST", "/api/recorder/answer", Handler.post_answer, local=True),
     _route("GET", "/api/recorder/devices", Handler.get_devices, local=True),
     _route("POST", "/api/recorder/start", Handler.post_start, local=True),
+    _route("POST", "/api/recorder/change", Handler.post_change_device, local=True),
     _route("POST", "/api/recorder/pause", Handler.post_pause, local=True),
     _route("POST", "/api/recorder/resume", Handler.post_resume, local=True),
     _route("POST", "/api/recorder/stop", Handler.post_stop, local=True),

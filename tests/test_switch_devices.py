@@ -1,0 +1,372 @@
+"""Drive the actual writer with a clock and devices we can stop independently."""
+
+import threading
+import time
+import wave
+from types import SimpleNamespace
+
+import pytest
+from conftest import AGREED
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("av")
+
+from local_call_assistant.capture import CaptureError, Device, RecorderError
+from local_call_assistant.recording import recorder
+from local_call_assistant.recording.timeline import RATE
+from local_call_assistant.storage.spool import RecordingSpool
+
+MIC, OUT = "microphone", "computer"
+
+
+def until(check):
+    end = time.monotonic() + 2
+    while not check():
+        assert time.monotonic() < end
+        time.sleep(0.005)
+
+
+class Stream:
+    def __init__(self, deliver, **selected):
+        self.selected = {side: Device(key, f"Blue {key}", False) for side, key in selected.items()}
+        self.deliver = deliver
+        self.gone = set()
+        self.closed = set()
+
+    def lost(self):
+        return set(self.gone)
+
+    def overflows(self):
+        return 0
+
+    def close_side(self, side):
+        self.closed.add(side)
+
+    def close(self):
+        self.closed.update(self.selected)
+
+    def send(self, side, value, rate=RATE, channels=1, click=False):
+        samples = np.full(rate // 10, value, "<i2")
+        if click:
+            samples[rate // 20] = 30000
+        self.deliver(side, rate, channels, np.repeat(samples, channels).tobytes())
+
+
+class Call:
+    def __init__(self, root):
+        self.now = 10.0
+        self.live = []
+        self.saved = []
+        self.streams = {}
+        self.release = threading.Event()
+        self.spool = RecordingSpool(root)
+        self.rec = recorder.Recorder(self.spool, self, self.saved.append, lambda: None,
+                                     clock=lambda: self.now,
+                                     live=lambda: SimpleNamespace(start=lambda: None, close=lambda: None,
+                                                                  feed=self.live.append, snapshot=dict))
+        self.page = self.rec.visible()
+        self.page.__enter__()
+        self.job = self.rec.start(AGREED, {})
+
+    def open(self, chosen, deliver):
+        self.initial = Stream(deliver, microphone="left", computer="right")
+        return self.initial
+
+    def open_side(self, side, key, deliver, cancel):
+        if key == "missing":
+            raise CaptureError("The device is disconnected.")
+        stream = Stream(deliver, **{side: key})
+        stream.cancel = cancel
+        self.streams[key] = stream
+        if key == "slow":
+            self.release.wait(5)
+        if key != "empty":
+            stream.send(side, -20000)  # proof must never be in the recording
+        return stream
+
+    def change(self, key, side=MIC):
+        self.rec.change_device(self.job, side, key)
+
+    def device(self, side=MIC):
+        return self.rec.status()["devices"][side]
+
+    def use(self, key, side=MIC):
+        self.change(key, side)
+        until(lambda: self.device(side)["id"] == key and not self.device(side)["changing"])
+        return self.streams[key]
+
+    def finish(self):
+        self.rec.stop()
+        assert self.saved == [self.job]
+        with wave.open(str(self.spool.path_of(self.spool.load(self.job))), "rb") as file:
+            data = file.readframes(file.getnframes())
+        assert data == b"".join(self.live)
+        return np.frombuffer(data, "<i2").reshape(-1, 2)
+
+
+@pytest.fixture
+def call(tmp_path, monkeypatch):
+    monkeypatch.setattr(recorder, "TICK_SECONDS", 0.005)
+    call = Call(tmp_path)
+    yield call
+    call.release.set()
+    call.rec.close()
+
+
+def test_switches_keep_both_clocks_and_live_text(call):
+    stream = call.initial
+    for i, (rate, channels) in enumerate([(48000, 1), (8000, 2), (44100, 6), (44100, 6)]):
+        if i:
+            old, stream = stream, call.use(str(i))
+            old.send(MIC, -30000)  # callback after a close
+        for j in range(10):
+            with call.rec._lock:
+                call.now += 0.1
+                call.initial.send(OUT, 1200, click=j == 4)
+                if j or not i:
+                    stream.send(MIC, 1000 * (i+1), rate, channels, click=j == 4)
+    audio = call.finish()
+    assert len(audio) == 4 * RATE
+    untouched = np.full(4 * RATE, 1200)
+    for i in range(4):
+        beginning = i * RATE
+        mark = beginning + round(0.45 * RATE)
+        untouched[mark] = 30000
+        mic = audio[beginning:beginning + RATE, 0]
+        assert abs(mic.argmax() + beginning - mark) < RATE // 100
+        assert abs(int(mic[RATE // 3]) - 1000 * (i+1)) <= 2
+        if i:
+            assert not mic[:RATE // 10].any()
+        assert mic.min() > -10000
+    np.testing.assert_array_equal(audio[:, 1], untouched)
+
+
+def test_same_format_does_not_inherit_the_old_filter_tail(call):
+    call.now += 0.1
+    call.initial.send(MIC, 16000, 44100, 2)
+    replacement = call.use("quiet")
+    call.now += 0.1
+    replacement.send(MIC, 0, 44100, 2)
+    assert not call.finish()[RATE // 10:, 0].any()
+
+
+def test_switch_while_paused_and_sleep(call):
+    call.now += 0.1
+    call.initial.send(MIC, 1000)
+    call.rec.pause()
+    call.now += 5
+    new = call.use("green")
+    new.send(MIC, 30000)
+    assert call.rec.status()["state"] == "paused"
+    call.rec.resume()
+    with call.rec._lock:
+        call.now += 3600
+        call.rec.answered()
+    until(lambda: "asleep" in call.rec.status()["message"])
+    call.now += 0.1
+    new.send(MIC, 5000)
+    assert np.array_equal(call.finish()[:, 0], np.repeat([1000, 5000], RATE // 10))
+
+
+def test_empty_output_is_usable_but_empty_mic_is_not(call):
+    call.change("empty")
+    until(lambda: "empty" in call.streams)
+    call.now += 2.99
+    assert call.device()["changing"]
+    call.now += 0.02
+    until(lambda: "3 seconds" in call.device()["failure"])
+    assert call.device()["id"] == "left" and not call.initial.closed
+    until(lambda: call.streams["empty"].closed)
+    output = call.use("empty", OUT)
+    assert call.device(OUT)["waiting"]
+    call.now += 0.1
+    output.send(OUT, 6000)
+    assert not call.device(OUT)["waiting"]
+    assert call.finish()[-100, 1] == 6000
+
+
+def test_failed_change_keeps_old_device_and_other_side(call):
+    call.change("missing")
+    until(lambda: "disconnected" in call.device()["failure"])
+    assert not call.initial.closed
+    call.now += 0.1
+    call.initial.send(MIC, 8000)
+    call.initial.send(OUT, 7000)
+    assert (call.finish() == [8000, 7000]).all()
+
+
+def test_newest_request_wins_and_same_device_is_left_alone(call):
+    call.change("left")
+    assert not call.device()["changing"] and not call.streams
+    call.change("slow")
+    until(lambda: "slow" in call.streams)
+    call.use("fast")
+    assert call.streams["slow"].cancel.is_set()
+    call.release.set()
+    until(lambda: call.streams["slow"].closed and call.initial.closed)
+    assert call.device()["name"] == "Blue fast" and call.initial.closed == {MIC}
+    call.change("fast")
+    assert not call.device()["changing"]
+
+
+@pytest.mark.parametrize("end", ["stop", "withdraw", "page", "frozen", "close"])
+def test_open_never_blocks_the_writer_or_survives_cancellation(call, end):
+    call.change("slow")
+    until(lambda: "slow" in call.streams)
+    call.now += 3 - 0.1
+    until(lambda: call.live)
+    if end == "withdraw":
+        call.spool.consent.withdraw(call.job)
+    elif end == "page":
+        call.page.__exit__(None, None, None)
+    elif end == "frozen":
+        call.now += recorder.ANSWER_SECONDS
+    else:
+        getattr(call.rec, end)()
+    assert call.streams["slow"].cancel.wait(1)
+    if end in ("page", "frozen"):
+        assert not call.device()["changing"]
+    else:
+        until(lambda: call.rec.status()["state"] == "idle")
+    call.release.set()
+    until(lambda: call.streams["slow"].closed)
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_both_lost_wait_one_minute(call, recover):
+    new = call.use("green")
+    new.gone.add(MIC)
+    until(lambda: call.rec.status()["lost"] == [MIC])
+    call.initial.gone.add(OUT)
+    until(lambda: call.rec.status()["waiting_seconds"] == 60)
+    for step in [9]*6 + [5]:
+        with call.rec._lock:
+            call.now += step
+            call.rec.answered()
+        until(lambda: call.rec._running.last_tick == call.now)
+    assert call.rec.status()["waiting_seconds"] == 1
+    if recover:
+        call.use("green")  # even the same ID can be reconnected
+        assert call.rec.status()["waiting_seconds"] is None
+        call.now += 2
+        call.streams["green"].send(MIC, 8000)
+        assert call.finish()[-1, 0] == 8000
+    else:
+        call.now += 1
+        until(lambda: call.saved)
+        assert call.saved == [call.job] and "Both sound devices" in call.rec.status()["message"]
+
+
+def test_stale_and_invalid_changes_refused(call):
+    for args in (("earlier", MIC, "x"), ("", MIC, "x"), (call.job, "other", "x"), (call.job, OUT, "")):
+        with pytest.raises(RecorderError):
+            call.rec.change_device(*args)
+    assert not call.streams
+
+
+def test_change_route_checks_origin_local_address_session_and_job(call):
+    from email.message import Message
+    from local_call_assistant.web.server import Handler, addresses
+    from local_call_assistant.web.service import RequestError, Service
+
+    local, _, remote = addresses(8377, "https://calls.example")
+    service = object.__new__(Service)
+    service.recorder = call.rec
+    handler = object.__new__(Handler)
+    handler.server = SimpleNamespace(service=service, addresses={a.host: a for a in (local, remote)},
+                                     gate=SimpleNamespace(is_session=lambda value: value == "good"))
+    handler.path = "/api/recorder/change"
+    body = {"side": MIC, "job_id": call.job, "device_id": "purple"}
+    handler._body = lambda: body
+    handler._json = lambda answer: None
+
+    def request(address, origin, cookie="good"):
+        handler.headers = Message()
+        handler.headers["Host"] = address.host
+        handler.headers["Origin"] = origin
+        handler._cookie = lambda: cookie
+        handler._checked("POST")
+
+    for args, code in [((remote, remote.origin), 403), ((local, remote.origin), 403),
+                       ((local, local.origin, ""), 401)]:
+        with pytest.raises(RequestError) as error:
+            request(*args)
+        assert error.value.status == code
+    body["job_id"] = "previous"
+    with pytest.raises(RecorderError):
+        request(local, local.origin)
+    assert not call.streams
+    body["job_id"] = call.job
+    request(local, local.origin)
+    until(lambda: call.device()["id"] == "purple")
+
+
+def test_quiet_mic_and_cancellation_by_selecting_current_device(call):
+    call.change("empty")
+    until(lambda: "empty" in call.streams)
+    attempted = call.streams["empty"]
+    call.change("left")
+    until(lambda: attempted.closed)
+    assert not call.device()["changing"] and not call.initial.closed
+    call.change("empty")
+    until(lambda: call.streams["empty"] is not attempted)
+    call.streams["empty"].send(MIC, 0)
+    until(lambda: call.device()["id"] == "empty")
+    assert not call.device()["failure"]
+
+
+@pytest.mark.parametrize("reason", ["disk", "size", "page", "withdraw"])
+def test_other_stops_still_apply_while_both_devices_are_missing(call, monkeypatch, reason):
+    call.initial.gone.update((MIC, OUT))
+    until(lambda: call.rec.status()["waiting_seconds"] == 60)
+    if reason == "page":
+        call.page.__exit__(None, None, None)
+        monkeypatch.setattr(recorder, "ALONE_SECONDS", 0.1)
+        until(lambda: call.rec._alone_since is not None)
+    if reason == "withdraw":
+        call.spool.consent.withdraw(call.job)
+    if reason == "size":
+        monkeypatch.setattr(recorder, "MAX_AUDIO_BYTES", 1)
+    if reason == "disk":
+        monkeypatch.setattr(recorder, "DISK_RESERVE_BYTES", 1 << 62)
+    call.now += 6
+    until(lambda: call.rec.status()["state"] == "idle")
+    assert {"disk": "almost full", "size": "largest possible", "page": "page was closed",
+            "withdraw": "withdrawn"}[reason] in call.rec.status()["message"]
+
+
+def test_a_device_that_opens_slowly_still_gets_its_time_to_send(call):
+    call.change("slow")
+    until(lambda: "slow" in call.streams)
+    call.now += 6  # a fresh helper on a busy computer
+    until(lambda: call.rec._running.last_tick == call.now)
+    assert call.device()["changing"]
+    call.release.set()
+    until(lambda: call.device()["id"] == "slow")
+    assert not call.device()["failure"]
+
+
+def test_a_device_that_never_opens_is_given_up(call):
+    call.change("slow")
+    until(lambda: "slow" in call.streams)
+    call.now += 9.9
+    call.rec.answered()
+    until(lambda: call.rec._running.last_tick == call.now)
+    assert call.device()["changing"]
+    call.now += 0.2
+    until(lambda: "too long" in call.device()["failure"])
+    call.release.set()
+    assert call.device()["id"] == "left" and not call.initial.closed
+
+
+def test_a_pause_without_devices_does_not_end_the_recording(call):
+    call.rec.pause(call.job)
+    call.initial.gone.update((MIC, OUT))
+    for _ in range(12):  # two minutes, with the page open
+        with call.rec._lock:
+            call.now += 10
+            call.rec.answered()
+        until(lambda: call.rec._running.last_tick == call.now)
+    assert call.rec.status()["state"] == "paused" and call.rec.status()["waiting_seconds"] is None
+    call.rec.resume(call.job)
+    until(lambda: call.rec.status()["waiting_seconds"] == 60)

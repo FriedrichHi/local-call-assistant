@@ -120,3 +120,25 @@ def test_a_gap_is_kept_when_everything_is_placed_in_one_step() -> None:
     audio = np.frombuffer(timeline.take(10.0), "<i2").reshape(-1, 2)[:, 0]
     heard = audio.reshape(-1, RATE).mean(axis=1)
     assert heard.tolist() == [9_000, 0, 0, 0, 9_000, 0, 0, 0]
+
+
+def test_short_gaps_at_changes_do_not_accumulate_or_move_the_other_side() -> None:
+    timeline = Timeline(0)
+    block = np.full(RATE // 10, MARK, np.int16)
+    for i in range(10):
+        timeline.add("computer", block, (2*i+1)/10)
+        timeline.add("computer", block, (2*i+2)/10)
+        timeline.add("microphone", block, (2*i+1)/10)
+        timeline.change("microphone", (2*i+1.5)/10)
+    audio = np.frombuffer(timeline.finish(2), "<i2").reshape(-1, 2)
+    assert (audio[:, 1] == MARK).all()
+    assert np.array_equal(audio[:, 0], np.tile(np.r_[block, block * 0], 10))
+
+
+def test_first_buffer_straddling_change_only_keeps_new_part() -> None:
+    timeline = Timeline(0)
+    timeline.add("microphone", np.full(320, 1000, np.int16), 0.02)
+    timeline.change("microphone", 0.02)
+    timeline.add("microphone", np.repeat([2000, 3000], 160).astype(np.int16), 0.03)
+    audio = np.frombuffer(timeline.finish(0.03), "<i2").reshape(-1, 2)
+    assert np.array_equal(audio[:, 0], np.repeat([1000, 3000], [320, 160]))

@@ -32,6 +32,7 @@ class FakeCapture(Capture):
     """Two devices playing a tone each in real time, at different rates."""
 
     def __init__(self, on_audio: OnAudio) -> None:
+        self.selected = {side: Device(side, side, True) for side in TONE}
         self.on_audio = on_audio
         self.gone: set[str] = set()
         self.closed = threading.Event()
@@ -55,6 +56,9 @@ class FakeCapture(Capture):
 
     def overflows(self) -> int:
         return 3
+
+    def close_side(self, side: str) -> None:
+        self.gone.add(side)
 
     def close(self) -> None:
         self.closed.set()
@@ -230,7 +234,8 @@ def test_losing_one_device_continues_and_says_so(desk: Desk) -> None:
     assert np.abs(audio[-RATE // 2:, 1]).max() == 0
 
 
-def test_losing_both_devices_saves(desk: Desk) -> None:
+def test_losing_both_devices_saves(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(recorder_module, "DEVICE_WAIT_SECONDS", 0.5)
     job_id = desk.recorder.start(AGREED, {})
     time.sleep(0.5)
     desk.backend.captures[0].gone.update(TONE)
@@ -583,3 +588,32 @@ def test_paused_recording_loses_consent(desk, missing):
             recorder.resume()
     desk.wait("idle")
     assert closed == [True]
+
+
+def test_windows_lists_and_replaces_out_of_process_only_during_capture(wasapi, monkeypatch):
+    from local_call_assistant.capture import side_process
+
+    original = wasapi.devices()
+    mic = original["microphone"][0]
+    assert mic.name not in mic.id and mic.id == wasapi.devices()["microphone"][0].id
+    first = wasapi.open({}, lambda *args: None)
+    library = FakeLibrary.instances[-1]
+    unplugged = Device("new", "Sky", True)
+    calls = []
+
+    def listing(cancel):
+        calls.append(cancel)
+        return {"computer": [], "microphone": [unplugged]}
+
+    monkeypatch.setattr(side_process, "devices", listing)
+    monkeypatch.setattr(side_process, "open_side", lambda *args: calls.append(args))
+    assert wasapi.devices()["microphone"] == [unplugged]
+    cancel = threading.Event()
+    wasapi.open_side("microphone", "new", print, cancel)
+    assert calls[1] == ("microphone", "new", print, cancel)
+    assert not calls[0].is_set()
+    first.close_side("microphone")
+    assert library.streams[0].closed and not library.streams[1].closed
+    assert not library.ended
+    first.close()
+    assert calls[0].is_set() and wasapi.devices() == original

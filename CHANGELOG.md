@@ -4,6 +4,11 @@ There are no releases yet.
 
 ## Unreleased
 
+- **Change microphones or speakers during a Windows recording**, even while
+  paused. Both names appear before you start. This browser remembers devices
+  you chose and used. If both devices stop, you have a minute to choose another
+  before the recorder stops and saves.
+
 - Recording consent now follows the approved destinations. Check settings and confirm
   again for old recordings waiting to send. Summaries require a tick or `--summary`.
   Remote transcription from the command line requires `--send-audio-to HOST`.

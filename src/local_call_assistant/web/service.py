@@ -375,6 +375,9 @@ class Service:
             raise RequestError(self.no_recorder_reason, 409)
         return self.recorder
 
+    def change_device(self, job_id: str, side: str, device_id: str) -> None:
+        self._recorder().change_device(job_id, side, device_id)
+
     def pause_recording(self, job_id: str) -> None:
         self._recorder().pause(job_id=job_id)
 
