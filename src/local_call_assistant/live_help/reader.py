@@ -14,8 +14,10 @@ the path or ticket), never under its name, because names of held things can say 
 
 from __future__ import annotations
 
+import csv
 import errno
 import hashlib
+import io
 import os
 import re
 import stat
@@ -32,7 +34,8 @@ from local_call_assistant.live_help.rule import (
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_ENTRIES_PER_SOURCE = 20_000
-MAX_PASSAGE_CHARS = 20_000  # a paragraph; longer ones are held, which also bounds the checks
+MAX_PASSAGE_CHARS = 20_000
+TABLE_TARGET_CHARS = 1_200  # roughly the 200 words shown in a search result
 MAX_TITLE_CHARS = 500
 MAX_LABELS = 50
 _PASSAGE_BREAK = re.compile(r"\n[ \t]*\n")
@@ -274,7 +277,8 @@ def _disk_reason(error: Exception) -> Held:
 def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str) -> Reading:
     """One file in an opened folder, after its path was allowed."""
     where = _path_label(rule, path)
-    if os.path.splitext(fold(name))[1] not in TEXT_SUFFIXES:
+    suffix = os.path.splitext(fold(name))[1]
+    if suffix not in TEXT_SUFFIXES:
         return _held(where, Held.NOT_TEXT)
     try:
         data, changed = _read_child(folder, name)
@@ -287,44 +291,176 @@ def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str
         return _held(where, Held.UNREADABLE)
     if re.search(r"(?im)^[ \t]*type:[ \t]*call-note[ \t]*\r?$", text):
         return _held(where, Held.INBOX)
-    reading = _check_passages(rule, scope, path, where, text)
+    reading = _check_passages(rule, scope, path, where, text, suffix)
     return replace(reading, changed=changed) if reading.passages else reading
 
 
 def _check_passages(rule: Rule, scope: CallScope, shown: str, where: str,
-                    text: str) -> Reading:
-    """Passage by passage, after the checks that hold all of it.
-
-    The whole text is held for a NUL character, a no-calls tag, a passage too long to check,
-    a sure sign of a secret anywhere (its value can be in any passage near it), or another
-    client anywhere (in any way the text can read, so no other reason can mask it).
-    """
+                    text: str, suffix: str = "") -> Reading:
+    """Check the original text before any repeated header can separate neighbours."""
     try:
-        if "\x00" in text:  # not plain text, or text in another encoding read wrongly
+        if "\x00" in text:
             return _held(where, Held.UNREADABLE)
-        passages = _passages(text)
-        if any(len(p) > MAX_PASSAGE_CHARS for p in passages):  # unchecked text guards nothing
+        # No table can rescue an oversized physical line. Refuse it before the
+        # whole-file checks, including on inputs that are just one long word.
+        if len(text) > MAX_PASSAGE_CHARS and any(
+                len(line) > MAX_PASSAGE_CHARS for line in text.splitlines()):
             return _held(where, Held.TOO_LARGE)
-        if any(has_no_calls_tag(part) for part in (text, *passages)):
+        if has_no_calls_tag(text):
             return _held(where, Held.NO_CALLS_TAG)
-        if has_strong_credential(text) or any(has_strong_credential(p) for p in passages):
+        if has_strong_credential(text):
             return _held(where, Held.CREDENTIALS)
         if any(mentions_other_client(rule, scope, t) for t in readings(text)):
             return _held(where, Held.OTHER_CLIENT)
-        # Health, money or another client anywhere holds the whole text, like a sure sign of a
-        # secret: a word can label a value in the next passage, and a number can be split. Each
-        # is asked on its own, so no weaker reason in the same passage can hide it.
-        for part in (*passages, "\n".join(passages)):
-            private = private_reason(rule, scope, part)
-            if private is not None:
-                return _held(where, private)
-        reasons = [held_in_text(rule, scope, p) for p in passages]
-        kept = tuple(p for p, reason in zip(passages, reasons) if reason is None)
-        held = tuple(HeldBack(f"{where}, passage {number}", reason)
-                     for number, reason in enumerate(reasons, start=1) if reason is not None)
-        return Reading(shown if kept else where, kept, held)
+        # Keep the original adjacency for health phrases, accounts and card numbers.
+        paragraphs = _passages(text)
+        private = private_reason(rule, scope, "\n".join(paragraphs))
+        if private is not None:
+            return _held(where, private)
+        groups = _passage_groups(text, paragraphs, suffix)
+        return _checked_groups(rule, scope, shown, where, groups)
+    except _TooLarge:
+        return _held(where, Held.TOO_LARGE)
     except Exception:  # noqa: BLE001 - a check that breaks must say no, never yes
         return _held(where, Held.ERROR)
+
+
+@dataclass
+class _Group:
+    """Passages that belonged together before adding headers."""
+
+    original: list[str]
+    passages: list[str]
+
+
+def _checked_groups(rule: Rule, scope: CallScope, shown: str, where: str,
+                    groups: Iterator[_Group]) -> Reading:
+    """A random string still holds its original paragraph, including every chunk of a table."""
+    kept, held, displayed = [], [], []
+    changed = False
+    for group in groups:
+        parts = group.passages
+        if parts != group.original:
+            changed = True
+            # Keep checks on the old paragraphs as well, e.g. markup separated by
+            # a blank line inside a quoted field. Oversized ones never passed before.
+            parts = parts + [p for p in group.original if len(p) <= MAX_PASSAGE_CHARS]
+        weak = False
+        for part in parts:
+            if len(part) > MAX_PASSAGE_CHARS:
+                raise _TooLarge
+            if has_no_calls_tag(part):
+                return _held(where, Held.NO_CALLS_TAG)
+            reason = held_in_text(rule, scope, part)
+            if reason is Held.CREDENTIALS:
+                if has_strong_credential(part):
+                    return _held(where, reason)
+                # A random string must not mask a whole-file reason in the same part.
+                weak = True
+                reason = private_reason(rule, scope, part)
+            if reason is not None:
+                return _held(where, reason)
+        if weak:
+            held.append(HeldBack(f"{where}, passage {len(displayed) + 1}", Held.CREDENTIALS))
+        else:
+            kept.extend(group.passages)
+        displayed.extend(group.passages)
+    if changed:
+        private = private_reason(rule, scope, "\n".join(displayed))
+        if private is not None:
+            return _held(where, private)
+    return Reading(shown if kept else where, tuple(kept), tuple(held))
+
+
+class _TooLarge(Exception):
+    """A record or a passage with its required header cannot be checked in full."""
+
+
+def _passage_groups(text: str, paragraphs: list[str], suffix: str) -> Iterator[_Group]:
+    if suffix in {".csv", ".tsv"}:
+        try:
+            table = _delimited_table(text, suffix)
+        except csv.Error:
+            table = None  # discard the entire parse, use ordinary paragraphs
+        if table:
+            yield _Group(paragraphs, table)
+            return
+    for paragraph in paragraphs:
+        table = _markdown_table(paragraph) if suffix in {".md", ".markdown"} else None
+        yield _Group([paragraph], table or [paragraph])
+
+
+def _delimited_table(text: str, suffix: str) -> list[str] | None:
+    # Preserve the source spelling, including quotes and empty cells. Only CR and LF
+    # delimit CSV records. Other line separators are data, even outside quotes.
+    source = io.StringIO(text, newline="")
+    start = 0
+
+    def lines() -> Iterator[str]:
+        for line in source:
+            # Bound a logical record even when it spans thousands of physical lines.
+            if source.tell() - start > MAX_PASSAGE_CHARS + len("\r\n"):
+                raise _TooLarge
+            yield line
+
+    def record() -> str:
+        nonlocal start
+        end = source.tell()
+        raw = text[start:end].removesuffix("\n").removesuffix("\r")
+        start = end
+        return _LINE_BREAKS.sub("\n", raw)
+
+    for delimiter in (("\t",) if suffix == ".tsv" else (",", ";", "\t")):
+        source.seek(0)
+        rows = csv.reader(lines(), delimiter=delimiter, strict=True)
+        try:
+            fields = next(rows, [])
+        except csv.Error:
+            continue  # e.g. a quoted header followed by a semicolon
+        if len(fields) >= 2:
+            header = record()
+            return _pack_table(header, (record() for _ in rows), len(text))
+    return None
+
+
+def _markdown_table(paragraph: str) -> list[str] | None:
+    if len(paragraph) <= TABLE_TARGET_CHARS:
+        return None
+    header, _, rest = paragraph.partition("\n")
+    rule, _, body = rest.partition("\n")
+    if "|" not in header or "|" not in rule or not body:
+        return None
+    cells = rule.strip().strip("|").split("|")
+    if not all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells):
+        return None
+    rows = body.split("\n")
+    if not all("|" in row for row in rows):
+        return None
+    return _pack_table(header + "\n" + rule, iter(rows), len(paragraph))
+
+
+def _pack_table(header: str, records: Iterator[str], source_chars: int) -> list[str]:
+    """Pack whole records. Leave room for data even with an unusually wide header."""
+    target = min(MAX_PASSAGE_CHARS, max(TABLE_TARGET_CHARS, 2 * len(header)))
+    passages, rows = [], []
+    size = len(header)
+    repeated = 0
+    for row in records:
+        if len(header) + 1 + len(row) > MAX_PASSAGE_CHARS:
+            raise _TooLarge
+        if rows and size + 1 + len(row) > target:
+            passages.append("\n".join([header, *rows]))
+            # A header nearly as wide as the limit could otherwise expand a small file
+            # into gigabytes of copies.
+            repeated += len(header)
+            if repeated > source_chars:
+                raise _TooLarge
+            rows, size = [], len(header)
+        rows.append(row)
+        size += 1 + len(row)
+    if rows:
+        passages.append("\n".join([header, *rows]))
+    return passages
 
 
 def _passages(text: str) -> list[str]:

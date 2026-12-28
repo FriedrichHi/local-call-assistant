@@ -32,7 +32,9 @@ _KEY_PREFIXES = re.compile(
 # "API_KEY=...", "password: ...", "Passwort = ...": a name, then ":" or "=". The name is
 # matched whole and then looked into, which keeps the search linear on long runs.
 _ASSIGNED = re.compile(r"(?<![\w.-])([\w.-]+)[\"'*`]*\s*[:=]")
-_SECRET_NAME = re.compile(r"(?i)key|token|secret|passw(?:or)?d|passwort|kennwort|senha|pwd"
+# Exempt only this occurrence of "key" in SEO notes. Keep searching the same name
+# for another one ("KeywordKey") or a different secret word ("keyword_token").
+_SECRET_NAME = re.compile(r"(?i)key(?!word)|token|secret|passw(?:or)?d|passwort|kennwort|senha|pwd"
                           r"|credential|passphrase|passcode")
 # A line that is only a secret word, as a label or heading is ("## Password", "API key is",
 # "Authorization:"): the value comes next. The parts cannot overlap, so this stays linear.
@@ -149,6 +151,8 @@ def readings(text: str) -> list[str]:
     every tag as a line break ("<h2>Password</h2><p>x" is a label on its own line); with
     blocks broken and the rest joined ("<p>Client</p><p>Keller<b>hof</b></p>"). All count.
     """
+    if not any(mark in text for mark in "<&*`~_"):
+        return [text]
     forms = [text]
     if "<" in text or "&" in text:
         joined, attributes = _parse(text, "none")
