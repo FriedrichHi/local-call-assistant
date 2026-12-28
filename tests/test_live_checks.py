@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -383,3 +384,47 @@ def test_a_cloud_folder_is_named_as_one_and_does_not_count_as_broken(controls, t
     monkeypatch.setattr(checks.reader, "_open_root", lambda source: pytest.fail("contacted the cloud"))
     lines, ready = checks._sources(controls.service.config)
     assert ready and any("Source 1, folder in cloud storage" in line for line in lines)
+
+
+def test_a_link_is_never_followed_by_the_check(controls, tmp_path, monkeypatch, finder):
+    (tmp_path / "far").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "far", target_is_directory=True)
+    (tmp_path / "live-help.toml").write_text(
+        f"[[sources]]\nid = \"wiki\"\nclient = \"mine\"\nkind = \"folder\"\npath = '{(tmp_path / 'link' / 'notes').as_posix()}'\n")
+    monkeypatch.setattr(checks.reader, "_open_root", lambda source: pytest.fail("looked behind a link"))
+    seen = []
+    look = Path.lstat
+    monkeypatch.setattr(Path, "lstat", lambda path: seen.append(path.name) or look(path))
+    lines, ready = checks._sources(controls.service.config)
+    assert not ready and any("Source 1, folder, cannot read it" in line for line in lines)
+    assert "link" in seen and "notes" not in seen
+
+
+def test_a_slow_start_of_a_download_does_not_hold_up_a_recording(controls, monkeypatch):
+    entered, go, recorded = threading.Event(), threading.Event(), threading.Event()
+
+    def start():
+        entered.set()
+        go.wait(5)
+        return {"running": False}
+
+    monkeypatch.setattr(controls.download, "start", start)
+    threading.Thread(target=controls.start_download, daemon=True).start()
+    assert entered.wait(2)
+    threading.Thread(target=lambda: (controls.service.start_recording(), recorded.set()), daemon=True).start()
+    assert recorded.wait(1)
+    with pytest.raises(RequestError):
+        controls.start_download()  # still one at a time
+    go.set()
+
+
+def test_a_download_that_starts_while_the_program_ends_is_stopped(controls, monkeypatch):
+    cancelled = []
+
+    def start():
+        controls.outcome = "quit"
+        return {"running": True}
+
+    monkeypatch.setattr(controls.download, "start", start)
+    monkeypatch.setattr(controls.download, "cancel", lambda run=None: cancelled.append(run) or {"running": False})
+    assert controls.start_download() == {"running": False} and cancelled == [None]
