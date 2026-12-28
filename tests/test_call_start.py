@@ -258,7 +258,7 @@ def test_answer_uses_real_recorder_without_opening_it_in_advance(tmp_path, monke
 
 
 def test_texts_match_and_no_window_title_api():
-    page = (SOURCE / "web/static/page.js").read_text()
+    page = (SOURCE / "web/static/page.js").read_text(encoding="utf-8")
     assert f'consentQuestion("record", "{recording_notice.CONSENT}"' in page
     assert len(recording_notice.YES) == 2
     for value, label in recording_notice.YES.items():
@@ -326,7 +326,7 @@ def test_installed_only_current_user_startup_and_uninstall(monkeypatch, tmp_path
     call_background.change(True)
     call_background.change(False)
     assert not registry
-    uninstall = (ROOT / "packaging/windows/installer.iss").read_text().split("if CurUninstallStep = usUninstall then")[1]
+    uninstall = (ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8").split("if CurUninstallStep = usUninstall then")[1]
     assert f"RegDeleteValue(HKCU, '{call_background.RUN}', '{call_background.VALUE}')" in uninstall
 
 

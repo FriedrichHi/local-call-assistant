@@ -115,7 +115,7 @@ class _Child:
         self.process.wait()
         try:
             self.process.stdin.close()
-        except BrokenPipeError:
+        except OSError:  # a broken pipe; Windows also calls it an invalid argument
             pass  # a killed watcher can leave a buffered poll request
         finally:
             self.process.stdout.close()
