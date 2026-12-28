@@ -74,6 +74,7 @@
   // ----- settings -------------------------------------------------------------------
 
   let known = null;
+  let saving = false; // the file is not read again meanwhile: it could still be the old one
   let asked = 0; // counts the questions for the settings file; a save makes older answers void
   const claudeNote = byId("set-summaries-note").textContent; // the text of the page itself
 
@@ -86,7 +87,8 @@
   /** The choices of the form, by the names the program knows them by. */
   const fields = {
     transcription: "set-transcription", model: "set-model", language: "set-language",
-    device: "set-device", summaries: "set-summaries", inbox: "set-inbox",
+    device: "set-device", live: "set-live", summaries: "set-summaries",
+    live_help: "set-live_help", inbox: "set-inbox",
   };
   /** The only settings the first start chooses (desktop/first_start.py, chosen). */
   const FROM_SETUP = ["transcription", "model"];
@@ -100,16 +102,22 @@
     return field.type === "checkbox" ? field.checked : field.value;
   }
 
+  const plain = (value) => (typeof value === "string" ? value.trim() : value);
+
+  /** Whether the form says something else than the settings it was filled with. */
+  const differs = (name) => plain(valueOf(name)) !== known.values[name];
+
   /** Show the settings. With keep, what the user changed and has not saved stays. */
   function fill(data, keep = false) {
     if (!keep) touched.clear();
+    // A choice that was taken back is no choice: the file may say something new by now.
+    else for (const name of [...touched]) if (name in fields && !differs(name)) touched.delete(name);
     // What the file has taken out of the user's hands is shown as the file has it.
     if (data.transcription_elsewhere) touched.delete("device");
     if (data.other_summaries) touched.delete("summaries");
     const mine = Object.fromEntries([...touched].filter((name) => name in fields).map((name) => [name, valueOf(name)]));
     known = data;
     const values = { ...data.values, ...mine };
-    byId("set-live-state").textContent = "Live draft text during recording is " + (data.live_enabled ? "on." : "off.");
     byId("set-transcription").checked = values.transcription;
     // What is on this computer says nothing when another computer writes the transcripts.
     const where = (model) => (data.transcription_elsewhere ? ""
@@ -137,7 +145,9 @@
         option.text = option.dataset.label + (data.defaults && option.value === data.defaults[name] ? " (default)" : "");
       }
     }
+    byId("set-live").checked = values.live;
     byId("set-summaries").checked = values.summaries;
+    byId("set-live_help").checked = values.live_help;
     notes(data);
     byId("set-inbox").value = values.inbox;
     byId("settings-rest").replaceChildren(...data.only_in_file.map((text) => {
@@ -152,6 +162,7 @@
       if (!touched.has("set-icon-start")) byId("set-icon-start").checked = data.shortcuts.start_menu;
     }
     noteModel();
+    noteLive();
     marks();
     byId("set-parts").hidden = !data.setup;
     const box = window.callAssistant && window.callAssistant.where; // setup.js draws it
@@ -228,6 +239,7 @@
     else field.value = value;
     touched.add(name);
     if (name === "model") noteModel();
+    noteLive();
     marks();
     field.focus(); // the button that was pressed is gone now
   }
@@ -248,7 +260,7 @@
   /** Coming back from the editor: show the file as it is now. Only what the user
    *  changed here and has not saved stays as it is. */
   async function refreshNotes() {
-    if (!known || !byId("settings").open) return;
+    if (!known || saving || !byId("settings").open) return;
     asked += 1;
     const mine = asked;
     const { status, answer } = await ask("/api/app/settings");
@@ -265,6 +277,31 @@
       : "";
   }
 
+  /** What the two live switches need: the model before the switch, the rest once live help is on. */
+  function noteLive() {
+    const live = byId("set-live").checked;
+    const model = known.live_model;
+    write("set-live-note", model.here ? "" : 'It uses the speech model "' + model.name + '", which is not on this computer yet. '
+      + "The first recording with live text can download " + (model.megabytes ? size(model.megabytes) : "it") + " from huggingface.co, without asking again.");
+    const needs = [];
+    if (byId("set-live_help").checked) {
+      const list = known.live_help_file;
+      if (!live) needs.push('"Ask" needs the live text as well, and that is off.');
+      if (list.state !== "ready") {
+        needs.push((list.state === "missing" ? "The file with your clients and sources is not there yet: " : "The file with your clients and sources cannot be used as it is: ")
+          + (list.usual_place ? '"live-help.toml", in the same folder as your recordings.' : "the one the settings file names under [live_help].")
+          + ' Until that is put right, you cannot bring pages to a call, and "Web" does not work.'
+          + (live ? ' "Ask" then uses only what is said.' : ""));
+      } else if (!live) needs.push('For "Web" you then type the search words yourself.');
+    }
+    write("set-live_help-note", needs.join(" "));
+  }
+
+  /** Status lines are read out, so they are only written when their words change. */
+  function write(id, text) {
+    if (byId(id).textContent !== text) byId(id).textContent = text;
+  }
+
   async function openSettings() {
     say("");
     asked += 1;
@@ -277,11 +314,11 @@
     if (!byId("settings").open) byId("settings").showModal();
   }
 
-  /** What is sent: the choices the user changed, never one that is switched off. */
+  /** What is sent: the choices that differ from what was shown, never one that is switched off. */
   function chosenValues() {
     return Object.fromEntries([...touched]
-      .filter((name) => name in fields && !byId(fields[name]).disabled)
-      .map((name) => [name, typeof valueOf(name) === "string" ? valueOf(name).trim() : valueOf(name)]));
+      .filter((name) => name in fields && !byId(fields[name]).disabled && differs(name))
+      .map((name) => [name, plain(valueOf(name))]));
   }
 
   /** The two icons are made and removed at once; they need no new start. */
@@ -317,6 +354,8 @@
     say("");
     const button = byId("settings-save");
     button.disabled = true;
+    saving = true;
+    asked += 1; // an answer still on its way shows the file from before
     try {
       if (!await saveIcons()) return;
       const before = (await ask("/api/app")).answer.started;
@@ -330,15 +369,16 @@
       // What was saved waits no longer. What was changed while the answer came still does.
       // An answer that was asked for before the save shows the file as it was: it is dropped.
       asked += 1;
-      for (const name of Object.keys(sent)) {
-        if (chosenValues()[name] === sent[name]) touched.delete(name);
-      }
+      known.values = { ...known.values, ...sent }; // what the file says now: from here on, "changed" means changed from this
+      for (const name of Object.keys(sent)) if (!differs(name)) touched.delete(name);
       marks();
       if (answer.restart === "now") {
+        byId("settings-form").inert = true; // a choice made now would be lost with this page
         say("Saved. One moment, the program starts again with the new settings.");
         if (await backAgain(before)) {
           location.reload(); // the page connects to the program that runs now
         } else {
+          byId("settings-form").inert = false;
           say("Saved, but the program did not come back. Close this window and start Call Assistant again.", true);
         }
         return;
@@ -350,6 +390,7 @@
       if (byId("settings").dataset.unsaved === "1") { say("Saved. What you changed meanwhile is not saved yet."); return; }
       byId("settings").close();
     } finally {
+      saving = false;
       button.disabled = false;
     }
   }
@@ -394,6 +435,7 @@
   byId("settings-cancel").addEventListener("click", () => byId("settings").close());
   byId("settings-open-file").addEventListener("click", () => { openFile(); });
   byId("set-model").addEventListener("change", noteModel);
+  for (const id of ["set-live", "set-live_help"]) byId(id).addEventListener("change", noteLive);
   for (const [name, id] of Object.entries(fields)) {
     for (const kind of ["input", "change"]) byId(id).addEventListener(kind, () => { touched.add(name); marks(); });
   }

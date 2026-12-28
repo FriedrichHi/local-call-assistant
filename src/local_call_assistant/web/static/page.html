@@ -222,6 +222,14 @@
         </select>
       <p class="default" id="default-device"></p>
     </section>
+    <section class="setting" data-setting="live">
+      <div class="head"><h3 id="label-live">Live text</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-live" aria-label="More about live text">i</button></div>
+      <p class="soft">Shows a rough draft of what is said while a recording runs. It is written on this computer.</p>
+      <div class="more" id="more-live" hidden><p>It works during the whole call, so a slow computer falls behind or leaves words out, and says so. The recording never waits for it. It uses the choice under "Runs on".</p><p>The draft itself is kept in memory only and is gone when the recording ends. A transcript is written afterwards only if "Transcripts" is on. "Hide" empties the panel, for example before you share your screen.</p><p>Loading the speech model can contact huggingface.co. Nothing that is said goes along.</p></div>
+      <p id="set-live-note" class="soft"></p>
+      <label class="check"><input id="set-live" type="checkbox"> <span>Show live text while recording</span></label>
+      <p class="default" id="default-live"></p>
+    </section>
     <section class="setting" data-setting="summaries">
       <div class="head"><h3 id="label-summaries">Summaries</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-summaries" aria-label="More about summaries">i</button></div>
       <p class="soft">Lets Claude, an AI service from Anthropic, write a short summary of a transcript.</p>
@@ -229,6 +237,21 @@
       <div class="more" id="more-summaries" hidden><p>Each recording has its own tick box. It starts empty, so you choose for each call.</p><p>What the filter takes out, and what it misses, is described in docs/summaries.md of the project.</p></div>
       <label class="check"><input id="set-summaries" type="checkbox"> <span>Let Claude write a summary of a recording</span></label>
       <p class="default" id="default-summaries"></p>
+    </section>
+    <section class="setting" data-setting="live_help">
+      <div class="head"><h3 id="label-live_help">Live help</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-live_help" aria-label="More about live help">i</button></div>
+      <p class="soft">Searches your own pages and tickets during a call. Claude can write a short answer or search the web when you press a button.</p>
+      <div class="risk">
+        <p><b>Good to know:</b> Every call starts with live help off, until you answer that everyone agreed. Without that yes, live help sends nothing that is said.</p>
+        <p>With it, "Ask" sends Claude, an AI service from Anthropic, up to the last minute and a half of the call since your yes, as text, with which side said it where that is clear, and up to five passages of the pages and tickets you brought, or that you ticked under "Search everything", with their titles and ticket numbers. A client's pages are only sent if your list allows it. Surnames and contact details are taken out first, as far as the filter finds them. Everything else stays in, also what somebody says about health or money.</p>
+        <p>"Web" sends Claude the search words you confirm. Words that look private are only sent after you confirm them a second time. Claude decides what exactly it asks the search engine.</p>
+        <p>Before any yes, preparing a call and "Search everything" can ask Plane for your tickets and their comments, with your key, if you set that up, and can fetch files from your cloud storage. Nothing that is said goes along.</p>
+        <p>"Ask" and "Web" can download a language model that finds names from huggingface.co as soon as you press them. The Claude program can send usage data about itself.</p>
+      </div>
+      <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>The list of your clients and sources is a file you write yourself; docs/live-help-rule.md of the project shows how. "Ask" and "Web" also need the parts that find names, and the Claude program, signed in. While Claude answers, what "Ask" sends is in a temporary file. All of this is described in docs/live-help-cards.md.</p></div>
+      <label class="check"><input id="set-live_help" type="checkbox"> <span>Offer live help for my calls</span></label>
+      <p id="set-live_help-note" class="soft" role="status"></p>
+      <p class="default" id="default-live_help"></p>
     </section>
     <section class="setting" data-setting="inbox">
       <div class="head"><h3 id="label-inbox">Draft notes</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-inbox" aria-label="More about draft notes">i</button></div>

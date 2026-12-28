@@ -15,7 +15,9 @@ server stops, or 12 hours after it was made.
 
 ## Turning it on
 
-In `config.toml` on the laptop:
+Under **Settings** on the page, or in `config.toml` on the laptop, which also has the other choices.
+Settings says if the rule file is missing or cannot be used. The switch only offers live help:
+every call still starts with it off and asks for a yes.
 
 ```toml
 [live_help]

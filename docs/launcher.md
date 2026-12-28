@@ -80,7 +80,9 @@ The consent rules are the same as with `lca serve`: see [privacy and consent](pr
 The **Settings** button changes what you would otherwise edit in `config.toml`:
 
 - transcripts on or off, the speech model, the language, graphics card or processor
+- the live text while recording, on or off ([live text](live-transcript.md))
 - summaries by Claude on or off
+- live help on or off; each call still asks, and starts with it off ([live help](live-help-package.md))
 - the folder for draft notes
 - the two icons
 
@@ -88,6 +90,9 @@ The program starts again by itself to use new settings, and refuses while a reco
 Still only in the file, which Settings can open for you:
 
 - the port of the page, and its address for a phone (`[page]`)
+- the speech model of the live text, and how often it is written (`[live]`)
+- where live help finds its list of clients and sources, tickets from Plane, and the Claude model
+  for its cards (`[live_help]`)
 - transcription on another computer (`[homeserver]`)
 - summaries through a Hermes server (`[hermes]`)
 - which Claude command and model write the summary, and how long they may take (`[claude]`)

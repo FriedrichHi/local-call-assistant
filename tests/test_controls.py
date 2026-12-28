@@ -424,7 +424,8 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     made, ends = with_controls(page, monkeypatch, desktop=True)
     shown = page.json("GET", "/api/app/settings")
     assert shown["values"] == {"transcription": True, "model": "small", "language": "",
-                               "device": "auto", "summaries": False, "inbox": ""}
+                               "device": "auto", "live": False, "summaries": False,
+                               "live_help": False, "inbox": ""}
     assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 9
     assert page.json("POST", "/api/app/settings", {"values": shown["values"]}) == {"restart": None}
     assert made.outcome is None and not (page.root / "config.toml").exists()
@@ -438,6 +439,17 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     config = load_config(page.root)
     assert (config.transcription.model, config.transcription.language) == ("large-v3", "de")
     assert config.obsidian.inbox == tmp_path
+
+
+def test_the_live_switches_take_effect_with_a_new_start(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, _ends = with_controls(page, monkeypatch, desktop=True)
+    assert page.service.live_help is None  # off until it is switched on
+    assert page.json("POST", "/api/app/settings", {
+        "values": {"live": True, "live_help": True}}) == {"restart": "now"}
+    assert made.outcome == RESTART
+    saved = load_config(page.root)
+    assert saved.live.enabled and saved.live_help.enabled and not saved.claude.enabled
 
 
 def test_settings_say_where_the_sound_goes_as_the_file_says_now(
@@ -491,6 +503,14 @@ def test_saving_starts_again_when_the_file_says_more_than_the_program_knows(
     assert page.json("POST", "/api/app/settings", {"values": {}}) == {"restart": "now"}
     assert made.outcome == RESTART
     assert (page.root / "config.toml").read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("text", ['[live_help]\nrule_file = "other.toml"\n', '[live]\nmodel = "tiny"\n'])
+def test_saving_starts_again_for_what_only_the_file_says_about_the_live_settings(
+        page: Page, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    with_controls(page, monkeypatch, desktop=True)
+    (page.root / "config.toml").write_text(text, encoding="utf-8")
+    assert page.json("POST", "/api/app/settings", {"values": {}}) == {"restart": "now"}
 
 
 def test_the_two_icons_are_switched_from_the_page(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:

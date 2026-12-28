@@ -198,7 +198,10 @@ class Controls:
     def _runs_on_older(self, now: Config) -> bool:
         """Whether the file says something the running program does not know yet, such
         as who writes the summaries: the page then names one and the work uses another."""
-        runs, says = settings.describe(self.service.config), settings.describe(now)
+        running = self.service.config
+        if (running.live, running.live_help) != (now.live, now.live_help):
+            return True  # also what only the file can change, such as the list of clients
+        runs, says = settings.describe(running), settings.describe(now)
         return any(runs[part] != says[part]
                    for part in ("values", "transcription_elsewhere", "other_summaries"))
 

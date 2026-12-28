@@ -147,6 +147,36 @@ def test_the_answer_can_come_with_the_start_of_the_recording(service) -> None:
         s.start_recording("only-me", "", False, {}, "sure", "")
 
 
+def test_switched_on_in_settings_every_call_still_starts_without_live_help(tmp_path: Path) -> None:
+    from local_call_assistant import settings
+    from local_call_assistant.config import load_config
+
+    wanted = {"live": True, "live_help": True}
+    config = settings.save(tmp_path, settings.changes_from(wanted, load_config(tmp_path)))
+    made = Service(config, build_pipeline(config), Worker(tmp_path))
+    jobs, sent = ["b" * 32, "c" * 32], []
+    now = SimpleNamespace(job=None)
+
+    def start(consent, chosen, sequence):
+        now.job = jobs.pop(0)
+        made.spool.consent.confirm(now.job, consent)
+        return now.job
+
+    made.recorder = SimpleNamespace(start=start, status=lambda: {"state": "recording", "job_id": now.job},
+                                    recent_lines=lambda job, seconds: ([], 0.0))
+    made.call_claude = lambda *what: sent.append(what)
+    for _ in range(2):  # a yes in the first call does not reach the second
+        job = made.start_recording("everyone-agreed", "", False, {})
+        assert made.spool.consent.get(job).live_help is LiveHelp.OFF
+        for ask in (lambda: made.live_help_ask(job, None, []), lambda: made.live_help_web_words(job),
+                    lambda: made.live_help_web(job, "Lofoten")):
+            with pytest.raises(RequestError, match="live help is off"):
+                ask()
+        made.set_live_help(job, "asked", "")
+        made.live_help_allowed(job)
+    assert sent == []
+
+
 # ----- Ask ------------------------------------------------------------------------------
 
 def test_ask_sends_the_call_and_the_package_passages_with_no_tool(service) -> None:
@@ -290,7 +320,7 @@ def test_no_live_text_no_card(service) -> None:
     s = service.service
     s.set_live_help(JOB, "asked", "")
     service.recorder.lines = []
-    with pytest.raises(RequestError, match="switch on"):
+    with pytest.raises(RequestError, match="switch it on"):
         s.live_help_ask(JOB, None, [])
     s.config = replace(s.config, live=LiveConfig(enabled=True))
     with pytest.raises(RequestError, match="after your latest yes"):  # not a wrong hint at the settings
