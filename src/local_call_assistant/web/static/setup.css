@@ -1,0 +1,100 @@
+/* The first start (setup.js) and the pieces it shares with Settings: a setting with its
+   explanation, the list of steps, and the box that says what went wrong. Same shapes as
+   the other programs of this family. */
+.setup { max-width: 40rem; }
+/* Where the setup is: every step by its name, so that it shows what is still to come. */
+.stages { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; margin: 0 0 2rem; padding: 0; list-style: none; color: var(--soft); font-size: .9rem; }
+/* What is still to come has a thin line, dark enough to be seen; what is done, a thick one. */
+.stages li { padding-bottom: calc(.3rem + 2px); border-bottom: 1px solid var(--soft); }
+.stages .past, .stages [aria-current] { padding-bottom: .3rem; border-bottom: 3px solid var(--accent); }
+.stages [aria-current] { color: var(--ink); font-weight: 700; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.setup h1 { font-size: 2rem; line-height: 1.12; letter-spacing: -0.035em; margin: 0 0 .75rem; text-wrap: balance; }
+.setup h1:focus, .trouble h2:focus { outline: none; }
+.setup h2 { font-size: 1.0625rem; margin: 1.5rem 0 .25rem; }
+.setup h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
+.setup p { margin: .5rem 0; }
+.soft { color: var(--soft); }
+ol.plain { padding-left: 1.3rem; margin: .75rem 0; }
+ol.plain li { margin: .25rem 0; }
+
+.setting { border-top: 1px solid var(--rule); padding: 1.1rem 0; margin: 0; }
+.setting .head, .steps .head { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.setting h2 { margin: 0; }
+button.info { min-height: 0; width: 1.75rem; height: 1.75rem; padding: 0; flex: none; border-color: var(--soft); border-radius: 50%; color: var(--soft); font-size: .875rem; font-weight: 700; position: relative; }
+button.info[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.info::after { content: ""; position: absolute; inset: -.5rem; } /* a target of 44 px for a finger */
+.more { background: var(--mint); border-radius: 6px; padding: .6rem 1rem; margin: .75rem 0; }
+.more p { margin: .25rem 0; }
+.risk { margin: .75rem 0; color: var(--ink); } /* begins with "Good to know:"; color is for trouble alone */
+/* A list says its default in the list: the line under it is empty then, and takes no room. */
+.default { margin: 0; }
+.default small:not(:empty) { display: inline-block; margin-top: .35rem; }
+.default:empty { display: none; }
+.default small { color: var(--soft); font-size: .875rem; }
+button.mild { min-height: 1.75rem; margin-left: .35rem; color: var(--accent); font-weight: 600; padding: .1rem .4rem; border: 0; border-radius: 4px; font-size: .875rem; text-decoration: underline; text-underline-offset: 3px; }
+.tag { background: var(--mint); border-radius: 3px; padding: .05rem .45rem; font-size: .85rem; font-weight: 400; white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: .75rem; }
+label.check { display: flex; gap: .7rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
+label.check input, label.pick input { width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--accent); }
+label.pick { display: flex; gap: .75rem; align-items: flex-start; padding: .55rem .75rem; margin-top: .5rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); cursor: pointer; }
+label.pick:has(input:checked) { border: 2px solid var(--accent); padding: calc(.55rem - 1px) calc(.75rem - 1px); }
+label.pick input { margin: .2rem 0 0; }
+label.pick b, label.pick .soft { display: block; }
+label.pick .soft { font-size: .95rem; }
+
+/* The name on the left, what is so on the right. */
+dl.facts { display: grid; grid-template-columns: minmax(8rem, 12.5rem) minmax(0, 1fr); margin: .9rem 0; }
+dl.facts dt, dl.facts dd { margin: 0; padding: .7rem 0; border-top: 1px solid var(--rule); }
+dl.facts dt { padding-right: 1.25rem; font-weight: 600; }
+dl.facts dd { color: var(--soft); }
+.path { font-family: ui-monospace, Consolas, monospace; font-size: .9em; overflow-wrap: anywhere; color: var(--ink); }
+span.path { display: block; }  /* a folder stands on its own line, not in the sentence after it */
+/* While the setup is not done, its note says why no transcripts are written. The note
+   about the switch would give a second reason for the same thing. */
+body:has(#setup-note:not([hidden])) #stored-only { display: none; }
+dl.facts dd button { display: block; min-height: 2.75rem; max-width: 100%; margin: .5rem 0 0; white-space: normal; }
+
+ol.steps { list-style: none; margin: 1.25rem 0; padding: 0; }
+ol.steps li { display: grid; grid-template-columns: minmax(auto, 6.5rem) minmax(0, 1fr); gap: .75rem; border-top: 1px solid var(--rule); padding: .7rem 0; }
+ol.steps li[data-state="waiting"] { color: var(--soft); }
+ol.steps li[data-state="running"] b { background: var(--gold); color: #082e2b; border-radius: 3px; padding: 0 .4rem; align-self: start; justify-self: start; }
+ol.steps p { margin: .2rem 0 0; }
+ol.steps progress { margin-top: .5rem; }
+.status { color: var(--soft); min-height: 1.5rem; }
+
+/* What went wrong, what stayed as it was, what to do: in that order, so it needs no labels. */
+.trouble { margin: 1rem 0; padding: .9rem 1.1rem 1rem; border-left: 5px solid var(--bad); border-radius: 0 5px 5px 0; background: var(--bad-ground); }
+.trouble h2 { margin: 0 0 .4rem; font-size: 1.0625rem; letter-spacing: 0; }
+.trouble h2::before { content: "!"; display: inline-grid; place-items: center; width: 1.4em; height: 1.4em; margin-right: .55rem; border-radius: 50%; background: var(--bad); color: var(--ground); font-size: .875rem; line-height: 1; vertical-align: .08em; }
+.trouble p { color: var(--ink); }
+.trouble .kept { color: var(--soft); }
+.trouble details { margin-top: .9rem; }
+.trouble summary, .where summary { cursor: pointer; color: var(--soft); min-height: 1.5rem; }
+/* How it goes, as a picture: drawn by setup.js. */
+.way { margin: 2rem 0 .5rem; --line: var(--rule); }
+.way svg { display: block; width: 100%; height: auto; }
+.way svg text { font-family: inherit; }
+.way p { color: var(--soft); font-size: .875rem; margin: .25rem 0 .75rem; }
+.way ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem 1.75rem; list-style: none; padding: 0; margin: 0; }
+.way strong { display: block; }
+.way li span { color: var(--soft); }
+@media (max-width: 36rem) {
+  /* One line: the step you are at by its name, the others as bars. */
+  .stages { flex-wrap: nowrap; align-items: flex-end; gap: .4rem min(.4rem, 2vw); }
+  .stages li { flex: 1 1 .75rem; }
+  .stages li[aria-current] { flex: 0 1 auto; }
+  .stages li:not([aria-current]) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  dl.facts { grid-template-columns: 1fr; }
+  dl.facts dt { padding-bottom: .1rem; }
+  dl.facts dd { padding-top: 0; border-top: 0; }
+  /* Too small to read down here: the three captions stay. */
+  .way svg, .way p { display: none; }
+  .way ol { grid-template-columns: 1fr; gap: .75rem; }
+}
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--mint); border-radius: 6px; padding: .6rem .8rem; font-size: .85rem; max-height: 14rem; overflow: auto; }
+.where { margin-top: 2rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+.note { max-width: 44rem; margin: .75rem auto; padding: .6rem 1rem; background: var(--mint); color: var(--ink); border-radius: 6px; display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+.note p { margin: 0; flex: 1 1 14rem; }
+body.in-setup #app-notice, body.in-setup #setup-note, body.in-setup #offline,
+body.in-setup #overview, body.in-setup #detail { display: none; }

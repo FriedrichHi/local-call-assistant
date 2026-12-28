@@ -18,7 +18,7 @@ function page() {
     });
     return elements.get(id);
   };
-  const document = { getElementById: find, addEventListener() {}, body: {
+  const document = { getElementById: find, addEventListener() {}, querySelectorAll: () => [], body: {
     classList: {
       add: (...names) => names.forEach(name => classes.add(name)),
       remove: (...names) => names.forEach(name => classes.delete(name)),

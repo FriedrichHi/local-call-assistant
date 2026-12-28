@@ -18,6 +18,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from local_call_assistant.config import Config, config_path, load_config
+from local_call_assistant.desktop import installed
 from local_call_assistant.consent import Consent, ConsentState, confirmed_now
 from local_call_assistant.integrations.analysis import cleaned_transcript
 from local_call_assistant.integrations.claude_cli import claude_handler
@@ -490,6 +491,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == SERVER_COMMAND:  # before any configuration is read
         return homeserver_server.run(args)
     config = load_config(Path(args.home) if args.home else None)
+    misplaced = installed.kept_inside(config.runtime_root, config_path(config.runtime_root))
+    if misplaced is not None:
+        print(f"error: {misplaced}", file=sys.stderr)
+        return 2
     try:
         return COMMANDS[args.command](config, args)
     except (KeyError, ValueError, OSError, SpoolError, auth.KeyFileError,

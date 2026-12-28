@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from local_call_assistant.config import (
-    LANGUAGE_PATTERN, WHISPER_MODEL_PATTERN, Config, _from_dict, config_path,
+    LANGUAGE_PATTERN, WHISPER_MODEL_PATTERN, ClaudeConfig, Config, TranscriptionConfig,
+    _from_dict, config_path,
 )
 from local_call_assistant.storage.atomic import atomic_write_text, create_new_text
 
@@ -36,15 +37,27 @@ class Model:
     name: str
     megabytes: int  # the download, as Hugging Face lists it
     about: str
+    # Seconds the measured call took with a graphics card and on the processor.
+    # None: not measured, and the page says so. Never a number that was worked out.
+    card_seconds: int | None = None
+    processor_seconds: int | None = None
 
+
+# The times are measured, not estimated: one invented call of this length, on the
+# computer named below, on 2026-12-27. With the card: one run each, the model already on
+# the disk (large-v3: the slower of two runs, 171 and 167 seconds, with nothing else on
+# the card; with another program on the card it took 48 minutes, which is not counted).
+# On the processor: the slower of two runs (large-v3: one run).
+MEASURED_CALL_SECONDS = 939
+MEASURED_ON = "one laptop with an NVIDIA RTX 4060 (8 GB) and a 14-core processor"
 
 # Sizes read from huggingface.co on 2026-12-26.
 MODELS = (
-    Model("tiny", 75, "fastest, many mistakes"),
-    Model("base", 141, "fast, rough"),
-    Model("small", 464, "good on a processor"),
-    Model("medium", 1460, "better, wants a graphics card"),
-    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick"),
+    Model("tiny", 75, "smallest, many mistakes", 30, 68),
+    Model("base", 141, "fast, rough", 23, 137),
+    Model("small", 464, "good without a graphics card", 45, 371),
+    Model("medium", 1460, "better, wants a graphics card", 145, 973),
+    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick", 171, 2614),
 )
 
 # What only the file can change, in the words the page shows.
@@ -59,6 +72,12 @@ ONLY_IN_FILE = (
     "how often a failed step is tried again (max_attempts)",
     "how old a file must be before a folder import takes it (ingest_min_age_seconds)",
 )
+
+
+# What the program does when the file says nothing, for the "Default" marks of the page.
+DEFAULTS = {"transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
+            "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
+            "summaries": ClaudeConfig().enabled, "inbox": ""}
 
 
 class SettingsError(ValueError):
@@ -87,6 +106,7 @@ def describe(config: Config) -> dict[str, Any]:
         },
         "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
                     "here": model_is_here(m.name)} for m in MODELS],
+        "defaults": dict(DEFAULTS),
         "devices": list(DEVICES),
         # With [homeserver] switched on, the sound goes there: the other computer uses the
         # model and the language from here, and its processor.

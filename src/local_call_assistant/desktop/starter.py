@@ -15,6 +15,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import traceback
@@ -42,6 +43,14 @@ RETRY_SECONDS = 0.4
 REQUEST_SECONDS = 5.0
 # Exit codes of --quit, for the scripts that update and remove the program.
 ENDED, STILL_RECORDING, STILL_WORKING, NO_ANSWER = 0, 3, 4, 5
+# It took the request to end and has not ended within END_SECONDS: it is on its way out.
+# For whoever asked, that is a program they closed, not one that does not answer.
+STILL_ENDING = 9
+# For an installer only: nothing it installed was open, so nothing was ended. It opens
+# the program again afterwards only if this ended it.
+NOT_OPEN = 8
+# The whole of --quit ends within this time, whatever hangs: an installer waits for it.
+QUIT_SECONDS = 60.0
 # What the launcher installed, by the name it is recorded under.
 REQUIREMENTS = (("requirements_sha256", "requirements.txt"),
                 ("gpu_requirements_sha256", "requirements-gpu.txt"))
@@ -59,7 +68,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--quit", action="store_true", help="ask the running program to end")
     parser.add_argument("--anyway", action="store_true",
                         help="with --quit: also when a transcript is being written")
+    parser.add_argument("--answer", help="with --quit: also write the answer into this file")
     args = parser.parse_args(argv)
+    limit = None
+    if args.quit:
+        limit = threading.Timer(QUIT_SECONDS, _give_up)
+        limit.daemon = True
+        limit.start()
+    try:
+        code = _main(args)
+    finally:
+        if limit is not None:
+            limit.cancel()
+    if args.quit and args.answer:
+        _write_answer(Path(args.answer), code)
+    return code
+
+
+def _write_answer(file: Path, code: int) -> None:
+    """For an installer that does not wait for this process: the answer, whole or not at all."""
+    part = file.with_name(file.name + ".part")
+    try:
+        part.write_text(str(code), encoding="ascii")
+        os.replace(part, file)
+    except OSError:
+        pass  # no answer counts as "did not answer", and then nothing is changed
+
+
+def _give_up() -> None:
+    os._exit(NO_ANSWER)
+
+
+def _main(args: argparse.Namespace) -> int:
     home = Path(args.home) if args.home else None
     try:
         config = load_config(home)
@@ -69,17 +109,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         if args.quit:
-            return ask_to_end(config, args.anyway)
+            return ask_to_end(config, args.anyway, _own_folder())
+        inside = _inside_the_program(config)
+        if inside is not None:
+            tell(inside)
+            return 2
         return run(config, home)
     except Exception:  # noqa: BLE001 - there is no console to show it on
+        if args.quit:  # asked by an installer or a script: never a window to click on
+            try:
+                _log(config.runtime_root, traceback.format_exc())
+            except OSError:
+                pass
+            return NO_ANSWER
         tell(f"{NAME} ran into a problem and has to close.\n\nThe details are in\n"
              f"{_log(config.runtime_root, traceback.format_exc())}")
         return 1
 
 
+def _inside_the_program(config: Config) -> str | None:
+    return installed.kept_inside(config.runtime_root, config_path(config.runtime_root))
+
+
 def run(config: Config, home: Path | None) -> int:
     if _setup_changed():
         return _hand_over_to_launcher()
+    if installed.being_maintained():
+        # Nothing new starts. Only the window of a program that already runs is brought
+        # up: that is how somebody gets to a recording to stop it.
+        if _is_running(config):
+            return bring_up(config)
+        tell(f"{NAME} is being installed, updated or removed right now.\n\n"
+             "Nothing was started.\n\nWait until that is finished, then open it again.")
+        return 1
     root, first, ports = config.runtime_root, True, []
     while True:
         state = root / STATE_FILE
@@ -193,10 +255,17 @@ def _post(port: int, path: str, body: dict[str, object],
         connection.close()
 
 
-def ask_to_end(config: Config, anyway: bool) -> int:
-    """End the running program, for an update or removal. Never while it records."""
+def ask_to_end(config: Config, anyway: bool, only: str | None = None) -> int:
+    """End the running program, for an update or removal. Never while it records.
+
+    With only, the folder an installer put this program into: a program that uses the
+    same recordings but was started from somewhere else is not that installer's to end,
+    and the installer learns that nothing of its own was open.
+    """
     if not _is_running(config):
-        return ENDED
+        return ENDED if only is None else NOT_OPEN
+    if only is not None and _started_from(config) != only:
+        return NOT_OPEN
     try:
         _post(running_port(config), "/api/app/quit", {"anyway": anyway},
               _sign_in(config, running_port(config)))
@@ -209,13 +278,16 @@ def ask_to_end(config: Config, anyway: bool) -> int:
     deadline = time.monotonic() + END_SECONDS
     while _is_running(config):
         if time.monotonic() >= deadline:
-            return NO_ANSWER
+            return STILL_ENDING  # it said yes; only a request it did not take is NO_ANSWER
         time.sleep(RETRY_SECONDS)
     return ENDED
 
 
 def _is_running(config: Config) -> bool:
-    lock = JobLock(config.runtime_root / "locks" / PAGE_LOCK_NAME)
+    file = config.runtime_root / "locks" / PAGE_LOCK_NAME
+    if not file.exists():  # never ran here; asking writes nothing into that folder
+        return False
+    lock = JobLock(file)
     if not lock.acquire():
         return True
     lock.release()
@@ -225,7 +297,23 @@ def _is_running(config: Config) -> bool:
 # ----- the note about the running program -------------------------------------------
 
 def _write_state(state: Path, port: int) -> None:
-    state.write_text(json.dumps({"pid": os.getpid(), "port": port}), encoding="utf-8")
+    state.write_text(json.dumps({"pid": os.getpid(), "port": port, "program": _own_folder()}),
+                     encoding="utf-8")
+
+
+def _own_folder() -> str | None:
+    """Where the Windows installer put this program; None started any other way."""
+    folder = installed.program_folder()
+    return None if folder is None else str(folder)
+
+
+def _started_from(config: Config) -> str | None:
+    """The same, for the program that is running with this folder of recordings."""
+    try:
+        found = json.loads((config.runtime_root / STATE_FILE).read_text(encoding="utf-8"))["program"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return found if isinstance(found, str) else None
 
 
 def _remove_own(state: Path) -> None:
