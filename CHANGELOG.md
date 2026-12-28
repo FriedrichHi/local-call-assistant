@@ -2,21 +2,29 @@
 
 There are no releases yet.
 
-## Unreleased
+## Unreleased (0.2.0, now as beta 1)
 
 - **Change microphones or speakers during a Windows recording**, even while
   paused. Both names appear before you start. This browser remembers devices
   you chose and used. If both devices stop, you have a minute to choose another
   before the recorder stops and saves.
-
+- Settings shows the version. The installer calls this one 0.2.0b1, and an older installer
+  does not replace it: to go back, remove it first. Recordings, transcripts and settings stay;
+  the speech parts are downloaded again.
+- Check live help before a call in Settings. The check runs here. Trying Claude with
+  an invented sentence takes a separate press and counts towards your Claude use.
+- Download the name model in Settings before the call. Ask and Web no longer download
+  it. A summary or its preview still can.
+- Settings can find Claude outside PATH and lets you choose between installations.
+  Automatic lookup skips the current folder and relative PATH entries.
+- On Windows no empty window opens any more when Ask or Web calls Claude.
 - Recording consent now follows the approved destinations. Check settings and confirm
   again for old recordings waiting to send. Summaries require a tick or `--summary`.
   Remote transcription from the command line requires `--send-audio-to HOST`.
 - **Live help during a call** (Windows, experimental, off by default). A rough live text while it
   records; a search in the notes and tickets you packed for this call; and, with everyone's yes for
-  that call, **Ask** for a short answer by Claude and **Web** for a web search. Nothing starts by
-  itself, other clients' pages, passwords, health, finances and the journal are never read, and
-  everything ends with the call.
+  that call, **Ask** for a short answer by Claude and **Web** for a web search. Ask and Web
+  run only when pressed. The checks can miss private details. The cards and package end with the call.
 - **The filter before a summary misses less, and still a lot.** In 220 fresh invented calls 103 of
   334 surnames and contact details got through; before this change it was 124. It catches more
   addresses, phone numbers and emails, and as many surnames as before (43 of 139 get through). It

@@ -149,6 +149,8 @@
     byId("set-live").checked = values.live;
     byId("set-summaries").checked = values.summaries;
     byId("set-live_help").checked = values.live_help;
+    showPrograms(data.claude, keep);
+    showDownload(data.download);
     notes(data);
     byId("set-inbox").value = values.inbox;
     byId("settings-rest").replaceChildren(...data.only_in_file.map((text) => {
@@ -196,7 +198,7 @@
     // anything that Save would send?
     const icons = known && known.shortcuts && (byId("set-icon-desktop").checked !== known.shortcuts.desktop
       || byId("set-icon-start").checked !== known.shortcuts.start_menu);
-    byId("settings").dataset.unsaved = Object.keys(chosenValues()).length || icons ? "1" : "";
+    byId("settings").dataset.unsaved = Object.keys(chosenValues()).length || icons || choice.value ? "1" : "";
     if (!known || !known.defaults) return;
     for (const name of Object.keys(fields)) {
       const field = byId(fields[name]);
@@ -317,6 +319,7 @@
     if (document.body.matches(".package-on, .package-unknown")) return;
     fill(answer);
     if (!byId("settings").open) byId("settings").showModal();
+    if (answer.download.running) showDownload(answer.download);
   }
 
   /** What is sent: the choices that differ from what was shown, never one that is switched off. */
@@ -372,7 +375,8 @@
       if (!await saveIcons()) return;
       const before = (await ask("/api/app")).answer.started;
       const sent = chosenValues();
-      const send = (anyway) => ask("/api/app/settings", { values: sent, anyway });
+      const program = choice.value ? { program: Number(choice.value) } : {};
+      const send = (anyway) => ask("/api/app/settings", { values: sent, anyway, ...program });
       let { status, answer } = await send(false);
       if (status === 409 && answer.reason === "working") {
         lockSettings(false);
@@ -384,6 +388,7 @@
       // What was saved waits no longer. What was changed while the answer came still does.
       // An answer that was asked for before the save shows the file as it was: it is dropped.
       asked += 1;
+      choice.value = "";
       known.values = { ...known.values, ...sent }; // what the file says now: from here on, "changed" means changed from this
       for (const name of Object.keys(sent)) if (!differs(name)) touched.delete(name);
       marks();
@@ -429,17 +434,118 @@
     if (!answer.opened) say("Open this file in an editor: " + answer.file);
   }
 
+  // ----- before a call ---------------------------------------------------------------
+  const choice = byId("claude-choice");
+  const helpPath = "/api/app/settings/";
+  let poll, downloadRun, checking = false;
+
+  function showPrograms(data, keep) {
+    write("claude-found", data.message);
+    const previous = keep && choice.value;
+    choice.replaceChildren(new Option("Keep the current choice", ""),
+      ...data.choices.map((item, i) => new Option((i + 1) + ". " + item.kind, item.number)));
+    byId("claude-picker").hidden = !data.choices.length;
+    if (previous) {
+      choice.value = previous;
+      if (!choice.value) say("The list of programs changed. Choose again.", true);
+    }
+  }
+
+  async function notice() {
+    const { status, answer } = await ask(helpPath + "notice", {});
+    if (status === 200) byId("help-warning").hidden = !answer.warn;
+  }
+
+  function showDownload(state) {
+    clearTimeout(poll);
+    const progress = byId("names-progress");
+    downloadRun = state.run;
+    byId("names-download").hidden = state.running;
+    byId("names-cancel").hidden = progress.hidden = !state.running;
+    byId("help-check").disabled = checking || state.running;
+    if (state.running && byId("settings").open) {
+      progress.max = state.total;
+      if (state.done) progress.value = state.done;
+      else progress.removeAttribute("value");
+      poll = setTimeout(() => download(), 750);
+    }
+    write("names-state", state.message);
+  }
+
+  async function download(body) {
+    clearTimeout(poll);
+    byId("names-download").disabled = byId("names-cancel").disabled = true;
+    const { status, answer } = await ask(helpPath + "download", body);
+    byId("names-download").disabled = byId("names-cancel").disabled = false;
+    if (status !== 200) {
+      write("names-state", answer.error || "Could not check the download.");
+      if (body === undefined && byId("settings").open) poll = setTimeout(() => download(), 1500);
+      return;
+    }
+    clearCheck();
+    showDownload(answer);
+    if (!answer.running) notice();
+  }
+
+  function clearCheck() {
+    byId("help-lines").replaceChildren();
+    byId("help-trial").hidden = true;
+    write("help-result", "");
+  }
+
+  function showLines(lines) {
+    byId("help-lines").replaceChildren(...lines.map((text) => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }));
+  }
+
+  async function checkHelp(trial = false) {
+    if (checking) return;
+    checking = true;
+    byId("help-check").disabled = byId("help-try").disabled = byId("names-download").disabled = true;
+    if (trial) write("help-result", "Waiting for Claude…");
+    else { clearCheck(); showLines(["Checking on this computer…"]); }
+    const { status, answer } = await ask(helpPath + (trial ? "trial" : "check"), {});
+    checking = false;
+    byId("help-check").disabled = byId("help-try").disabled = byId("names-download").disabled = false;
+    if (!byId("settings").open) return;
+    const problem = answer.error || "Could not check live help.";
+    if (trial) write("help-result", status === 200 ? answer.message : problem);
+    else {
+      showLines(status === 200 ? answer.lines : [problem]);
+      byId("help-trial").hidden = !answer.can_try;
+    }
+  }
+
+  choice.addEventListener("change", marks);
+  byId("names-download").addEventListener("click", () => download({}));
+  byId("names-cancel").addEventListener("click", () => download({ cancel: downloadRun }));
+  byId("help-check").addEventListener("click", () => checkHelp());
+  byId("help-try").addEventListener("click", () => checkHelp(true));
+  byId("settings").addEventListener("close", () => { clearCheck(); clearTimeout(poll); notice(); });
+  byId("help-before").addEventListener("click", async () => {
+    await openSettings();
+    if (byId("settings").open) {
+      byId("help-check").scrollIntoView({ block: "center" });
+      checkHelp();
+    }
+  });
+
   // ----- start ------------------------------------------------------------------------
 
   async function start() {
     const { status, answer } = await ask("/api/app");
     if (status !== 200) return; // another device, or a version of the program without this
     desktop = answer.desktop;
+    notice();
     byId("app-settings").hidden = false;
     byId("app-quit").hidden = false;
     byId("stored-only-settings").hidden = false; // the way to the switch, where there is one
     byId("app-notice").textContent = answer.notice;
     byId("app-notice").hidden = !answer.notice;
+    byId("settings-version").textContent = answer.version ? "Version " + answer.version + "." : "";
     byId("settings-closing").textContent = answer.ends_with_window
       ? "Closing the program's window ends the program once nothing is being recorded or written. Quit asks before it stops and saves a recording or interrupts other work."
       : "The program keeps running when this window is closed. Quit ends it.";

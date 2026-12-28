@@ -68,7 +68,7 @@ ONLY_IN_FILE = (
     "the port of the page, and its address for a phone ([page])",
     "transcription on another computer ([homeserver])",
     "summaries through a Hermes server ([hermes])",
-    "which Claude command and model write the summary, and how long they may take ([claude])",
+    "a custom Claude command, the summary model and its time limit ([claude])",
     "how exactly the speech model calculates (compute_type under [transcription])",
     "how often a failed step is tried again (max_attempts)",
     "how old a file must be before a folder import takes it (ingest_min_age_seconds)",
@@ -94,7 +94,7 @@ class SettingsError(ValueError):
 class Change:
     section: str
     key: str
-    value: bool | int | str | None  # None takes the setting out of the file
+    value: bool | int | str | list[str] | None  # None takes the setting out of the file
 
 
 # ----- what the page shows -------------------------------------------------------------
@@ -182,7 +182,7 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     changes: list[Change] = []
     for name, value in body.items():
         if name not in now:
-            raise SettingsError(f"the page cannot change '{name}'")
+            raise SettingsError("the page cannot change this setting")
         if value != now[name]:
             changes.append(_change(name, value))
     return changes

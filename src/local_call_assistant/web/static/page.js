@@ -485,6 +485,7 @@ function showRecording(status) {
     if (byId("rec-warning").textContent !== warning) byId("rec-warning").textContent = warning;
     byId("rec-countdown").textContent = status.waiting_seconds == null || status.state === "saving"
       ? "" : `${status.waiting_seconds} seconds left.`;
+    byId("names-problem").textContent = status.names_problem || "";
     showLiveHelpChoice(status.live_help);
     showCards(status.cards || [], status.live_help?.choice || "off");
     showLive(status.live);
