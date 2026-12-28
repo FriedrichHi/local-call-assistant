@@ -39,7 +39,7 @@ class MonitorInfo(ctypes.Structure):
 
 
 class DrawItem(ctypes.Structure):
-    _fields_ = [("kind", win.UINT), ("id", win.UINT), ("action", win.UINT),
+    _fields_ = [("kind", win.UINT), ("id", win.UINT), ("item", win.UINT), ("action", win.UINT),
                 ("state", win.UINT), ("hwnd", win.HWND), ("dc", win.HDC),
                 ("rect", win.RECT), ("data", ctypes.c_size_t)]
 

@@ -209,3 +209,14 @@ def test_start_still_dispatches_while_waiting_for_reply(display, monkeypatch):
     assert readers and readers[0] is not ui and painted.is_set()
     assert user.EnableWindow.call_count == 3
     assert user.SetWindowTextW.call_args.args[1] == "Try again"
+
+
+def test_the_drawing_order_is_laid_out_as_windows_sends_it():
+    # DRAWITEMSTRUCT: CtlType, CtlID, itemID, itemAction, itemState, then the handles.
+    item = notice.notice_style.DrawItem
+    assert [name for name, _ in item._fields_] == [
+        "kind", "id", "item", "action", "state", "hwnd", "dc", "rect", "data"]
+    assert item.state.offset == 16
+    pointer = ctypes.sizeof(ctypes.c_void_p)
+    assert item.hwnd.offset == (24 if pointer == 8 else 20)
+    assert item.rect.offset == item.hwnd.offset + 2 * pointer
