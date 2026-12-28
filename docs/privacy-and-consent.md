@@ -108,7 +108,7 @@ By default your call stays local. Downloads and updates can still contact other 
 | Plane | Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text. |
 | Cloud storage | Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw. |
 | Signed-in devices | Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete. |
-| Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, preview, Ask, Web suggestions and searches can fetch the name model, even before search confirmation. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
+| Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, their preview, Ask and Web can fetch the name model, Web even before you confirm any words. "Search everything" does not. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
 | Windows setup and updates | Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP. |
 | Microsoft | The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too. |
 | Optional scripts | Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models. |
@@ -123,7 +123,7 @@ A model request reveals your internet address. It carries no call content.
   it sends usage data to Microsoft, with a number derived from a random one that it keeps on this
   computer ([Microsoft's description](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md)).
   This program switches that off with `ORT_DISABLE_TELEMETRY=1`, unless you have set that variable
-  yourself. Earlier versions, up to 26 December 2026, did not. What they sent was not measured;
+  yourself. Versions from before 28 December 2026 did not. What they sent was not measured;
   nothing we know of suggests text or sound of a call.
   - To update, run `git pull` in the program's folder, then the `pip install` command from the
     introduction again, and restart the page. On Windows the second step matters: versions of the library before 1.31 can't be switched off this way. A second computer that
