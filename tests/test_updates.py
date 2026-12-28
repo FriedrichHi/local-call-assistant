@@ -734,3 +734,28 @@ def test_a_version_without_a_key_does_not_ask_for_permission(manager):
     assert manager.state()["question"]
     manager.enabled = False
     assert not manager.state()["question"]
+
+
+def test_an_installer_that_gives_up_leaves_no_file_held(manager, monkeypatch):
+    manager.start("check")
+    until = time.monotonic() + 3
+    while manager.phase and time.monotonic() < until:
+        time.sleep(0.01)
+    manager.start("get", manager.ticket)
+    while manager.phase and time.monotonic() < until:
+        time.sleep(0.01)
+    assert manager.ready
+    closed = []
+    hold = files.hold
+
+    def held(path):
+        stream = hold(path)
+        closed.append(stream)
+        return stream
+
+    monkeypatch.setattr(files, "hold", held)
+    monkeypatch.setattr(files, "launch", lambda path: Mock(poll=lambda: 7))
+    manager.start("install", manager.ticket)
+    while manager.phase and time.monotonic() < until:
+        time.sleep(0.01)
+    assert manager.outcome == u.FAILED and not manager._held and closed[0].closed
