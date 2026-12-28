@@ -16,9 +16,9 @@ Nothing here has been submitted anywhere, and there is no release yet.
 
 ## Before the entry goes to winget
 
-- The [rules for winget](https://learn.microsoft.com/en-us/windows/package-manager/package/windows-package-manager-policies) (1.5.2 to 1.5.5) ask for four things: the user's own yes before personal information goes to an outside service, written consent that can be withdrawn when it is about somebody else, modern encryption where it is stored or sent, and a yes and a reason for very sensitive information such as health or money, which a call can contain. Today the box for a summary starts ticked once summaries are switched on, and files aren't encrypted by the program. Decide how the program meets these rules first. The Microsoft Store has the same ones (10.5.2 to 10.5.5).
+- The [rules for winget](https://learn.microsoft.com/en-us/windows/package-manager/package/windows-package-manager-policies) (1.5.2 to 1.5.5) ask for four things: the user's own yes before personal information goes to an outside service, written consent that can be withdrawn when it is about somebody else, modern encryption where it is stored or sent, and a yes and a reason for very sensitive information such as health or money, which a call can contain. The box for a summary starts empty, and Ask and Web in live help need a yes in each call. But files aren't encrypted by the program, and the consent of the others is only what the user says about it. Decide how the program meets these rules first. The Microsoft Store has the same ones (10.5.2 to 10.5.5).
 - Winget compares versions partly as text. For Windows the version is to become four plain numbers: `0.1.0` is `0.1.0.100`, which leaves room for test versions before it. The installer has to report the same number.
-- The texts describe the version with the installer: a first start that downloads the speech recognition after a yes. That doesn't exist yet.
+- The texts describe the version with the installer: a first start that downloads the speech recognition after a yes. That version isn't released yet.
 
 The product code in the winget file is reserved for the planned installer: its `AppId` with `_is1` behind it, as Inno Setup registers it. After that it never changes, because Windows recognizes the program by it. Compare it with what the real installer registers.
 
