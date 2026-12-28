@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ctypes
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from ctypes import POINTER, byref, c_int, c_long, c_uint, c_void_p, wintypes as win
 from typing import Any
 from uuid import UUID
@@ -13,6 +13,7 @@ kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 RENDER, CAPTURE = 0, 1
 ACTIVE, CLSCTX_ALL = 1, 23
 TH32CS_SNAPPROCESS, ERROR_NO_MORE_FILES = 2, 18
+ERROR_ACCESS_DENIED = 5
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
@@ -51,6 +52,8 @@ def created(pid: int) -> int:
     kernel.OpenProcess.argtypes = [win.DWORD, win.BOOL, win.DWORD]
     handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
+        if ctypes.get_last_error() == ERROR_ACCESS_DENIED:
+            raise PermissionError
         raise OSError
     try:
         start, exit_time, system, user = (win.FILETIME * 4)()
@@ -129,19 +132,76 @@ def _active(enumerator: c_void_p, flow: int) -> tuple[set[int], int]:
     return active, count.value
 
 
-def snapshot(*, playback: bool = True) -> tuple[dict[int, tuple[int, str]], set[int], set[int], tuple[int, int]]:
-    if ole.CoInitializeEx(None, 0) < 0:
-        raise OSError
-    with ExitStack() as stack:
-        stack.callback(ole.CoUninitialize)
-        enumerator = c_void_p()
-        if ole.CoCreateInstance(byref(ENUMERATOR), None, CLSCTX_ALL,
-                                byref(IID_ENUMERATOR), byref(enumerator)) or not enumerator:
+REFRESH_LOOKS = 10
+Snapshot = tuple[dict[int, tuple[int, str]], set[int], set[int], tuple[int, int]]
+
+
+class Snapshots:
+    """One watcher thread. Retain the enumerator, never devices or sessions."""
+
+    def __init__(self) -> None:
+        self.stack = ExitStack()
+        self.enumerator = c_void_p()
+        self.tree: dict[int, tuple[int, str]] = {}
+        self.pids: set[int] = set()
+        self.looks = 0
+        self.births: dict[int, int | None] = {}
+
+    def close(self) -> None:
+        self.stack.close()
+        self.enumerator = c_void_p()
+        self.tree = {}
+        self.pids.clear()
+        self.looks = 0
+        self.births.clear()
+
+    def _open(self) -> None:
+        if ole.CoInitializeEx(None, 0) < 0:
             raise OSError
-        stack.callback(_call, enumerator, 2)
-        mic, inputs = _active(enumerator, CAPTURE)
-        playing, outputs = _active(enumerator, RENDER) if playback else (set(), 0)
-        return _processes(), mic, playing, (inputs, outputs)
+        self.stack.callback(ole.CoUninitialize)
+        if ole.CoCreateInstance(byref(ENUMERATOR), None, CLSCTX_ALL,
+                                byref(IID_ENUMERATOR), byref(self.enumerator)) or not self.enumerator:
+            raise OSError
+        self.stack.callback(_call, self.enumerator, 2)
+
+    def created(self, pid: int) -> int:
+        # A recycled PID must not inherit a cached executable or parent.
+        try:
+            born = created(pid)
+        except PermissionError:
+            if self.births.setdefault(pid, None) is not None:
+                raise ValueError from None
+            raise
+        except OSError as error:
+            # Lost the process mid-check, or failed to read a time on an open handle.
+            raise ValueError from error
+        if self.births.setdefault(pid, born) != born:
+            raise ValueError
+        return born
+
+    def snapshot(self, *, playback: bool) -> Snapshot:
+        if not self.enumerator:
+            self._open()
+        mic, inputs = _active(self.enumerator, CAPTURE)
+        playing, outputs = _active(self.enumerator, RENDER) if playback else (set(), 0)
+        pids = mic | playing
+        if not mic:
+            self.tree = {}
+            self.pids.clear()
+            self.births.clear()
+        elif not playback or pids != self.pids or self.looks >= REFRESH_LOOKS:
+            self.tree = _processes()
+            self.pids = pids if playback else set()
+            self.births.clear()
+            self.looks = 0
+        self.looks += 1
+        return self.tree, mic, playing, (inputs, outputs)
+
+
+def snapshot(*, playback: bool = True) -> Snapshot:
+    """Single check for standalone probes."""
+    with closing(Snapshots()) as checks:
+        return checks.snapshot(playback=playback)
 
 
 def product(pid: int, file: str) -> str:

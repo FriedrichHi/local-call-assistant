@@ -8,10 +8,15 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 from functools import cache
+from typing import TYPE_CHECKING
 
 from local_call_assistant.capture.side_process import _Child, _read, _send
+
+if TYPE_CHECKING:
+    from local_call_assistant.capture.windows_sessions import Snapshots
 
 COMMAND = (sys.executable, "-B", "-m", "local_call_assistant.capture.session_watch")
 MAX_FAMILIES = 1024
@@ -35,19 +40,19 @@ class Families:
         self.owner = owner
         self.created = created
         self.programs: dict[int, str] = {}
-        self.previous: dict[int, tuple[int, str, int]] = {}
+        self.previous: dict[int, tuple[int | None, str, int]] = {}
         self.mic_families: set[int] = set()
         self.mic_roots: set[int] = set()
         self.number = 0
 
-    def _program(self, pid: int, name: str, born: int) -> int:
+    def _program(self, pid: int, name: str, born: int | None) -> int:
         # Remember a surviving helper's host, but never trust a recycled PID.
         old = self.previous.get(pid)
-        if old and old[:2] == (born, name):
+        if old and old[2] != OWN and old[:2] == (born, name):
             return old[2]
         self.number += 1
         # An orphaned shared helper cannot identify its host by name.
-        if name not in HELPERS:
+        if born is None or name not in HELPERS:
             self.programs[self.number] = name
         return self.number
 
@@ -59,6 +64,14 @@ class Families:
 
     def group(self, tree: Processes, mic: set[int], playing: set[int],
               *, recording: bool = True) -> tuple[set[int], set[int], set[int]]:
+        if not mic:
+            if recording:
+                raise ValueError
+            self.previous.clear()
+            self.programs.clear()
+            self.mic_roots.clear()
+            self.mic_families.clear()
+            return set(), set(), set()
         look = _Look(self, tree)
         inputs = {look.family(pid) for pid in mic}
         if recording and OWN not in inputs:  # no positive evidence that Windows sees the recorder
@@ -89,14 +102,17 @@ class _Look:
         self.tree = tree
 
         @cache
-        def created(pid: int) -> int:
-            born = families.created(pid)
-            if born is None:
+        def created(pid: int) -> int | None:
+            try:
+                born = families.created(pid)
+            except OSError:
+                return None  # protected process: use only its own basename
+            if type(born) is not int or born <= 0:
                 raise ValueError
             return born
 
         self.created = created
-        self.members: dict[int, tuple[int, str, int]] = {}
+        self.members: dict[int, tuple[int | None, str, int]] = {}
         self.boundaries: dict[int, int] = {}
         self.owner = families.owner
         self.launcher = self.parent(self.owner)
@@ -107,19 +123,24 @@ class _Look:
         parent = self.tree[pid][0]
         if not parent or parent not in self.tree or self.tree[parent][1].casefold() in SHELLS:
             return 0
-        start, born = self.created(pid), self.created(parent)
         if pid == parent:
             raise ValueError
-        return parent if born <= start else 0
+        return parent
+
+    def _older(self, pid: int, parent: int) -> bool:
+        start, born = self.created(pid), self.created(parent)
+        return start is not None and born is not None and born <= start
 
     def _joins(self, name: str, parent: int) -> bool:
-        if not parent or parent == self.launcher:
+        if not parent:
             return False
         host = self.tree[parent][1].casefold()
+        if name != host and (name not in HELPERS or HELPERS[name] not in (None, host)):
+            return False
+        if parent == self.launcher and self._older(self.owner, parent):
+            return False
         if name == host:
             return True
-        if name not in HELPERS or HELPERS[name] not in (None, host):
-            return False
         # A browser started by one of our Python children is external too.
         return host != self.tree[self.owner][1].casefold() or self.family(parent) != OWN
 
@@ -130,14 +151,20 @@ class _Look:
                 raise ValueError
             path.add(pid)
             name = self.tree[pid][1].casefold()
-            if pid in (self.owner, self.launcher):
+            born = self.created(pid)
+            if not name:
+                raise ValueError
+            if born is None:
+                number = self.families._program(pid, name, None)
+                break
+            if pid == self.owner or (pid == self.launcher and self._older(self.owner, pid)):
                 number = OWN
                 break
             parent = self.parent(pid)
-            if self._joins(name, parent):
+            if self._joins(name, parent) and self._older(pid, parent):
                 pid = parent
                 continue
-            number = self.families._program(pid, name, self.created(pid))
+            number = self.families._program(pid, name, born)
             if parent:
                 self.boundaries[pid] = parent
             break
@@ -158,7 +185,16 @@ class _Look:
             if pid in self.tree and self.created(pid) == families.previous[pid][0]:
                 self.family(pid)
         names = {families.programs[n] for n in active if n in families.programs}
+        # A different executable is only interesting if it could be the
+        # active program or a past microphone user. Decide by name first.
+        relevant = names | {families.programs[n] for n in families.mic_families
+                            if n in families.programs}
         for root, pid in self.boundaries.copy().items():
+            host = self.tree[pid][1].casefold()
+            if host not in relevant and host not in HELPERS and pid not in self.members:
+                continue
+            if not self._older(root, pid):
+                continue
             child = self.members[root][2]
             parent = self.family(pid)
             if parent == OWN or child == parent:
@@ -282,9 +318,14 @@ class Watcher:
 
 def _serve() -> None:
     _, data = _read(sys.stdin.buffer, (b"?",))
-    from local_call_assistant.capture.windows_sessions import created, product, snapshot
-    owner = int(json.loads(data)["owner"])
-    families = Families(owner, created)
+    from local_call_assistant.capture.windows_sessions import Snapshots
+    with closing(Snapshots()) as checks:
+        _respond(int(json.loads(data)["owner"]), checks)
+
+
+def _respond(owner: int, checks: Snapshots) -> None:
+    from local_call_assistant.capture.windows_sessions import product
+    families = Families(owner, checks.created)
     counts = None
     products: dict[str, str] = {}
     while True:
@@ -295,7 +336,7 @@ def _serve() -> None:
         at = time.perf_counter()
         try:
             recording = mode == b"record"
-            tree, capture, render, devices = snapshot(playback=recording)
+            tree, capture, render, devices = checks.snapshot(playback=recording)
             mic, playing, nearby = families.group(tree, capture, render, recording=recording)
             # Idle checks skip playback. Starting or stopping it isn't a hotplug.
             changed = counts is not None and (counts[0] != devices[0] or
@@ -304,13 +345,14 @@ def _serve() -> None:
             if changed:
                 raise ValueError
             names = {n: families.programs.get(n, "") for n in mic}
-            for pid, (_, file, number) in families.previous.items():
-                if number in mic and names[number] == file and file not in products:
+            for pid, (born, file, number) in families.previous.items():
+                if born is not None and number in mic and names[number] == file and file not in products:
                     try:
                         products[file] = product(pid, file)
                     except (OSError, ValueError):
                         products[file] = ""  # optional, never lose a sample over a label
         except (ValueError, OSError):
+            checks.close()
             _send(sys.stdout.buffer, b"?", b".")
         else:
             numbers = [at, list(mic), list(playing), list(nearby)]

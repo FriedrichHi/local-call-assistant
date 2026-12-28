@@ -389,7 +389,8 @@ from local_call_assistant.capture.session_watch import _serve
 tree = {99771:(0,"Mist.exe"), 99772:(99771,"Mist.exe"), 99773:(0,"Mint.exe")}
 def snapshot(*, playback):
     return tree, {99772,99773}, {99771}, (1, 1)
-sys.modules["local_call_assistant.capture.windows_sessions"] = types.SimpleNamespace(snapshot=snapshot, created=int, product=lambda *args: "")
+checks = types.SimpleNamespace(snapshot=snapshot, created=int, close=lambda: None)
+sys.modules["local_call_assistant.capture.windows_sessions"] = types.SimpleNamespace(Snapshots=lambda: checks, product=lambda *args: "")
 _serve()
 """
     with subprocess.Popen([sys.executable, "-B", "-c", program], stdin=subprocess.PIPE,
@@ -577,6 +578,150 @@ def test_creation_query_uses_limited_right_and_closes_even_on_failure(monkeypatc
         created(8)
     assert closed == [42, 42]
     kernel.OpenProcess = lambda *args: None
-    with pytest.raises(OSError):
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    with pytest.raises(PermissionError):
         created(8)
     assert closed == [42, 42]
+
+
+@pytest.fixture
+def windows_checks(monkeypatch):
+    import ctypes
+    import runpy
+    from unittest.mock import Mock
+
+    ole = Mock()
+    ole.CoInitializeEx.return_value = 0
+
+    def create(*args):
+        args[-1]._obj.value = 1
+        return 0
+
+    ole.CoCreateInstance.side_effect = create
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: ole, raising=False)
+    module = runpy.run_module("local_call_assistant.capture.windows_sessions")
+    return module["snapshot"].__globals__, ole
+
+
+def test_empty_microphone_needs_no_process_access(windows_checks):
+    from unittest.mock import Mock
+
+    module, _ = windows_checks
+    snapshot = module["snapshot"]
+    forbidden = Mock(side_effect=AssertionError("opened a process"))
+    module.update(_active=lambda *_: (set(), 1), _processes=forbidden, _call=Mock())
+    families = Families(1, forbidden)
+    for recording in (False, True):
+        tree, mic, playing, counts = snapshot(playback=recording)
+        if recording:
+            with pytest.raises(ValueError):
+                families.group(tree, mic, playing)
+        else:
+            assert families.group(tree, mic, playing, recording=False) == (set(), set(), set())
+    forbidden.assert_not_called()
+
+
+def test_changed_birth_invalidates_cached_process_name(windows_checks):
+    from unittest.mock import Mock
+
+    module, _ = windows_checks
+    module.update(_active=lambda *_: ({1, 2}, 1), _call=Mock(),
+                  _processes=lambda: {1: (0, "Pear.exe"), 2: (0, "Mint.exe")},
+                  created=Mock(side_effect=[10, 20]))
+    checks = module["Snapshots"]()
+    try:
+        checks.snapshot(playback=True)
+        assert checks.created(2) == 10
+        checks.snapshot(playback=True)
+        with pytest.raises(ValueError):
+            checks.created(2)
+    finally:
+        checks.close()
+
+
+def test_only_access_denied_can_fall_back_to_the_process_list(windows_checks):
+    from unittest.mock import Mock
+
+    module, _ = windows_checks
+    module.update(created=Mock(side_effect=[PermissionError(), OSError()]))
+    checks = module["Snapshots"]()
+    families = Families(1, checks.created)
+    tree = {1: (0, "Pear.exe"), 2: (0, "Mint.exe")}
+    mic, _, _ = families.group(tree, {2}, set(), recording=False)
+    assert [families.programs[n] for n in mic] == ["mint.exe"]
+    with pytest.raises(ValueError):
+        families.group(tree, {2}, set(), recording=False)
+
+
+def test_watcher_reuses_only_enumerator_and_bounded_process_list(monkeypatch, windows_checks):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from local_call_assistant.capture import session_watch
+
+    module, ole = windows_checks
+    table = {1: (0, "Mint.exe"), 2: (0, "Pear.exe")}
+    processes = Mock(return_value=table)
+    released = Mock()
+    # Two active idle looks, ten identical recording looks, a refresh,
+    # a playback change, a hotplug, a failure, a recovery and a missing recorder.
+    captures = iter([{2}]*2 + [{1}]*14 + [set()])
+    renders = iter([set()]*11 + [{2}]*3)
+
+    def active(pointer, flow):
+        if flow == module["CAPTURE"]:
+            mic = next(captures)
+            if len(replies) == 14:
+                raise OSError
+            return mic, 1 if len(replies) < 13 else 2
+        return next(renders), 1
+
+    module.update(_active=active, _processes=processes, _call=released, created=int)
+    monkeypatch.setitem(sys.modules, "local_call_assistant.capture.windows_sessions",
+                        SimpleNamespace(Snapshots=module["Snapshots"], product=lambda *_: ""))
+    replies = []
+    modes = [b"idle"]*2 + [b"record"]*15
+    reads = [(b"?", b'{"owner":"1"}')] + [(b"P", mode) for mode in modes]
+    monkeypatch.setattr(session_watch, "_read", Mock(side_effect=[*reads, EOFError()]))
+    monkeypatch.setattr(session_watch, "_send", lambda pipe, tag, data: replies.append(
+        (tag, processes.call_count, ole.CoCreateInstance.call_count)))
+    session_watch._serve()
+    assert replies == ([(b"S", 1, 1), (b"S", 2, 1)] + [(b"S", 3, 1)]*10 +
+                       [(b"S", 4, 1), (b"?", 5, 1), (b"?", 5, 2), (b"S", 6, 3), (b"?", 6, 3)])
+    assert ole.CoInitializeEx.call_count == ole.CoUninitialize.call_count == released.call_count == 3
+
+
+@pytest.mark.parametrize("recording", [False, True])
+def test_unrelated_parent_is_never_opened(recording):
+    tree = {1: (0, "Mint.exe"), 2: (3, "Pear.exe"), 3: (0, "Bark.exe")}
+
+    def created(pid):
+        assert pid != 3
+        return pid
+
+    families = Families(1, created)
+    mic, _, _ = families.group(tree, {1, 2}, set(), recording=recording)
+    assert [families.programs[n] for n in mic] == ["pear.exe"]
+
+
+def test_inaccessible_parent_and_session_stay_separate_and_cannot_prove_ownership(monkeypatch):
+    from local_call_assistant.capture import session_watch
+    monkeypatch.setitem(session_watch.HELPERS, "bud.exe", "pear.exe")
+    tree = {1: (0, "Mint.exe"), 2: (1, "Mint.exe"), 3: (0, "Pear.exe"),
+            4: (3, "Bud.exe"), 5: (6, "Leaf.exe"), 6: (0, "Leaf.exe")}
+
+    def created(pid):
+        if pid in (2, 4, 6):
+            raise OSError
+        return pid
+
+    families = Families(1, created)
+    mic, playing, _ = families.group(tree, {1, 2, 4, 5}, {3, 4})
+    assert {families.programs[n] for n in mic} == {"mint.exe", "bud.exe", "leaf.exe"}
+    assert {families.programs[n] for n in playing} == {"pear.exe", "bud.exe"}
+    with pytest.raises(ValueError):
+        families.group(tree, {2, 4, 5}, set())
+    with pytest.raises(ValueError):
+        Families(2, created).group(tree, {2}, set())
+    with pytest.raises(ValueError):
+        families.group(tree, {1, 9}, set())

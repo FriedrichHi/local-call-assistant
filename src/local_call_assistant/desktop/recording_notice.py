@@ -133,6 +133,8 @@ def _display(user: ctypes.CDLL, parent: win.HWND, theme: notice_style.Style,
     @proc_type
     def receive(window: int, message: int, word: int, source: int) -> int:
         nonlocal selected
+        if message == notice_style.WM_DRAWITEM and source and 1 <= word <= len(buttons):
+            return theme.draw_button(source)
         if message in (notice_style.WM_CTLCOLORSTATIC, notice_style.WM_PAINT):
             return theme.paint(window, message, word)
         if message == 0x84:  # keep the native close button but never pass clicks through
@@ -141,9 +143,8 @@ def _display(user: ctypes.CDLL, parent: win.HWND, theme: notice_style.Style,
         if message == 0x21:  # WM_MOUSEACTIVATE
             return 3  # MA_NOACTIVATE
         if message == 0x111 and word >> 16 == 0 and source in buttons:  # BN_CLICKED
-            # For consent, only handle a button notification inside the
-            # dispatch of that button's click, never a stand-alone command.
-            if selected is None and (not start or source == click):
+            # Both windows require a notification inside that button's mouse dispatch.
+            if selected is None and source == click:
                 selected = buttons[source]
             return 0
         return user.CallWindowProcW(old, window, message, word, source)
@@ -160,6 +161,7 @@ def _display(user: ctypes.CDLL, parent: win.HWND, theme: notice_style.Style,
         user.ShowWindow(parent, 4)  # SW_SHOWNOACTIVATE
         msg = win.MSG()
         next_update = 0.0
+        previous = None
         while selected is None and user.IsWindow(parent):
             if time.monotonic() >= next_update:
                 text = "Save the paused recording?" if paused else "Stop and save the recording?"
@@ -173,7 +175,9 @@ def _display(user: ctypes.CDLL, parent: win.HWND, theme: notice_style.Style,
                     seconds = max(0, math.ceil(deadline - time.perf_counter()))
                     text = (f"Recording stops and is saved in {seconds} seconds."
                             if seconds else "Checking again…")
-                user.SetWindowTextW(win.HWND(label), text)
+                if text != previous:
+                    user.SetWindowTextW(win.HWND(label), text)
+                    previous = text
                 _send(sys.stdout.buffer, b"H", b".")
                 next_update = time.monotonic() + 0.25
             while user.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
@@ -185,18 +189,40 @@ def _display(user: ctypes.CDLL, parent: win.HWND, theme: notice_style.Style,
             for handle in buttons:
                 user.EnableWindow(win.HWND(handle), False)
             _send(sys.stdout.buffer, b"B", request["token"].encode("ascii") + b"|" + selected)
-            # Success closes the child. Only a failure comes back on this pipe.
-            _, reason = _read(sys.stdin.buffer, (b"E",))
-            user.SetWindowTextW(win.HWND(label), reason.decode("utf-8"))
-            while user.IsWindow(parent):
-                while user.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
-                    user.DispatchMessageW(ctypes.byref(msg))
-                time.sleep(0.05)
+            _wait_for_reply(user, parent, label)
         elif not start and selected:
             _send(sys.stdout.buffer, b"B", selected)
     finally:
         if user.IsWindow(parent):
             replace(parent, -4, ctypes.c_void_p(old))
+
+
+def _wait_for_reply(user: ctypes.CDLL, parent: win.HWND, label: int) -> None:
+    # Success closes the child. Only a failure comes back on this pipe.
+    ready = threading.Event()
+    error = None
+
+    def read_reply() -> None:
+        nonlocal error
+        try:
+            _, reason = _read(sys.stdin.buffer, (b"E",))
+            error = reason.decode("utf-8")
+        except (EOFError, OSError, ValueError):
+            return
+        finally:
+            ready.set()
+
+    threading.Thread(target=read_reply, daemon=True).start()
+    msg = win.MSG()
+    while user.IsWindow(parent):
+        if ready.is_set():
+            if not error:
+                return
+            user.SetWindowTextW(win.HWND(label), error)
+            ready.clear()
+        while user.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+            user.DispatchMessageW(ctypes.byref(msg))
+        time.sleep(0.02)
 
 
 if __name__ == "__main__":

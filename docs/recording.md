@@ -41,11 +41,15 @@ the microphone for 20 uninterrupted seconds before it can ask again. Two
 programs at once get one question. When idle the watcher checks every three
 seconds, so short uses or gaps can be missed. During a question or recording
 it checks every second. Without an active **Ask me** start choice it runs
-only during recording.
+only during recording. When no microphone session is active, the watcher
+skips all process checks. During an idle check with microphone use, it
+reads a fresh process list.
 
 ### Keyboard and screen reader
 
-Both small windows leave focus in the call. They are tool windows, so
+Both small windows leave focus in the call. Their buttons require a mouse
+click on the button itself. Use the page for keyboard controls or a screen
+reader. The small windows are tool windows, so
 Alt+Tab skips them. Open Call Assistant from the Start menu or its tray
 icon (Windows+B, then the arrow keys and Enter). The tray icon opens the
 page. It cannot give consent or stop a recording on its own.
@@ -86,11 +90,19 @@ manually when you can. A call can be missed, and a wrong guess can cut one short
 
 On Windows, while recording, a separate process checks every active microphone
 and output about once a second. Only active sessions count. The check sees
-program file names, process IDs and parent IDs. It checks start times along
-the relevant chains because Windows reuses IDs. A missing or newer parent
-ends the chain. An unreadable time cancels the check. It reads no sound,
-window titles or command lines. These observations stay in memory on this
-computer. The check is unavailable on other systems.
+program file names, process IDs and parent IDs. During recording it refreshes
+the process list when the set of active process IDs changes or after ten
+checks. Each check lists the devices and sessions again. A failed check
+restarts the device search and cancels any call countdown.
+
+Windows reuses process IDs, so the watcher checks start times along relevant
+chains. A missing, inaccessible or newer parent ends the chain. If Windows
+denies access to a session owner, the watcher treats it as a separate program
+by its own file name. That alone can never identify it as the recorder.
+Missing session owners, conflicting start times or a check that cannot see
+the recorder on the microphone give no evidence that a call ended. The
+watcher reads no sound, window titles or command lines. These observations
+stay in memory on this computer. The check is unavailable on other systems.
 
 The recorder skips itself, its launcher and its own Python children.
 A browser it opens still counts. Processes with the same program name and
@@ -187,9 +199,11 @@ These checks still need real Windows devices.
    This script runs the watcher alone and prints no program names.
 8. Try both windows at 100% and 150% on different monitors with a taskbar
    along the top or side. Check light and dark colors, long names and
-   readable buttons. Keep typing as each appears. With Narrator and the
-   keyboard, use the page for both choices. Check that the start question
-   leaves consent unanswered and starting on the page closes the prompt.
+   readable buttons. Check equal left and right margins at the start and
+   the dark title bar where supported. After a yes, check that the window
+   still repaints while it waits. Keep typing as each appears. With Narrator
+   and the keyboard, use the page for both choices. Check that the start
+   question leaves consent unanswered and starting on the page closes the prompt.
 
 ### Ending and saving
 
