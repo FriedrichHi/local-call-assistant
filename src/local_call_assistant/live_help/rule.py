@@ -256,15 +256,17 @@ _INVISIBLE = re.compile(r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200
 
 
 _LINE_BREAKS = re.compile(r"\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
-_TRAILING_SPACE = re.compile(r"[ \t\u00a0]+(?=\n|\Z)")
+# Start only once per run, including long padding inside an exported field.
+_TRAILING_SPACE = re.compile(r"(?<![ \t\u00a0])[ \t\u00a0]+(?=\n|\Z)")
 
 
 def clean(text: str) -> str:
     """One form for look-alike characters, line breaks, and no invisible characters."""
     text = _LINE_BREAKS.sub("\n", unicodedata.normalize("NFKC", text))
     text = _TRAILING_SPACE.sub("", text)  # "Password      " still ends on "Password"
-    if not text.isascii():  # no ASCII character is invisible, so only the rest is looked at
-        text = "".join(ch for ch in text if ch < "\x80" or unicodedata.category(ch) != "Cf")
+    if text.isascii():  # none of the invisible characters are ASCII
+        return text
+    text = "".join(ch for ch in text if ch < "\x80" or unicodedata.category(ch) != "Cf")
     return _INVISIBLE.sub("", text)
 
 
@@ -343,7 +345,7 @@ _CREDENTIAL_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keysto
                         ".age")
 _CREDENTIAL_WORDS = ("secret", "credential", "token", "password", "passwd", "passwort",
                      "kennwort", "apikey", "api_key", "api-key")
-TEXT_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc", ".org", ".csv",
+TEXT_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc", ".org", ".csv", ".tsv",
                            ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".json", ".yaml",
                            ".yml", ".toml", ".ini", ".cfg", ".html", ".css", ".scss",
                            ".php", ".go", ".rs", ".java", ".kt", ".rb", ".sh", ".ps1",
