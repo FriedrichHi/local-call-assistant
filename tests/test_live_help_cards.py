@@ -590,3 +590,20 @@ def test_new_yes_starts_a_new_window(service):
     s.set_live_help(JOB, "asked", "")
     s.live_help_ask(JOB, None, [])
     assert "Hallo" not in service.sent[0][1] and "Fotos" in service.sent[0][1]
+
+
+def test_without_the_claude_program_the_page_says_so_and_nothing_is_sent(
+        service, monkeypatch: pytest.MonkeyPatch) -> None:
+    from local_call_assistant.integrations import claude_cli
+
+    def missing(name: str) -> str:
+        raise claude_cli.ClaudeError("the claude command was not found on PATH")
+
+    monkeypatch.setattr(claude_cli, "resolve_executable", missing)
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    for ask in (lambda: s.live_help_ask(JOB, None, []), lambda: s.live_help_web(JOB, "heat pump")):
+        with pytest.raises(RequestError, match="claude command was not found") as error:
+            ask()
+        assert error.value.status == 502
+    assert service.sent == []

@@ -440,6 +440,7 @@
     byId("stored-only-settings").hidden = false; // the way to the switch, where there is one
     byId("app-notice").textContent = answer.notice;
     byId("app-notice").hidden = !answer.notice;
+    byId("settings-version").textContent = answer.version ? "Version " + answer.version + "." : "";
     byId("settings-closing").textContent = answer.ends_with_window
       ? "Closing the program's window ends the program once nothing is being recorded or written. Quit asks before it stops and saves a recording or interrupts other work."
       : "The program keeps running when this window is closed. Quit ends it.";

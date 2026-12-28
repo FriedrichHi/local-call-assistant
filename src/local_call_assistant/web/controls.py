@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from local_call_assistant import settings
+from local_call_assistant import settings, version
 from local_call_assistant.config import Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
 from local_call_assistant.desktop import first_start, shortcuts
@@ -109,7 +109,8 @@ class Controls:
     # ----- what is going on ----------------------------------------------------
     def state(self) -> dict[str, Any]:
         return {"desktop": self.desktop, "notice": self.notice, "busy": self.busy(),
-                "ends_with_window": self.ends_with_window, "started": self.started}
+                "ends_with_window": self.ends_with_window, "started": self.started,
+                "version": version.in_words()}
 
     def busy(self) -> str | None:
         if self.service.recorder_status()["state"] in RECORDING_STATES:

@@ -195,8 +195,7 @@ class Service:
         found, held = self._desk().passages_for_ask(generation, " ".join(l.text for l in lines),
                                                    ticked)
         settings = self.config.live_help
-        command = claude_cli.isolated_command(self.config.claude, cards.CARD_PROMPT,
-                                              settings.card_model)
+        command = self._claude(cards.CARD_PROMPT)
         send = self._guarded(job_id, revision, command, settings.card_timeout_seconds, generation)
         return self._card(job_id, revision, lambda: cards.ask_card(
             lines, found, self._name_finder(), send, held), generation)
@@ -235,10 +234,17 @@ class Service:
                     self._web_confirm = (token, job_id, revision, normalized)
                     return {"private": flagged, "confirm": token}
         settings = self.config.live_help
-        command = claude_cli.isolated_command(self.config.claude, cards.WEB_PROMPT,
-                                              settings.card_model, tool=WEB_TOOL)
+        command = self._claude(cards.WEB_PROMPT, WEB_TOOL)
         send = self._guarded(job_id, revision, command, settings.web_timeout_seconds)
         return self._card(job_id, revision, lambda: cards.web_card(normalized, send))
+
+    def _claude(self, prompt: str, tool: str | None = None) -> list[str]:
+        """How Claude is called for a card. Without the program, the page says so."""
+        try:
+            return claude_cli.isolated_command(self.config.claude, prompt,
+                                               self.config.live_help.card_model, tool=tool)
+        except claude_cli.ClaudeError as error:
+            raise RequestError(f"no card, nothing was sent: {error}", 502) from None
 
     def _guarded(self, job_id: str, revision: str, command: list[str],
                  timeout: float, generation: int | None = None) -> Callable[[str], str]:

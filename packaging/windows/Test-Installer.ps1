@@ -239,6 +239,9 @@ Invoke-Checked (Join-Path $Program 'uv\uv.exe') @('pip', 'install', '--python', 
     '--require-hashes', '--only-binary', ':all:', '-r', (Join-Path $Program 'requirements.txt'))
 Invoke-Checked $Python @('-B', '-c', 'import faster_whisper, av, ctranslate2; print("faster-whisper", faster_whisper.__version__, "imports")')
 Assert-DataUntouched 'after the speech parts were downloaded'
+# What takes the names out before Ask, Web and a summary comes with the speech parts. Its
+# model is not downloaded here.
+Invoke-Checked $Python @('-B', '-c', 'import numpy, onnxruntime, huggingface_hub; from tokenizers import Tokenizer; from local_call_assistant.privacy import names; print("the parts of the name filter import, onnxruntime", onnxruntime.__version__)')
 # The program makes its folders the first time it is used. From here on nothing may
 # change in the folder with recordings and settings.
 Invoke-Checked $Python @('-B', '-m', 'local_call_assistant', 'status')

@@ -200,3 +200,31 @@ def test_command_list_from_toml(tmp_path: Path) -> None:
         '[claude]\nenabled = true\ncommand = ["claude"]\nmodel = "sonnet"\n', encoding="utf-8")
     config = load_config(tmp_path)
     assert config.claude.command == ("claude",) and config.claude.model == "sonnet"
+
+
+def test_claude_never_opens_a_window_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The installed program has no console; Windows would open one over the call."""
+    seen: dict[str, object] = {}
+
+    def run(command: list[str], **options: object) -> object:
+        seen.update(options)
+        raise OSError
+
+    monkeypatch.setattr(claude_cli, "NO_WINDOW", 0x08000000)
+    monkeypatch.setattr(claude_cli.subprocess, "run", run)
+    with pytest.raises(ClaudeError):
+        claude_cli.run(["claude"], "text", 1.0)
+    assert seen["creationflags"] == 0x08000000
+
+
+def test_npm_on_windows_is_followed_to_the_program_it_starts(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launcher = tmp_path / "claude.cmd"
+    launcher.write_text("")
+    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: str(launcher))
+    with pytest.raises(ClaudeError, match="launcher"):
+        claude_cli.resolve_executable("claude")
+    native = tmp_path / claude_cli.NPM_NATIVE_EXECUTABLE
+    native.parent.mkdir(parents=True)
+    native.write_text("")
+    assert claude_cli.resolve_executable("claude") == str(native)

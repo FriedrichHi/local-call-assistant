@@ -2,8 +2,12 @@
 
 There are no releases yet.
 
-## Unreleased
+## Unreleased (0.2.0, now as beta 1)
 
+- Settings shows the version. The installer calls this one 0.2.0b1, and an older installer
+  does not replace it: to go back, remove it first. Recordings, transcripts and settings stay;
+  the speech parts are downloaded again.
+- On Windows no empty window opens any more when Ask or Web calls Claude.
 - Recording consent now follows the approved destinations. Check settings and confirm
   again for old recordings waiting to send. Summaries require a tick or `--summary`.
   Remote transcription from the command line requires `--send-audio-to HOST`.

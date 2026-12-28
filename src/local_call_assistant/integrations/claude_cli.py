@@ -61,6 +61,9 @@ ENV_ALLOWLIST = frozenset({
 })
 ENV_ALLOWED_PREFIXES = ("LC_",)
 BATCH_SUFFIXES = (".cmd", ".bat")
+# The installed program has no console, so Windows would open one for Claude at each
+# question, over the call.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NPM_NATIVE_EXECUTABLE = Path("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
 
 
@@ -132,7 +135,8 @@ def run(command: list[str], message: str, timeout_seconds: float) -> str:
             completed = subprocess.run(
                 command, stdin=stdin_file, capture_output=True,
                 text=True, encoding="utf-8", errors="replace", cwd=empty_directory,
-                env=child_environment(), timeout=timeout_seconds, check=False)
+                env=child_environment(), timeout=timeout_seconds, check=False,
+                creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
             raise ClaudeError("claude did not finish within the timeout") from None
         except OSError:
