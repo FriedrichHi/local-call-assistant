@@ -157,6 +157,9 @@ class Source:
             yield BODY
 
 
+REAL_HOLD = files.hold  # the fixture below puts a plain open() in its place
+
+
 @pytest.fixture
 def manager(tmp_path, monkeypatch):
     service = Mock(recorder=None, live_help=None)
@@ -682,7 +685,7 @@ def test_windows_handle_and_zone(manager):
     path = files.download(manager._directory(), [BODY], OFFER, threading.Event(), [0])
     with open(str(path) + ":Zone.Identifier", "rb") as zone:
         assert b"ZoneId=3" in zone.read()
-    with files.hold(path) as locked:
+    with REAL_HOLD(path) as locked:
         with pytest.raises(OSError):
             path.write_bytes(b"tamper")
         with pytest.raises(OSError):
