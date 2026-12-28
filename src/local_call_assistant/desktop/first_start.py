@@ -701,7 +701,10 @@ class FirstStart:
                 child = subprocess.Popen(
                     command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                    env={**os.environ, **more}, creationflags=NO_WINDOW)
+                    env={**os.environ, **more}, creationflags=NO_WINDOW,
+                    # A group of its own where there are groups: stop() ends it by its
+                    # group, with everything it started (kill_tree).
+                    start_new_session=os.name != "nt")
             except OSError as error:
                 return -1, [f"{type(error).__name__}: {Path(command[0]).name} could not be started"]
             self._child = child
