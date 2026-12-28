@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from test_first_start import Bench, bench  # noqa: F401
@@ -489,6 +490,17 @@ def test_only_what_was_asked_for_is_written(page: Page, monkeypatch: pytest.Monk
     assert page.json("POST", "/api/app/settings", {"values": {"language": "de"}}) == {"restart": "now"}
     saved = load_config(page.root)
     assert saved.claude.enabled and saved.transcription.language == "de" and made.outcome == RESTART
+
+
+def test_settings_report_when_the_running_program_needs_a_restart(tmp_path: Path) -> None:
+    service = Mock(config=load_config(tmp_path))
+    controls = Controls(Mock(), service, Mock())
+    assert controls.settings()["needs_restart"] is False
+    # A file-only choice can require a restart even when both switches still match.
+    config_path(tmp_path).write_text('[live_help]\nrule_file = "other.toml"\n', encoding="utf-8")
+    assert controls.settings()["needs_restart"] is True
+    service.config = load_config(tmp_path)
+    assert controls.settings()["needs_restart"] is False
 
 
 def test_saving_starts_again_when_the_file_says_more_than_the_program_knows(

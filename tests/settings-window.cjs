@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/controls.js"), "utf8");
+const html = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/page.html"), "utf8");
 
 const FILE = {
   values: { transcription: true, model: "small", language: "", device: "auto", live: false,
@@ -17,12 +18,16 @@ const FILE = {
   only_in_file: [], file: "config.toml", from_setup: {},
 };
 
-async function openWindow(change = {}) {
+async function openWindow(change = {}, desktop = false) {
   const file = { ...structuredClone(FILE), ...change };
+  const app = { started: "a", notice: "", desktop };
+  const replies = [];
+  const requests = [];
+  const confirmation = { accept: true, inert: null };
   const sent = [];
   const made = (tag = "div") => ({
     tagName: tag, type: "", value: "", checked: false, textContent: "", dataset: {}, options: [],
-    handlers: {}, children: [], classList: { toggle() {} }, setAttribute() {}, focus() {},
+    handlers: {}, children: [], inert: false, classList: { toggle() {} }, setAttribute() {}, focus() {},
     addEventListener(event, handler) { (this.handlers[event] = this.handlers[event] || []).push(handler); },
     fire(event) { for (const handler of this.handlers[event] || []) handler({ preventDefault() {} }); },
     replaceChildren(...children) { this.children = children; if (tag === "SELECT") this.options = children; },
@@ -50,16 +55,20 @@ async function openWindow(change = {}) {
       body: { matches: () => false } },
     window: { addEventListener(event, handler) { windowHandlers[event] = handler; } },
     Option: function Option(text, value) { return { text, value, dataset: {} }; },
-    setTimeout, confirm: () => true, alert: assert.fail,
+    setTimeout: queueMicrotask, alert: assert.fail,
+    location: { reload() { app.reloaded = true; } },
+    confirm() { confirmation.inert = find("settings-form").inert; return confirmation.accept; },
     fetch: async (address, options) => {
       if (address === "/api/app/settings" && options.method === "POST") {
-        const { values } = JSON.parse(options.body);
+        const { values, anyway } = JSON.parse(options.body);
+        requests.push({ inert: find("settings-form").inert, anyway });
         sent.push(values);
         if (slow.until) await slow.until;
-        Object.assign(file.values, values);
-        return { status: 200, json: async () => ({ restart: "by hand" }) };
+        const { status, answer } = replies.shift() || { status: 200, answer: { restart: "by hand" } };
+        if (status === 200) Object.assign(file.values, values);
+        return { status, json: async () => answer };
       }
-      return { status: 200, json: async () => structuredClone(address === "/api/app" ? { started: "a", notice: "" } : file) };
+      return { status: 200, json: async () => structuredClone(address === "/api/app" ? app : file) };
     },
   });
   vm.runInContext(source, context);
@@ -67,7 +76,7 @@ async function openWindow(change = {}) {
   find("app-settings").fire("click");
   await settle();
   return {
-    find, file, sent, slow,
+    find, file, sent, slow, app, replies, requests, confirmation, settle,
     turn(name, on) { find("set-" + name).checked = on; find("set-" + name).fire("change"); },
     async save() { find("settings-form").fire("submit"); await settle(); },
     async comeBack() { windowHandlers.focus(); await settle(); },
@@ -113,6 +122,76 @@ test("a switch turned back while Save is on its way is not lost", async () => {
   assert.equal(page.find("set-live_help").checked, false);
   await page.save();
   assert.deepEqual(page.sent, [{ live_help: true }, { live_help: false }]);
+});
+
+test("Save locks the form before sending and through an automatic restart", async () => {
+  const page = await openWindow({}, true);
+  let answer;
+  page.slow.until = new Promise((resolve) => { answer = resolve; });
+  page.replies.push({ status: 200, answer: { restart: "now" } });
+  page.turn("live", true);
+  await page.save();
+  assert.equal(page.find("settings-form").inert, true);
+  page.app.started = "b";
+  answer();
+  await page.settle();
+  assert.equal(page.app.reloaded, true);
+  assert.equal(page.find("settings-form").inert, true);
+  assert.match(page.find("settings-message").textContent, /starts again/);
+  assert.match(html, /<\/form>\s*<div class="stay">\s*<p id="settings-message"[^>]*role="status"/);
+  assert.match(html, /id="settings-save"[^>]*form="settings-form"/);
+});
+
+test("Save unlocks the form after refusal, error, manual restart, no restart or timeout", async () => {
+  for (const [status, answer, message] of [
+    [409, { reason: "recording", error: "Recording" }, /Recording/],
+    [500, { error: "Failed" }, /Failed/],
+    [200, { restart: "by hand" }, /Stop the program/],
+    [200, { restart: null }, /^$/],
+    [200, { restart: "now" }, /did not come back/],
+  ]) {
+    const page = await openWindow();
+    page.replies.push({ status, answer });
+    await page.save();
+    assert.equal(page.requests[0].inert, true);
+    assert.equal(page.find("settings-form").inert, false);
+    assert.equal(page.find("settings-save").disabled, false);
+    assert.equal(page.find("settings-cancel").disabled, false);
+    assert.equal(page.find("settings").open, answer.restart !== null);
+    assert.match(page.find("settings-message").textContent, message);
+  }
+});
+
+test("Save anyway releases the form for confirmation and locks it for the second request", async () => {
+  for (const accept of [true, false]) {
+    const page = await openWindow();
+    page.confirmation.accept = accept;
+    page.replies.push({ status: 409, answer: { reason: "working", error: "Busy" } });
+    await page.save();
+    assert.equal(page.confirmation.inert, false);
+    const expected = [{ inert: true, anyway: false }];
+    if (accept) expected.push({ inert: true, anyway: true });
+    assert.deepEqual(page.requests, expected);
+    assert.equal(page.find("settings-form").inert, false);
+  }
+});
+
+test("the restart notice follows the file and how the program was started", async () => {
+  for (const desktop of [true, false]) {
+    const page = await openWindow({ needs_restart: true }, desktop);
+    const line = page.find("settings-restart");
+    assert.equal(line.textContent, "The settings file was changed while the program was running. "
+      + (desktop ? "Save starts the program again with it." : "Stop the program and start it again to use it."));
+    page.file.needs_restart = false;
+    await page.comeBack();
+    assert.equal(line.textContent, "");
+  }
+  assert.match(html, /id="settings-restart"[^>]*role="status"/);
+});
+
+test("the live help warning names the IDs sent to Plane for tickets and comments", () => {
+  const warning = html.split('data-setting="live_help"')[1].split("</section>")[0];
+  assert.match(warning, /Plane[^.]*workspace, project, and ticket IDs[^.]*tickets and comments/);
 });
 
 test("an unsaved choice stays when the file is read again, and the default leads back", async () => {

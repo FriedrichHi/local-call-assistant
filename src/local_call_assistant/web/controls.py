@@ -173,6 +173,7 @@ class Controls:
     def settings(self) -> dict[str, Any]:
         now = self._settings_now()
         return {**settings.describe(now), "shortcuts": shortcuts.state(),
+                "needs_restart": self._runs_on_older(now),
                 "setup": self.setup is not None, "ends_with_window": self.ends_with_window,
                 "from_setup": self.setup.chosen() if self.setup is not None else {},
                 "where": {"recordings": str(now.runtime_root),

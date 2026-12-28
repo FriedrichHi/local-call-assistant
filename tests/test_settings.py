@@ -177,7 +177,7 @@ def test_settings_say_what_live_help_still_needs_without_naming_a_client(tmp_pat
     assert settings.describe(load_config(tmp_path))["live_help_file"]["state"] == "ready"
     (tmp_path / "config.toml").write_text('[live_help]\nrule_file = "a\\u0000b"\n', encoding="utf-8")
     odd = load_config(tmp_path)  # no path at all: Settings opens and saves all the same
-    assert settings.describe(odd)["live_help_file"]["state"] != "ready"
+    assert settings.describe(odd)["live_help_file"]["state"] == "unusable"
     assert settings.changes_from({"language": "de"}, odd)
     elsewhere = tmp_path / "Nordwind rules.toml"
     rule.rename(elsewhere)

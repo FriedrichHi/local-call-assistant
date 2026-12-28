@@ -140,7 +140,15 @@ def live_help_file(config: Config) -> dict[str, Any]:
         load_rule(path, config.obsidian.inbox)
         state = READY
     except RuleError:
-        state = MISSING if not os.path.lexists(path) else UNUSABLE
+        # lexists also returns False for impossible paths, such as an embedded null.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            state = MISSING
+        except (OSError, ValueError):
+            state = UNUSABLE
+        else:
+            state = UNUSABLE
     except OSError:  # the notes folder it is checked against cannot be reached
         state = UNUSABLE
     return {"state": state, "usual_place": path == config.runtime_root / LIVE_HELP_RULE_FILE}

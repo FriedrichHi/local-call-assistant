@@ -74,6 +74,7 @@
   // ----- settings -------------------------------------------------------------------
 
   let known = null;
+  let desktop = false;
   let saving = false; // the file is not read again meanwhile: it could still be the old one
   let asked = 0; // counts the questions for the settings file; a save makes older answers void
   const claudeNote = byId("set-summaries-note").textContent; // the text of the page itself
@@ -247,6 +248,10 @@
   /** What the settings file says about where things go. It can change in an editor
    *  while this window is open, so this is set anew each time, never only once. */
   function notes(data) {
+    const restart = desktop ? "Save starts the program again with it."
+      : "Stop the program and start it again to use it.";
+    write("settings-restart", data.needs_restart
+      ? "The settings file was changed while the program was running. " + restart : "");
     byId("set-transcription-where").textContent = data.transcription_elsewhere
       ? "Transcripts are written on your other computer, as the settings file says under [homeserver]: the sound of a recording is sent there. It uses the model and the language chosen here, and its processor."
       : "On this computer, unless you set up a second one.";
@@ -350,20 +355,30 @@
     return true;
   }
 
-  async function save(anyway = false) {
+  function lockSettings(locked) {
+    byId("settings-form").inert = locked;
+    byId("settings-save").disabled = locked;
+    byId("settings-cancel").disabled = locked;
+  }
+
+  async function save() {
+    if (saving) return;
     say("");
-    const button = byId("settings-save");
-    button.disabled = true;
+    lockSettings(true); // a choice made after sending would be lost on restart
+    let reloading = false;
     saving = true;
     asked += 1; // an answer still on its way shows the file from before
     try {
       if (!await saveIcons()) return;
       const before = (await ask("/api/app")).answer.started;
       const sent = chosenValues();
-      const { status, answer } = await ask("/api/app/settings", { values: sent, anyway });
+      const send = (anyway) => ask("/api/app/settings", { values: sent, anyway });
+      let { status, answer } = await send(false);
       if (status === 409 && answer.reason === "working") {
-        if (confirm(answer.error + "\n\nSave anyway?")) { button.disabled = false; await save(true); }
-        return;
+        lockSettings(false);
+        if (!confirm(answer.error + "\n\nSave anyway?")) return;
+        lockSettings(true);
+        ({ status, answer } = await send(true));
       }
       if (status !== 200) { say(answer.error || "That did not work.", true); return; }
       // What was saved waits no longer. What was changed while the answer came still does.
@@ -373,12 +388,11 @@
       for (const name of Object.keys(sent)) if (!differs(name)) touched.delete(name);
       marks();
       if (answer.restart === "now") {
-        byId("settings-form").inert = true; // a choice made now would be lost with this page
         say("Saved. One moment, the program starts again with the new settings.");
         if (await backAgain(before)) {
           location.reload(); // the page connects to the program that runs now
+          reloading = true;
         } else {
-          byId("settings-form").inert = false;
           say("Saved, but the program did not come back. Close this window and start Call Assistant again.", true);
         }
         return;
@@ -390,8 +404,10 @@
       if (byId("settings").dataset.unsaved === "1") { say("Saved. What you changed meanwhile is not saved yet."); return; }
       byId("settings").close();
     } finally {
-      saving = false;
-      button.disabled = false;
+      if (!reloading) {
+        saving = false;
+        lockSettings(false);
+      }
     }
   }
 
@@ -418,6 +434,7 @@
   async function start() {
     const { status, answer } = await ask("/api/app");
     if (status !== 200) return; // another device, or a version of the program without this
+    desktop = answer.desktop;
     byId("app-settings").hidden = false;
     byId("app-quit").hidden = false;
     byId("stored-only-settings").hidden = false; // the way to the switch, where there is one
