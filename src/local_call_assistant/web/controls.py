@@ -200,7 +200,9 @@ class Controls:
     def start_download(self) -> dict[str, Any]:
         with self._lock:
             self._before_call()
-            return self.download.start()
+            reserved = self.download.reserve()
+        # Outside the lock: a slow disk must not hold up a recording.
+        return self.download.launch() if reserved else self.download.state()
 
     def check(self, action: str) -> dict[str, Any]:
         with self._lock:

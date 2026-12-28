@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -383,3 +384,70 @@ def test_a_cloud_folder_is_named_as_one_and_does_not_count_as_broken(controls, t
     monkeypatch.setattr(checks.reader, "_open_root", lambda source: pytest.fail("contacted the cloud"))
     lines, ready = checks._sources(controls.service.config)
     assert ready and any("Source 1, folder in cloud storage" in line for line in lines)
+
+
+def test_a_link_is_never_followed_by_the_check(controls, tmp_path, monkeypatch, finder):
+    (tmp_path / "far").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "far", target_is_directory=True)
+    (tmp_path / "live-help.toml").write_text(
+        f"[[sources]]\nid = \"wiki\"\nclient = \"mine\"\nkind = \"folder\"\npath = '{(tmp_path / 'link' / 'notes').as_posix()}'\n")
+    monkeypatch.setattr(checks.reader, "_open_root", lambda source: pytest.fail("looked behind a link"))
+    seen = []
+    look = Path.lstat
+    monkeypatch.setattr(Path, "lstat", lambda path: seen.append(path.name) or look(path))
+    lines, ready = checks._sources(controls.service.config)
+    assert not ready and any("Source 1, folder, cannot read it" in line for line in lines)
+    assert "link" in seen and "notes" not in seen
+
+
+@pytest.fixture
+def slow_disk(monkeypatch):
+    """The look at the disk before a download, held up until told."""
+    entered, go = threading.Event(), threading.Event()
+    look = download.shutil.disk_usage
+
+    def slow(path):
+        entered.set()
+        go.wait(5)
+        return look(path)
+
+    monkeypatch.setattr(download.shutil, "disk_usage", slow)
+    return entered, go
+
+
+def test_a_slow_start_of_a_download_holds_up_neither_quit_nor_a_recording(controls, slow_disk):
+    entered, go = slow_disk
+    recorded, refused = threading.Event(), threading.Event()
+    controls.download.command = [sys.executable, "-c", "import time; time.sleep(15)"]
+    threading.Thread(target=controls.start_download, daemon=True).start()
+    assert entered.wait(2)
+
+    def leave():
+        with pytest.raises(Busy):
+            controls.quit(False)
+        refused.set()
+
+    threading.Thread(target=leave, daemon=True).start()
+    assert refused.wait(1)
+    threading.Thread(target=lambda: (controls.service.start_recording(), recorded.set()), daemon=True).start()
+    assert recorded.wait(1)
+    with pytest.raises(RequestError):
+        controls.start_download()  # still one at a time
+    go.set()
+    _wait(controls.download, lambda s: controls.download._child is not None)
+    controls.download.cancel()
+
+
+@pytest.mark.parametrize("how", ["cancel", "quit"])
+def test_a_download_stopped_while_it_starts_never_runs(controls, slow_disk, how):
+    entered, go = slow_disk
+    controls.download.command = [sys.executable, "-c", "import time; time.sleep(15)"]
+    threading.Thread(target=controls.start_download, daemon=True).start()
+    assert entered.wait(2)
+    if how == "quit":
+        controls.quit(True)
+    else:
+        controls.download.cancel(controls.download.state()["run"])
+    go.set()
+    state = _wait(controls.download, lambda s: not s["running"])
+    assert controls.download._child is None and "cancelled" in state["message"]

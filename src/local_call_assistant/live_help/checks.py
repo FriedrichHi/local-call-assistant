@@ -21,8 +21,8 @@ SENTENCE = "Mr. Okonkwo will call you back on Thursday."
 def _local(path: Path) -> bool:
     """False on a network or in cloud storage: looking there could contact it.
 
-    Ancestors are inspected in order before a child is touched. A link is no reason to
-    stop here; the reader refuses it.
+    Ancestors are inspected in order before a child is touched. A link can lead anywhere,
+    so it raises Unsafe before anything behind it is looked at; the reader refuses it too.
     """
     if str(path).startswith(("//", "\\")):
         return False
@@ -35,7 +35,9 @@ def _local(path: Path) -> bool:
             return False
         for part in (*reversed(path.parents), path):
             info = part.lstat()
-            if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and not reader.is_link(info):
+            if reader.is_link(info):
+                raise reader.Unsafe(part)
+            if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                 return False
     return True
 
@@ -53,11 +55,22 @@ def _readable(source: rule.Source) -> bool:
         return False
 
 
-def _nearby(source: rule.Source) -> bool:
+def _folder(source: rule.Source) -> tuple[str, bool]:
+    """What to say about a folder, and whether it counts as ready."""
+    path = Path(source.path)
     try:
-        return _local(Path(source.path))
-    except OSError:
-        return True  # not there, which the reader then says
+        near = _local(path)  # first, because it does not touch a network path at all
+        for part in (*reversed(path.absolute().parents), path) if near else ():
+            if reader.is_link(part.lstat()):
+                raise reader.Unsafe(part)
+    except (OSError, ValueError, reader.Unsafe):  # when in doubt it is not opened
+        return "folder, cannot read it. Check the location and access.", False
+    if not near:
+        return ("folder in cloud storage or on a network, not opened, because that could "
+                "contact it. Packing a call reads it."), True
+    if _readable(source):
+        return "folder, readable.", True
+    return "folder, cannot read it. Check the location and access.", False
 
 
 def _mistake(error: rule.RuleError) -> str:
@@ -92,7 +105,7 @@ def _sources(config: Config) -> tuple[list[str], bool]:
         return ["live-help.toml is missing. Create it for Web and packages."], False
     except rule.RuleError as error:
         return ["live-help.toml " + _mistake(error)], False
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, ValueError, RuntimeError, reader.Unsafe):
         return ["Could not check live-help.toml. Check the file and notes folder."], False
     lines = ["live-help.toml is valid."]
     ready = True
@@ -103,14 +116,9 @@ def _sources(config: Config) -> tuple[list[str], bool]:
             if source.project.casefold() in parsed.never_trackers:
                 lines.append(f"Source {index}, {detail} This project is always held back.")
                 continue
-        elif not _nearby(source):
-            detail = ("folder in cloud storage or on a network, not opened, because that could "
-                      "contact it. Packing a call reads it.")
-        elif _readable(source):
-            detail = "folder, readable."
         else:
-            detail = "folder, cannot read it. Check the location and access."
-            ready = False
+            detail, readable = _folder(source)
+            ready = ready and readable
         lines.append(f"Source {index}, {detail}")
         allowed += rule.may_send(parsed, source)
     lines.append(f"Passages from {allowed} of {len(parsed.sources)} sources may go to Claude.")
