@@ -71,6 +71,7 @@ def prepare(context: StageContext, names: Callable[[], NameFinder] = local_names
     atomic_write_text(sent_path(root, job_id), outgoing.text + "\n")
     atomic_write_text(root / ANALYSIS_DIR / f"{job_id}.replaced.json",
                       json.dumps(outgoing.replacements.originals, indent=2, ensure_ascii=False) + "\n")
+    _require_summary(context)
     return outgoing
 
 

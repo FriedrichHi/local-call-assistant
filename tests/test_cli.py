@@ -72,11 +72,11 @@ def test_a_confirmed_summary_says_how_to_read_the_text_first(
     (root / "config.toml").write_text("[claude]\nenabled = true\n", encoding="utf-8")
     home = ["--home", str(root)]
     if confirmed_with == "ingest":
-        assert main([*home, "ingest", "--everyone-agreed", "--min-age", "0", str(source)]) == 0
+        assert main([*home, "ingest", "--everyone-agreed", "--summary", "--min-age", "0", str(source)]) == 0
     else:
         assert main([*home, "ingest", "--min-age", "0", str(source)]) == 0
         job = capsys.readouterr().out.split()[-1]
-        assert main([*home, "consent", job, "--everyone-agreed"]) == 0
+        assert main([*home, "consent", job, "--everyone-agreed", "--summary"]) == 0
     out = capsys.readouterr().out
     assert "right after the transcription" in out and "can be missed" in out
     [hint] = [shlex.split(line) for line in out.splitlines() if line.strip().startswith("lca ")]

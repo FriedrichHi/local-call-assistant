@@ -1,5 +1,9 @@
 # Summaries, and the filter before them
 
+**The text is not anonymous.** In 220 fresh invented everyday calls the filter missed 103 of 334
+surnames and contact details, among them 43 of 139 surnames
+([measured](privacy-bench.md) on 27 December 2026). A real call can be better or worse.
+
 A summary is written by Claude (or a Hermes server), so for that the text of the
 conversation has to leave your computer. Before it does, names are shortened and
 contact details are taken out, on your computer, as far as the filter finds them; it
@@ -67,13 +71,13 @@ lca process <job>           # this sends it
 
 The program adds one line with the recording's random ID above the text.
 
-The page has no such preview: untick the summary there, use `lca preview`, and then let it be
+The page has no such preview: leave the summary unticked there, use `lca preview`, and then let it be
 written from the recording's own page.
 
 ## Per recording
 
 Once it is switched on, the page asks with every recording whether Claude may write a
-summary. The box is ticked; untick it to keep a conversation to yourself. Later, the
+summary. The box starts empty. Tick it or add `--summary` only after everyone agrees. Later, the
 recording's own page has a button to remove the summary or to have one made, and
 "What Claude was given" shows the exact text that was sent.
 
@@ -94,14 +98,10 @@ stays as it is. Withdrawing consent and deleting remove the same files.
 
 **The text is not anonymous.** It is much less personal, but someone who knows the
 people could still recognise them from what is said. Do not send a conversation that
-must not be read by others; untick the box for it.
+must not be read by others; leave the box empty.
 
-- **It misses things.** On 2026-12-23, invented conversations that were made difficult on
-  purpose and not used to write the rules were run through it: 58 of 196 surnames and
-  contact details got through in part or whole (29.6 percent), among them 22 of 56
-  surnames, 16 of 44 phone numbers and 14 of 48 email addresses. The conversations and
-  the script are in [pull request 11](https://github.com/FriedrichHi/local-call-assistant/pull/11). They cannot say
-  how often a real call leaks, but do not expect a clean text.
+- [The measurement](privacy-bench.md) covers the three sets and known gaps. Check
+  names that stand alone, especially when speech recognition changes the spelling.
 - **An earlier, easier check** on 2026-12-12 used made-up sentences and
   conversations in German, English and Portuguese: each time a new text was tried for
   the first time, 9 of 164 surnames and contact details got through, about one in
@@ -109,7 +109,7 @@ must not be read by others; untick the box for it.
   "the Hendersons". Expect worse in real calls, above all where the speech recognition
   wrote a name in a strange way. Look at `lca preview` or "What Claude was given" for
   your first recordings.
-- **First names stay**, and so do companies, places, job titles, dates and amounts. A
+- **First names can stay**, and so do companies, places, job titles, dates and amounts. A
   company named after a person ("Zimmermann GmbH") often keeps its name. A year or
   another short number soon after "call me" or "number" may be taken for a phone number.
 - For names that put the family name first, such as many East Asian ones, the first

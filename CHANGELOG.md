@@ -1,9 +1,27 @@
 # Changelog
 
-There are no releases yet; everything here is on the `main` branch as version 0.1.0.
+There are no releases yet.
 
 ## Unreleased
 
+- Recording consent now follows the approved destinations. Check settings and confirm
+  again for old recordings waiting to send. Summaries require a tick or `--summary`.
+  Remote transcription from the command line requires `--send-audio-to HOST`.
+- **Live help during a call** (Windows, experimental, off by default). A rough live text while it
+  records; a search in the notes and tickets you packed for this call; and, with everyone's yes for
+  that call, **Ask** for a short answer by Claude and **Web** for a web search. Nothing starts by
+  itself, other clients' pages, passwords, health, finances and the journal are never read, and
+  everything ends with the call.
+- **The filter before a summary misses less, and still a lot.** In 220 fresh invented calls 103 of
+  334 surnames and contact details got through; before this change it was 124. It catches more
+  addresses, phone numbers and emails, and as many surnames as before (43 of 139 get through). It
+  also takes out more first names and ordinary words that could have stayed.
+  [The numbers](docs/privacy-bench.md).
+- **Usage data to Microsoft is switched off.** ONNX Runtime, a library used for every transcription,
+  sends it by default. What earlier versions sent was not measured. To update, run `git pull`, then
+  `pip install` as in the introduction, and restart the page: the program now needs version 1.31 of that library, the first that can be switched off on Windows.
+- The environment variables that switch off Claude's own usage data, such as `DISABLE_TELEMETRY`,
+  are passed on when this program calls Claude.
 - `lca process` says what to do when transcription is switched off. Before, the recording stayed
   "skipped" without a word.
 - The page, the command line and the sentences to read out no longer promise that all surnames and

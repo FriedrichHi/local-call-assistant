@@ -293,6 +293,8 @@ def test_consent_on_the_command_line_says_what_happens(
     assert _consent(spool, recorded.job_id).summary is False
     _enable_claude(spool)
     _, out, _ = lca("consent", recorded.job_id, "--everyone-agreed")
+    assert not _consent(spool, recorded.job_id).summary
+    _, out, _ = lca("consent", recorded.job_id, "--everyone-agreed", "--summary")
     assert "Claude gets the text right after" in out
     assert _consent(spool, recorded.job_id).summary is True
     _, out, _ = lca("consent", recorded.job_id, "--everyone-agreed", "--no-summary")

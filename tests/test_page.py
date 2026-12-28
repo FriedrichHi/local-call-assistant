@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from conftest import FakeTranscriber
 from local_call_assistant.capture import Device
 from local_call_assistant.cli import build_pipeline, main
 from local_call_assistant.config import ClaudeConfig, Config, TranscriptionConfig, load_config
+from local_call_assistant.consent import ConsentState, confirmed_now
 from local_call_assistant.models import Manifest, StageStatus
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool
@@ -147,7 +149,7 @@ def _example(route) -> str:
 
 
 def test_the_route_table_is_what_the_tests_below_walk_through() -> None:
-    assert len(ROUTES) == 24
+    assert len(ROUTES) == 36
     assert {_example(r) for r in ROUTES if r.public} == {
         "/sign-in", "/api/sign-in", "/static/sign-in.js", "/static/page.css", "/static/icon.svg"}
 
@@ -179,10 +181,24 @@ def test_the_microphone_cannot_be_controlled_from_another_device(page: Page) -> 
                               cookie="", host=host, origin=PUBLIC)
     cookie = headers["set-cookie"].split(";")[0]
     recorder_routes = [r for r in ROUTES if "/api/recorder" in r.pattern.pattern]
-    assert len(recorder_routes) == 7
+    assert len(recorder_routes) == 8
     for route in recorder_routes:
         assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
                          cookie=cookie)[0] == 403
+def test_live_help_answers_only_on_the_computer_itself(page: Page) -> None:
+    host = PUBLIC.removeprefix("https://")
+    _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
+                              cookie="", host=host, origin=PUBLIC)
+    cookie = headers["set-cookie"].split(";")[0]
+    routes = [r for r in ROUTES if "/api/live-help" in r.pattern.pattern]
+    assert len(routes) == 11 and all(r.local for r in routes)
+    for route in routes:
+        assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
+                         cookie=cookie)[0] == 403
+        status, _, body = page.call(route.method, _example(route))
+        assert status == 404 and b"live help is switched off" in body
+
+
 @pytest.mark.parametrize("value", ["?1", "", "?0"])
 def test_nothing_is_served_to_the_public_internet(page: Page, value: str) -> None:
     for route in ROUTES:
@@ -197,6 +213,16 @@ def test_unknown_paths_do_not_reveal_themselves_without_a_session(page: Page) ->
     for path in ("/nothing", "/static/server.py", "/static/..%2fauth.py", "/api/jobs/../../page-key",
                  f"/api/jobs/{NO_JOB}", f"/api/jobs/{NO_JOB}/audio"):
         assert page.call("GET", path)[0] == 404, path
+
+
+def test_every_file_that_the_page_asks_for_is_delivered(page: Page) -> None:
+    _, _, body = page.call("GET", "/")
+    files = re.findall(r'(?:href|src)="(/static/[^"]+)"', body.decode())
+    assert len(files) >= 3
+    for path in files:
+        status, headers, _ = page.call("GET", path)
+        assert status == 200, path
+        assert headers["content-type"].startswith("text/css") == path.endswith(".css")
 
 
 def test_every_answer_has_the_protective_headers(page: Page) -> None:
@@ -370,10 +396,13 @@ def _alive(pid: int) -> bool:
     if os.name == "nt":
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
         return str(pid) in out.stdout
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().split(") ")[1][0] != "Z"
-    except FileNotFoundError:
-        return False
+    # Not /proc, which macOS doesn't have. Z: ended, but not collected yet.
+    result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
+        return False  # no matching PID
+    result.check_returncode()
+    assert result.stdout.strip(), "ps returned no process state"
+    return not result.stdout.strip().startswith("Z")
 
 
 @pytest.mark.parametrize("action", ["withdraw", "delete"])
@@ -531,7 +560,10 @@ def test_failed_stage_can_be_retried(page: Page) -> None:
 
 
 def test_parts_of_the_audio_for_the_player(page: Page) -> None:
-    path = f"/api/jobs/{page.upload(consent='')['job_id']}/audio"
+    job = page.upload(consent="")["job_id"]
+    path = f"/api/jobs/{job}/audio"
+    assert page.call("GET", path)[0] == 409
+    page.json("POST", f"/api/jobs/{job}/consent", {"state": "only-me"})
     size = len(AUDIO)
     for asked, start, end in (("bytes=0-9", 0, 9), ("bytes=100-", 100, size - 1),
                               ("bytes=-5", size - 5, size - 1), (f"bytes=5-{size * 2}", 5, size - 1)):
@@ -590,7 +622,7 @@ class StandInRecorder:
     def devices(self) -> dict:
         return {"microphone": [Device("m", "Mic", True)], "computer": []}
 
-    def start(self, consent, chosen) -> str:
+    def start(self, consent, chosen, sequence) -> str:
         self.calls.append((str(consent.state), consent.remark, consent.summary, chosen))
         return NO_JOB
 
@@ -767,15 +799,19 @@ def test_terminating_the_page_stops_its_work_and_leaves_it_resumable(
     (spool.root / "config.toml").write_text(
         f'[page]\nport = {port}\n[transcription]\nenabled = true\n[homeserver]\nenabled = true\n'
         f'host = "somewhere"\nssh_command = "{ssh}"\nremote_command = "/opt/lca"\n')
+    # Without a yes for this second computer the recording would be held.
+    spool.consent.confirm(recorded.job_id, confirmed_now(ConsentState.ONLY_ME,
+                                                         config=load_config(spool.root)))
     running = subprocess.Popen([sys.executable, "-m", "local_call_assistant", "--home",
                                 str(spool.root), "serve", "--no-browser"], stdout=subprocess.DEVNULL)
     try:
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60  # GitHub's Mac takes more than 20 s to start the page
         while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text():
             assert time.monotonic() < deadline
             time.sleep(0.05)
         running.terminate()
         assert running.wait(timeout=15) == 0
+        deadline = time.monotonic() + 20
         while _alive(int((tmp_path / "pid").read_text())):
             assert time.monotonic() < deadline
             time.sleep(0.05)
@@ -792,3 +828,11 @@ def test_page_key_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert key == auth.load_or_create_key(tmp_path)
     assert main(["--home", str(tmp_path), "page-key", "--replace"]) == 0
     assert key not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="ps is used on Unix")
+def test_failed_ps_does_not_count_as_exit(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, 1, "", "ps failed"))
+    with pytest.raises(subprocess.CalledProcessError):
+        _alive(1)

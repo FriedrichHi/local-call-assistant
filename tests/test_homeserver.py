@@ -355,13 +355,15 @@ def test_everything_but_transcription_works_without_ssh(
     audio.write_bytes(b"RIFF" + b"\x00" * 100)
     os.utime(audio, (0, 0))
     home = ["--home", str(root)]
-    assert cli.main([*home, "ingest", "--everyone-agreed", str(audio)]) == 0
+    assert cli.main([*home, "ingest", "--everyone-agreed", str(audio)]) == 2
+    assert cli.main([*home, "ingest", "--everyone-agreed", "--send-audio-to", "homeserver", str(audio)]) == 0
     assert cli.main([*home, "recover"]) == 0
     assert cli.main([*home, "status"]) == 0
     spool = RecordingSpool(root)
     session = spool.start(sample_rate=16_000, channels=1, consent=AGREED)
     spool.append(session.job_id, b"\x00\x01" * 100)
     assert spool.finalize(session.job_id).sha256
+    assert cli.main([*home, "consent", session.job_id, "--only-me", "--send-audio-to", "homeserver"]) == 0
     for _ in range(3):
         assert cli.main([*home, "process"]) == 1  # stages failed, and that is reported
     for manifest in spool.iter_manifests():

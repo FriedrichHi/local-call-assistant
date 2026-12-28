@@ -1,0 +1,52 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # The names are required checks in the rule "Protect main": without versions, so that a new
+  # Python version doesn't change them.
+  tests:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux oldest Python, os: ubuntu-latest, python: '3.11', extras: test }
+          - { name: Linux newest Python, os: ubuntu-latest, python: '3.14', extras: test }
+          - { name: Windows, os: windows-latest, python: '3.14', extras: 'test,transcription,recording' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      # No speech model, name model, sound device or account. On Linux without the extras too: tests
+      # that need one of those libraries skip themselves. On Windows with them, as people use it.
+      - run: python -m pip install -e ".[${{ matrix.extras }}]"
+      - run: python -m pytest -q -rs
+
+  # The installation from the README, with the tests that need its libraries. Still no model.
+  readme-install:
+    name: README installation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[transcription,test]"
+      - run: lca status
+      - run: python -m pytest -q -rs

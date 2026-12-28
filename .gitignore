@@ -3,6 +3,9 @@ __pycache__/
 *.py[cod]
 .venv/
 
+# What the Windows launcher sets up (launcher/windows)
+.call-assistant/
+
 # Local runtime data
 runtime/
 recordings/
