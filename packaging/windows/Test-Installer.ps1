@@ -823,9 +823,6 @@ Remove-Item -LiteralPath $OldProgram -Recurse -Force
 Assert-Whole 'after that refusal'
 
 # A real handover from the installed program. Only the trial supplies a local release.
-# As long as the program has no key for updates it can never do this, so until then a
-# failure here is a warning. With a key it stops everything, a release above all.
-$updatesOff = [bool](Select-String -LiteralPath (Join-Path $Program 'app\local_call_assistant\desktop\update_manifest.py') -SimpleMatch 'PUBLIC_KEY = bytes.fromhex("")' -Quiet)
 $env:LCA_HOME = Join-Path $env:RUNNER_TEMP 'lca-handover'
 New-Item -ItemType Directory -Path $env:LCA_HOME | Out-Null
 $kept = Join-Path $env:LCA_HOME 'keep.txt'
@@ -841,10 +838,6 @@ try {
     Invoke-Checked $Python @('-B', '-c', 'from local_call_assistant.version import VERSION; assert VERSION == "9.9.9"')
     Assert ((Get-Content -LiteralPath $kept -Raw) -eq 'must stay') 'the running program kept its data'
     Assert-DataUntouched 'after the handover'
-} catch {
-    if (-not $updatesOff) { throw }
-    "::warning::Updates are off in this version, and their trial failed: $($_.Exception.Message)"
-    if (Test-Path -LiteralPath $updateLog) { Get-Content -LiteralPath $updateLog -Tail 40 } else { 'The installer wrote no log.' }
 } finally {
     if (Test-Path -LiteralPath $updateLog) { Copy-Item -LiteralPath $updateLog -Destination (Join-Path $env:RUNNER_TEMP 'handover.log') -Force }
     foreach ($left in @($open) + @(Get-Started)) {
