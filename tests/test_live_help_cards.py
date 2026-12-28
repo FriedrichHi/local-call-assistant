@@ -730,12 +730,12 @@ def test_ranges_default_and_repeat_yes(service):
     assert talk("x"*500) == "Them: recent"
 
 
-def test_newest_lines_fit_and_card_names_start(service):
+def test_empty_question_uses_newest_lines_and_card_names_start(service):
     s = service.service
     s.set_live_help(JOB, "asked", "")
     service.recorder.recent_lines = lambda *args: ([
         Line("computer", n, n+1, f"line{n} " + "word "*40) for n in range(60)], 60)
-    card = s.live_help_ask(JOB, None, [], "When?", "all")
+    card = s.live_help_ask(JOB, None, [], "", "all")
     first = card["limited_from"]
     talk = json.loads(card["sent"])["call"]
     assert 0 < first < 59 and talk.startswith(f"Them: line{first} ") and "line59 " in talk
@@ -828,3 +828,232 @@ def test_withdrawal_drops_cards_and_the_retained_draft(service):
     finally:
         desk.recorder.close()
         desk.close_page()
+
+
+def _long_call():
+    return [Line("computer", i * 6, i * 6 + 6, f"Turn{i} " + "We are still checking the plan. " * 3)
+            for i in range(1200)]
+
+
+@pytest.mark.parametrize(("question", "keyword"), [
+    ("What did they say about the deadline?", "Deadline"),
+    ("Wann ist die Übergabe?", "Übergabe"),
+    ("Wann ist die Ubergabe?", "Übergabe"),
+])
+def test_whole_call_reaches_back_fifty_minutes(service, monkeypatch, question, keyword):
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    lines = _long_call()
+    lines[700] = replace(lines[700], text=f"{keyword} on Tuesday per Zinnblüte.")
+    lines[702] = replace(lines[702], text=f"{keyword} confirmed.")
+    lines[-1] = replace(lines[-1], text="Latest from Zinnblüte.")
+    service.recorder.recent_lines = lambda *args: (lines, 7200)
+    s._names = names_of("Zinnblüte")
+    original, raw = cards.deidentify, []
+
+    def observe(text, names):
+        raw.append(text)
+        return original(text, names)
+
+    monkeypatch.setattr(cards, "deidentify", observe)
+    card = s.live_help_ask(JOB, None, [], question, "all")
+    (command, sent), = service.sent
+    talk = json.loads(sent)["call"]
+    assert "Tuesday" in talk and "Latest" in talk
+    assert talk.index("Turn699 ") < talk.index("Tuesday") < talk.index("Turn701 ")
+    assert talk.count("Turn701 ") == 1 and "Turn703 " in talk
+    assert talk.index("confirmed") < talk.rindex("[gap]") < talk.index("Latest")
+    assert talk.count("[gap]") == 2  # omitted start, then a single gap before the tail
+    assert talk.count("[Person 1]") == 2 and "Zinnblüte" not in sent
+    assert len(raw) == 1 and "[gap]" not in raw[0] and "Them:" not in raw[0]
+    assert card["sent"] == sent == s.recorder_status()["cards"][0]["sent"]
+    assert "gap" in command[command.index("--system-prompt") + 1]
+    assert "of 120 minutes" in card["coverage"] and "fits your question" in card["coverage"]
+
+
+def test_no_match_samples_across_time_and_keeps_recent_third():
+    lines = _long_call()
+    card = cards.ask_card(lines, [], no_names, lambda _: "OK", question="Summarize the call so far")
+    talk = json.loads(card.sent)["call"]
+    assert "samples" in card.coverage and "fits your question" not in card.coverage
+    times = re.findall(r"^\[(\d+):(\d+)\]$", talk, re.M)
+    starts = [int(m) * 60 + int(s) for m, s in times]
+    assert starts[0] == 0 and 5 <= len(starts) <= 7
+    assert all(900 < b - a < 1600 for a, b in zip(starts, starts[1:]))
+    assert len(starts) == talk.count("[gap]") + 1
+    assert all(f"Turn{i} " in talk for i in range(1180, 1200))
+    assert 20 <= talk.split("[gap]")[-1].count("Turn") <= 26
+    turns = list(map(int, re.findall(r"Turn(\d+) ", talk)))
+    assert turns == sorted(set(turns))
+    assert starts == [int(re.search(r"Turn(\d+) ", part)[1]) * 6 for part in talk.split("[gap]")]
+
+
+def test_latest_yes_before_search_and_neighbours(service, monkeypatch):
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    lines = _long_call()
+    lines[99] = replace(lines[99], text="Private deadline 0173")
+    lines[100] = replace(lines[100], text="5551234 private fragment")
+    lines[101] = replace(lines[101], text="New deadline Tuesday.")
+    service.recorder.status = lambda: {"state": "recording", "job_id": JOB, "seconds": 599}
+    service.recorder.recent_lines = lambda *args: (lines, 7200)
+    s.set_live_help(JOB, "off", "")
+    s.set_live_help(JOB, "already", "")
+    raw = []
+    original = cards.deidentify
+    monkeypatch.setattr(cards, "deidentify", lambda text, names: raw.append(text) or original(text, names))
+    card = s.live_help_ask(JOB, None, [], "Deadline?", "all")
+    assert "Tuesday" in card["sent"] and "Turn102 " in card["sent"]
+    assert "private" not in raw[0].lower() and "5551234" not in card["sent"]
+
+
+@pytest.mark.parametrize(("left", "right", "label"), [
+    ("Meine Nummer ist 0173", "5551234 heute", "Phone"),
+    ("My number is zero one seven three", "five five five one two three four today", "Phone"),
+    ("Schreib an m i r", "a ät mondfarn punkt de", "Email"),
+    ("Mail to z i n n at", "moonfern dot net", "Email"),
+    ("Mail to moonfern", "at cloudfern dot net", "Email"),
+])
+@pytest.mark.parametrize("cut", [17, 23, 47, "empty"])
+def test_split_contacts_on_both_edges_and_start_of_latest(monkeypatch, left, right, label, cut):
+    # With equal-length lines the unguarded cuts are 17..22 and 47..49.
+    question = "" if cut == "empty" else "Deadline?"
+    width = 80
+    left = "x" * (width - len(left) - 1) + " " + left
+    right += " " + "y" * (width - len(right) - 1)
+    lines = [Line("computer", i, i+1, ("Deadline " if i == 20 else "Other ").ljust(width, "z"))
+             for i in range(50)]
+    i = 47 if cut == "empty" else cut
+    lines[i-1] = replace(lines[i-1], text=left)
+    lines[i] = replace(lines[i], text=right)
+    budget = (width + 1) * (9 if question else 3) - 1
+    if question:
+        budget += len(cards.SPLIT) - 1
+    monkeypatch.setattr(cards, "MAX_FILTER_CHARS", budget + len(question) + 2 * len(cards.SPLIT))
+    raw = []
+    original = cards.deidentify
+    monkeypatch.setattr(cards, "deidentify", lambda text, names: raw.append(text) or original(text, names))
+    card = cards.ask_card(lines, [], no_names, lambda _: "OK", question=question, span="90")
+    assert (left in raw[0]) == (right in raw[0])
+    if left in raw[0]:
+        assert left + "\n" + right in raw[0] and f"[{label} 1]" in card.sent
+    assert "5551234" not in card.sent and "fern" not in card.sent
+    assert "Other " in card.sent and ("Deadline " in card.sent) == bool(question)
+
+
+@pytest.mark.parametrize(("question", "span", "limit"), [
+    ("Frist?", "90", 4400), ("", "all", 4400), ("", "600", 4400),
+    ("Frist?", "600", 7600), ("Frist?", "all", 7600),
+])
+def test_one_filter_budget_with_notes_followups_and_pasted_divider(monkeypatch, question, span, limit):
+    raw = []
+    original = cards.deidentify
+    monkeypatch.setattr(cards, "deidentify", lambda text, names: raw.append(text) or original(text, names))
+    notes = [Found(SimpleNamespace(title="Notes"), Hit("n", i, "words " * 200), "test")
+             for i in range(5)]
+    history = (("=====\nEarlier", "Answer [Person 1] " * 10), ("Next", "Answer " * 60))
+    card = cards.ask_card(_long_call(), notes, no_names, lambda _: "OK",
+                          question=question, span=span, history=history)
+    assert len(raw) == 1 and limit - 120 < len(raw[0]) <= limit
+    assert "[5] Notes" not in raw[0] and "Them:" not in raw[0] and "[gap]" not in raw[0]
+    assert "[5] Notes" in card.sent and "Turn1199 " in card.sent
+    assert len(json.loads(card.sent)["previous"]) == 2 and "[Earlier 1: Person 1]" in card.sent
+
+
+def test_progress_during_filter_and_send_and_cleared_on_failure(service):
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    phases = []
+
+    def clean(lines):
+        phases.append(s.recorder_status()["card_phase"])
+        return no_names(lines)
+
+    def answer(command, message):
+        phases.append(s.recorder_status()["card_phase"])
+        return "OK"
+
+    s._names, s.answer = clean, answer
+    s.live_help_ask(JOB, None, [], "When?")
+    assert phases[0] == "filter" and phases[-1] == "claude"
+    assert "card_phase" not in s.recorder_status()
+
+    def fail(lines):
+        s.set_live_help(JOB, "off", "")
+        s.set_live_help(JOB, "already", "")
+        assert "card_phase" not in s.recorder_status()
+        raise DeidentifyError("filter failed")
+
+    s._names = fail
+    with pytest.raises(RequestError):
+        s.live_help_ask(JOB, None, [], "When?")
+    assert not s.recorder_status()["card_busy"] and "card_phase" not in s.recorder_status()
+
+
+def test_selection_time_for_three_thousand_lines():
+    import time
+    from local_call_assistant.live_help.excerpts import choose
+
+    lines = [Line("computer", i, i+1, f"Turn{i} " + "We are still checking the plan. " * 3)
+             for i in range(3000)]
+    lines[500] = replace(lines[500], text="Übergabe am Dienstag.")
+    start = time.perf_counter()
+    result = choose(lines, "Wann ist die Übergabe?", 7500, cards.SPLIT)
+    assert time.perf_counter() - start < 0.75
+    assert any(item.line == lines[500] for item in result.stretches[0])
+    assert result.stretches[-1][-1].line == lines[-1]
+
+
+def test_ask_disclosure_agrees_in_all_three_places():
+    root = Path(__file__).parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    text = next(line for line in readme.splitlines() if line.startswith("| Ask |")).split("|")[2].strip()
+    assert "matching parts" in text and "samples" in text and "latest yes" in text
+    for other in ("docs/privacy-and-consent.md", "src/local_call_assistant/web/static/page.html"):
+        assert text in (root / other).read_text(encoding="utf-8")
+
+
+def test_best_match_beats_many_single_word_hits_and_keeps_context():
+    lines = _long_call()
+    for i in range(10, 1100, 10):
+        lines[i] = replace(lines[i], text="A deadline will be set later.")
+    lines[501] = replace(lines[501], text="Moonfern deadline agreed.")
+    card = cards.ask_card(lines, [], no_names, lambda _: "OK", question="Moonfern deadline?")
+    talk = json.loads(card.sent)["call"]
+    assert "Moonfern deadline agreed." in talk and "Turn502 " in talk
+    assert "Turn1199 " in talk and "Turn600 " not in talk
+
+
+def test_fitting_range_uses_every_line_and_needs_no_search(service, monkeypatch):
+    from local_call_assistant.live_help import excerpts
+
+    monkeypatch.setattr(excerpts, "Index", lambda _: pytest.fail("unnecessary index"))
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    lines = _long_call()[:60]
+    service.recorder.recent_lines = lambda *args: (lines, 360)
+    for span in ("600", "all"):
+        card = s.live_help_ask(JOB, None, [], "Deadline?", span)
+        assert json.loads(card["sent"])["call"] == "\n".join("Them: " + line.text.strip() for line in lines)
+        assert card["coverage"] == "Used all the call text in this range."
+
+
+def test_ninety_seconds_keeps_small_limit_even_with_a_question(service, monkeypatch):
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    lines = [replace(line, start=i, end=i+1) for i, line in enumerate(_long_call()[:70])]
+    service.recorder.recent_lines = lambda *args: (lines, 70)
+    raw = []
+    original = cards.deidentify
+    monkeypatch.setattr(cards, "deidentify", lambda text, names: raw.append(text) or original(text, names))
+    card = s.live_help_ask(JOB, None, [], "Deadline?", "90")
+    assert len(raw) == 1 and len(raw[0]) <= 4400 and "[gap]" in card["sent"]
+
+
+def test_coverage_counts_speech_once_and_excludes_silence():
+    from local_call_assistant.live_help.excerpts import choose
+
+    lines = [Line("computer", 0, 60, "Before " + "x" * 100),
+             Line("computer", 120, 180, "Later"),
+             Line("microphone", 120, 180, "Together")]
+    assert choose(lines, "", 20, cards.SPLIT).coverage == "Used 1 of 2 minutes: the newest part."

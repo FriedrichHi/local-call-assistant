@@ -563,6 +563,7 @@ function showLiveHelpChoice(answer) {
   byId("help-choices").hidden = Boolean(at) && !cardsView.edit;
   byId("help-change").setAttribute("aria-expanded", String(!byId("help-choices").hidden));
   for (const button of byId("live-help-choice").querySelectorAll("[data-choice]")) {
+    if (button.dataset.choice === "off") button.hidden = choice === "off";
     button.setAttribute("aria-pressed", String(button.dataset.choice === choice));
     button.disabled = !answer || ["starting", "saving"].includes(recording.status.state);
   }
@@ -656,13 +657,20 @@ function updateAsk() {
   const previous = cardsView.follow ? "up to two earlier questions and answers, " : "";
   const count = pack.searching ? Math.min(5, tickedPassages().length || 5) : 0;
   const notes = count ? ` and up to ${count} passage${count === 1 ? "" : "s"}` : "";
-  const info = `Sends Claude ${typed ? "your question, " : ""}${previous}up to ${duration} of call text since your latest yes${notes}. Names and contact details are taken out first, as far as the filter finds them.`;
+  const range = `the last ${duration} since your latest yes`;
+  const call = typed ? `your question, ${previous}the newest text and matching parts of ${range}` :
+    `the newest text that fits from ${range}`;
+  const fallback = typed ? " The whole range goes if it fits. With no matches, Ask samples it." : "";
+  const info = `Sends Claude ${call}${notes}.${fallback} The filter can miss names and contact details.`;
   const waiting = !status.live?.lines?.length;
   setText("ask-info", cardsView.hidden ? "Cards hidden." : reason ||
     (waiting ? "Waiting for live text. " : "") + info);
-  if (busy && !byId("cards-message").textContent) setText("cards-message", "Writing the card ...");
-  if (!busy && byId("cards-message").textContent === "Writing the card ...") setText("cards-message", "");
 }
+
+const cardProgress = {
+  filter: "Taking out names on this computer ...",
+  claude: "Waiting for Claude ...",
+};
 
 function showCards(list, choice) {
   const off = choice === "off";
@@ -670,6 +678,10 @@ function showCards(list, choice) {
     clearWeb();
     question.value = "";
     list = [];
+  } else {
+    const phase = recording.status.card_phase;
+    if (cardProgress[phase]) setText("cards-message", cardProgress[phase]);
+    else if (Object.values(cardProgress).includes(byId("cards-message").textContent)) setText("cards-message", "");
   }
   if (cardsView.follow && !list.some(card => card.id === cardsView.follow)) {
     follow(null);
@@ -748,6 +760,7 @@ function cardNode(card) {
   }
   return el("div", { class: "card-item" },
     el("p", {}, el("strong", { text: card.asked || "From the call" })),
+    card.coverage ? el("p", { class: "meta", text: card.coverage }) : null,
     card.limited_from != null ? el("p", { class: "meta",
       text: `Only the newest part fit. Call text starts at ${clock(card.limited_from)}.` }) : null,
     ...card.points.map((point) => el("p", {}, el("span", { text: `• ${point.text} ` }),
@@ -765,7 +778,7 @@ async function cardAction(path, body) {
   const { job, revision } = cardsView;
   cardsView.asking = true;
   byId("live-help-ask").disabled = byId("web-start").disabled = true;
-  byId("cards-message").textContent = "Writing the card ...";
+  byId("cards-message").textContent = "";
   try {
     const answer = await api(path, { ...body, job_id: job });
     if (revision !== cardsView.revision || job !== cardsView.job) return null;

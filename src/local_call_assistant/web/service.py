@@ -79,6 +79,7 @@ class Service:
         self.live_help: Desk | None = _desk(config)
         self.cards: dict[str, list[_StoredCard]] = {}  # per running recording, newest first
         self._card_busy = threading.Lock()  # one card at a time
+        self._card_phase: tuple[str, str, str] | None = None  # job, revision, phase
         # A package ending and a card being published must be serialized together.
         self._cards_lock = self.live_help._lock if self.live_help else threading.RLock()
         if self.live_help:
@@ -207,6 +208,9 @@ class Service:
             status["help_seconds"] = max(0, status.get("seconds", 0) - self._help_since.get(job_id, 0))
             status["claude_problem"] = self._claude_problem
             status["card_busy"] = self._card_busy.locked()
+            if (self._card_phase and consent.live_help_allowed
+                    and self._card_phase[:2] == (job_id, consent.live_help_at)):
+                status["card_phase"] = self._card_phase[2]
             status["cards"] = [c.shown for c in self.cards.get(job_id, [])
                                if consent.live_help_allowed and c.revision == consent.live_help_at]
         elif job_id:
@@ -233,7 +237,7 @@ class Service:
             raise RequestError("Choose a range and type a question for a follow-up.")
         finder = self._name_finder()
         seconds = float("inf") if span == "all" else float(span)
-        lines, heard = self._allowed_lines(job_id, seconds)
+        lines, heard, clipped = self._allowed_lines(job_id, seconds)
         if not lines:
             raise RequestError(NO_LIVE_TEXT if self.config.live.enabled else LIVE_TEXT_OFF, 409)
         history = self._history(job_id, revision, generation, follow) if follow else ()
@@ -245,7 +249,8 @@ class Service:
         timeout = self.config.live_help.card_timeout_seconds
         send = self._guarded(job_id, revision, command, timeout, generation)
         return self._card(job_id, revision, lambda: cards.ask_card(
-            lines, found, finder, send, held, question=question, history=history), generation)
+            lines, found, finder, send, held, question=question, history=history, span=span, clipped=clipped),
+            generation, filtering=True)
 
     def _history(self, job_id: str, revision: str, generation: int | None,
                  follow: str) -> cards.History:
@@ -260,7 +265,7 @@ class Service:
         """Search words proposed from the last question, on this computer, without Claude."""
         revision = self.live_help_allowed(job_id)
         finder = self._name_finder()
-        lines, heard = self._allowed_lines(job_id)
+        lines, heard, _ = self._allowed_lines(job_id)
         private = self._private_words()
         try:
             words, removed = cards.propose_words(lines, heard, finder, private)
@@ -311,17 +316,20 @@ class Service:
         pressed Off or Stop meanwhile. Stop never waits for Claude."""
         def send(message: str) -> str:
             with self._cards_lock:
-                allowed = self._still_allowed(job_id, revision, generation)
-            if not allowed:
-                raise _Withdrawn()
+                if not self._still_allowed(job_id, revision, generation):
+                    raise _Withdrawn()
+                self._card_phase = (job_id, revision, "claude")
             return self.call_claude(command, message, timeout)
         return send
 
     def _card(self, job_id: str, revision: str, make: Callable[[], cards.Card],
-              generation: int | None = None) -> dict[str, Any]:
+              generation: int | None = None, *, filtering: bool = False) -> dict[str, Any]:
         if not self._card_busy.acquire(blocking=False):
             raise RequestError("a card is being written; wait for it", 409)
         try:
+            if filtering:
+                with self._cards_lock:
+                    self._card_phase = (job_id, revision, "filter")
             card = make()
         except _Withdrawn:
             raise RequestError("nothing was sent: the call or package ended or live help was switched off",
@@ -331,7 +339,9 @@ class Service:
         except (claude_cli.ClaudeError, cards.CardError) as error:
             raise RequestError(f"no card: {error}", 502) from None
         finally:
-            self._card_busy.release()
+            with self._cards_lock:
+                self._card_phase = None
+                self._card_busy.release()
         shown = dict(card.shown(), id=uuid.uuid4().hex, at=datetime.now(timezone.utc).isoformat())
         with self._cards_lock:  # the same lock as the end of the recording: never one after it
             if not self._still_allowed(job_id, revision, generation):
@@ -351,11 +361,12 @@ class Service:
         if self.live_help is not None:
             self.live_help.dispose("The package ended with the recording. Nothing of it is kept.")
 
-    def _allowed_lines(self, job_id: str, seconds: float = cards.ASK_SECONDS) -> tuple[list[Any], float]:
+    def _allowed_lines(self, job_id: str, seconds: float = cards.ASK_SECONDS
+                       ) -> tuple[list[Any], float, bool]:
         with self._cards_lock:
             lines, heard = self._recorder().recent_lines(job_id, seconds)
-            boundary = self._help_since.get(job_id, 0.0)
-        return [line for line in lines if line.start >= max(boundary, heard - seconds)], heard
+            boundary = max(self._help_since.get(job_id, 0.0), heard - seconds)
+        return [line for line in lines if line.start >= boundary], heard, boundary > 0
 
     def _private_words(self) -> cards.PrivateWords:
         try:
