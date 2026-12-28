@@ -34,8 +34,9 @@ from urllib.parse import unquote, urlsplit
 from local_call_assistant.capture import CaptureError
 from local_call_assistant.consent import ConsentError
 from local_call_assistant.storage.spool import SpoolError
+from local_call_assistant.web.controls import ROUTE_SPECS, Controls
 from local_call_assistant.web.auth import Gate, SESSION_SECONDS, SignInLocked
-from local_call_assistant.web.service import RequestError, Service
+from local_call_assistant.web.service import LIVE_HELP_OFF, RequestError, Service, live_help
 
 LOOPBACK = "127.0.0.1"
 MAX_JSON_BYTES = 64 * 1024
@@ -110,13 +111,26 @@ class StatusStreams:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._open: list[object] = []
+        self._ended = False
+
+    def count(self) -> int:
+        """How many pages on this computer are open right now."""
+        with self._lock:
+            return len(self._open)
+
+    def end_all(self) -> None:
+        """End every open connection, for good: the program closes, or starts again in
+        place. One that comes after this ends at once, so none outlives this server."""
+        with self._lock:
+            self._ended, self._open = True, []
 
     @contextmanager
     def one(self) -> Iterator[Callable[[], bool]]:
         """Yields a function that tells whether this connection may stay open."""
         me = object()
         with self._lock:
-            self._open = [*self._open, me][-MAX_STATUS_STREAMS:]
+            if not self._ended:
+                self._open = [*self._open, me][-MAX_STATUS_STREAMS:]
         try:
             yield lambda: me in self._open
         finally:
@@ -130,6 +144,7 @@ class PageServer(ThreadingHTTPServer):
     # option would let another program take over the port, so there the opposite
     # is asked for in server_bind.
     allow_reuse_address = os.name != "nt"
+    controls: Controls | None = None  # set by whoever starts the page, see web/app.py
 
     def __init__(self, port: int, service: Service, gate: Gate,
                  public_origin: str | None = None) -> None:
@@ -193,7 +208,8 @@ class Handler(BaseHTTPRequestHandler):
         if method != "GET" and (self._only("Origin") or "").lower() != address.origin:
             raise RequestError("this request did not come from the page", 403)
         path = urlsplit(self.path).path
-        matches = [(r, m) for r in ROUTES if r.method == method and (m := r.pattern.fullmatch(path))]
+        matches = [(r, m) for r in (*ROUTES, *CONTROL_ROUTES)
+                   if r.method == method and (m := r.pattern.fullmatch(path))]
         public = any(route.public for route, _ in matches)
         if not public and not self.server.gate.is_session(self._cookie()):
             if method == "GET" and path == "/":
@@ -205,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
         route, match = matches[0]
         if route.local and not self.address.local:
             # Nobody may switch on this computer's microphone from somewhere else.
-            raise RequestError("recording is controlled on the computer itself", 403)
+            raise RequestError("recording and live help are controlled on the computer itself", 403)
         route.handler(self, *match.groups())
 
     def _only(self, name: str) -> str | None:
@@ -354,22 +370,93 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
         self._json({"job_id": self.server.service.start_recording(
-            _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen)})
+            _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen,
+            _text(body, "live_help") or "off", _text(body, "live_help_note"), _text(body, "sequence"))})
+
+    def post_live_help_choice(self) -> None:
+        body = self._body()
+        self._json(self.server.service.set_live_help(_text(body, "job_id"),
+                                                     _text(body, "choice"), _text(body, "note")))
 
     def post_pause(self) -> None:
-        self._body()
-        self.server.service.pause_recording()
+        self.server.service.pause_recording(_text(self._body(), "job_id"))
         self._json({})
 
     def post_resume(self) -> None:
-        self._body()
-        self.server.service.resume_recording()
+        self.server.service.resume_recording(_text(self._body(), "job_id"))
         self._json({})
 
     def post_stop(self) -> None:
-        self._body()
-        self.server.service.stop_recording()
+        self.server.service.stop_recording(_text(self._body(), "job_id"))
         self._json({})
+
+    # ----- routes: live help, the package for a call ---------------------------
+    def get_live_help(self) -> None:
+        self._live_help_on()
+        self._json(live_help(self.server.service, "state"))
+
+    def post_live_help_sources(self) -> None:
+        self._live_help_on()
+        self._json(live_help(self.server.service, "sources", _text(self._body(), "client")))
+
+    def post_live_help_pack(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        self._json(live_help(self.server.service, "pack", _text(body, "client"),
+                             _texts(body, "sources"), _number(body, "generation")))
+
+    def post_live_help_choose(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        self._json(live_help(self.server.service, "choose", _number(body, "generation"),
+                             _texts(body, "excluded")))
+
+    def post_live_help_start(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        if "excluded" not in body:  # the final choice must be said, never assumed
+            raise RequestError("the request is malformed")
+        self._json(live_help(self.server.service, "start", _number(body, "generation"),
+                             _texts(body, "excluded")))
+
+    def post_live_help_search(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        self._json(live_help(self.server.service, "search", _number(body, "generation"),
+                             _text(body, "words"), _flag(body, "everything")))
+
+    def post_live_help_ask(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        generation = body.get("generation")
+        if generation is not None and type(generation) is not int:
+            raise RequestError("the request is malformed")
+        self._json(self.server.service.live_help_ask(_text(body, "job_id"), generation,
+                                                     _ticked(body)))
+
+    def post_live_help_web_words(self) -> None:
+        self._live_help_on()
+        self._json(self.server.service.live_help_web_words(_text(self._body(), "job_id")))
+
+    def post_live_help_web(self) -> None:
+        self._live_help_on()
+        body = self._body()
+        self._json(self.server.service.live_help_web(_text(body, "job_id"), _text(body, "words"),
+                                                     _text(body, "confirm")))
+
+    def post_live_help_everything(self) -> None:
+        self._live_help_on()
+        self._json(live_help(self.server.service, "everything",
+                             _number(self._body(), "generation")))
+
+    def post_live_help_end(self) -> None:
+        self._live_help_on()
+        self._json(live_help(self.server.service, "end", _number(self._body(), "generation")))
+
+    def _live_help_on(self) -> None:
+        """Before the body is read, so a page without live help always says so."""
+        if self.server.service.live_help is None:
+            raise RequestError(LIVE_HELP_OFF, 404)
 
     # ----- reading and answering ---------------------------------------------
     def _text_header(self, name: str) -> str:
@@ -462,6 +549,30 @@ def _text(body: dict[str, Any], name: str) -> str:
     return value
 
 
+def _number(body: dict[str, Any], name: str) -> int:
+    value = body.get(name)
+    if type(value) is not int:
+        raise RequestError("the request is malformed")
+    return value
+
+
+def _ticked(body: dict[str, Any]) -> list[tuple[str, int]]:
+    """Passages ticked in "Search everything": [[document, passage number], ...]."""
+    value = body.get("ticked", [])
+    if not isinstance(value, list) or not all(
+            isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and type(v[1]) is int
+            for v in value):
+        raise RequestError("the request is malformed")
+    return [(d, n) for d, n in value]
+
+
+def _texts(body: dict[str, Any], name: str) -> list[str]:
+    value = body.get(name, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise RequestError("the request is malformed")
+    return value
+
+
 def _flag(body: dict[str, Any], name: str) -> bool:
     """Only a real ``true`` counts; a missing answer is a no."""
     value = body.get(name, False)
@@ -486,6 +597,11 @@ def _route(method: str, pattern: str, handler: Callable[..., None], public: bool
     return Route(method, re.compile(pattern), handler, public, local)
 
 
+# Closing the program and its settings (web/controls.py). Checked like every other route.
+CONTROL_ROUTES = tuple(_route(method, pattern, handler, local=local)
+                       for method, pattern, handler, local in ROUTE_SPECS)
+
+
 ROUTES = (
     _route("GET", "/sign-in", Handler.get_sign_in, public=True),
     *(_route("GET", f"/static/({re.escape(name)})", Handler.get_static, public=True)
@@ -493,7 +609,7 @@ ROUTES = (
     _route("POST", "/api/sign-in", Handler.post_sign_in, public=True),
     _route("POST", "/api/sign-out", Handler.post_sign_out),
     _route("GET", "/", Handler.get_page),
-    _route("GET", r"/static/(page\.js)", Handler.get_static),
+    _route("GET", r"/static/(page\.js|live-help\.css)", Handler.get_static),
     _route("GET", "/api/jobs", Handler.get_jobs),
     _route("GET", JOB, Handler.get_job),
     _route("GET", f"{JOB}/audio", Handler.get_audio),
@@ -510,4 +626,17 @@ ROUTES = (
     _route("POST", "/api/recorder/pause", Handler.post_pause, local=True),
     _route("POST", "/api/recorder/resume", Handler.post_resume, local=True),
     _route("POST", "/api/recorder/stop", Handler.post_stop, local=True),
+    _route("POST", "/api/recorder/live-help", Handler.post_live_help_choice, local=True),
+    # The package holds the user's own pages and a client's: only on the computer itself.
+    _route("GET", "/api/live-help", Handler.get_live_help, local=True),
+    _route("POST", "/api/live-help/sources", Handler.post_live_help_sources, local=True),
+    _route("POST", "/api/live-help/pack", Handler.post_live_help_pack, local=True),
+    _route("POST", "/api/live-help/choose", Handler.post_live_help_choose, local=True),
+    _route("POST", "/api/live-help/start", Handler.post_live_help_start, local=True),
+    _route("POST", "/api/live-help/search", Handler.post_live_help_search, local=True),
+    _route("POST", "/api/live-help/end", Handler.post_live_help_end, local=True),
+    _route("POST", "/api/live-help/everything", Handler.post_live_help_everything, local=True),
+    _route("POST", "/api/live-help/ask", Handler.post_live_help_ask, local=True),
+    _route("POST", "/api/live-help/web-words", Handler.post_live_help_web_words, local=True),
+    _route("POST", "/api/live-help/web", Handler.post_live_help_web, local=True),
 )

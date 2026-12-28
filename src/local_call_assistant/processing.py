@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from local_call_assistant.config import Config
 from local_call_assistant.consent import Consent, ConsentError
 from local_call_assistant.models import (
     Attempt, Manifest, PROCESSABLE_STATUSES, Stage, StageStatus, utc_now,
@@ -24,6 +25,7 @@ from local_call_assistant.storage.spool import RecordingSpool, sha256_of
 STAGE_ORDER = ("transcription", "analysis", "note")
 RESET_OUTCOME = "reset"
 MAX_ERROR_CHARS = 500
+DESTINATION_HELD = "restart with current settings and confirm the destination again"
 
 
 class StageSkipped(Exception):
@@ -35,12 +37,16 @@ class StageContext:
     spool: RecordingSpool
     manifest: Manifest
     audio_path: Path
+    config: Config | None = None
+    stage: str = ""
 
     def require_consent(self) -> Consent:
         """Consent as it is right now. For a step that cannot be undone afterwards."""
         consent = self.spool.consent.get(self.manifest.job_id)
         if consent is None or not consent.confirmed:
             raise ConsentError("consent is not confirmed")
+        if self.config and consent.needs_confirmation(self.config, self.stage):
+            raise ConsentError("confirm the destination again")
         return consent
 
 
@@ -63,7 +69,8 @@ _SATISFIED = {"transcription": {StageStatus.DONE},
 
 class Pipeline:
     def __init__(self, spool: RecordingSpool, handlers: dict[str, StageHandler],
-                 max_attempts: int) -> None:
+                 max_attempts: int, config: Config | None = None) -> None:
+        self.config = config
         self.spool = spool
         self.handlers = handlers
         self.max_attempts = max_attempts
@@ -102,7 +109,15 @@ class Pipeline:
             for name in STAGE_ORDER:
                 if not self.spool.consent.is_confirmed(job_id):
                     break
-                if self._ready(manifest, name) and not self._run_stage(manifest, name):
+                if not self._ready(manifest, name):
+                    continue
+                if self.held_destination(manifest) == name:
+                    # The page may still be running with the settings from before the
+                    # change. Leave the reason where that process can see it too.
+                    manifest.stage(name).reason = DESTINATION_HELD
+                    self.spool.save(manifest)
+                    break
+                if not self._run_stage(manifest, name):
                     break
             return manifest
 
@@ -135,7 +150,17 @@ class Pipeline:
 
     def has_work(self, manifest: Manifest) -> bool:
         """Whether process() would run a stage now."""
-        return any(self._ready(manifest, name) for name in STAGE_ORDER)
+        held = self.held_destination(manifest)
+        return any(name != held and self._ready(manifest, name) for name in STAGE_ORDER)
+
+    def held_destination(self, manifest: Manifest) -> str | None:
+        consent = self.spool.consent.get(manifest.job_id)
+        if self.config and consent and consent.confirmed:
+            for name in STAGE_ORDER:
+                if (manifest.stage(name).status in {StageStatus.PENDING, StageStatus.FAILED}
+                        and consent.needs_confirmation(self.config, name)):
+                    return name
+        return None
 
     def _ready(self, manifest: Manifest, name: str) -> bool:
         stage = manifest.stage(name)
@@ -148,13 +173,15 @@ class Pipeline:
     def _run_stage(self, manifest: Manifest, name: str) -> bool:
         """Run one stage. Returns False when later stages must not run now."""
         stage = manifest.stage(name)
-        stage.status = StageStatus.RUNNING
+        stage.status, stage.reason = StageStatus.RUNNING, None
         stage.attempts.append(Attempt(started_at=utc_now()))
         self.spool.save(manifest)  # persisted so a crash here is visible on recovery
         try:
             audio_path = self.spool.path_of(manifest)  # inside try: a bad path is a failed attempt
             _verify_audio(audio_path, manifest)
-            stage.outputs = self.handlers[name](StageContext(self.spool, manifest, audio_path))
+            context = StageContext(self.spool, manifest, audio_path, self.config, name)
+            context.require_consent()
+            stage.outputs = self.handlers[name](context)
         except StageSkipped as skipped:
             _finish(stage, StageStatus.SKIPPED, "skipped", None, reason=str(skipped))
         except Exception as error:  # recorded and retryable, never fatal to the spool

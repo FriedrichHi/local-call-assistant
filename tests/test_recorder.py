@@ -83,8 +83,9 @@ class Desk:
         self.backend = FakeBackend()
         self.saved: list[str] = []
         self.shown: list[int] = []
+        self.ended: list[str] = []
         self.recorder = Recorder(self.spool, self.backend, self.saved.append,
-                                 lambda: self.shown.append(1))
+                                 lambda: self.shown.append(1), on_ended=self.ended.append)
         self.page = self.recorder.visible()
         self.page.__enter__()
 
@@ -262,6 +263,7 @@ def test_a_disk_error_keeps_the_recording_for_recovery(
     message = desk.wait("idle")["message"]
     assert "could not be finished" in message and "No space left" in message
     assert desk.saved == []
+    assert desk.ended == [job_id]  # the end of the call is handled even when saving fails
     monkeypatch.undo()
     [recovered] = RecordingSpool(desk.spool.root).recover_incomplete()
     assert recovered.job_id == job_id and recovered.audio_bytes > 0
@@ -524,3 +526,60 @@ def test_windows_problems_close_everything_and_are_explained(wasapi) -> None:
         wasapi.open({}, print)
     assert all(library.ended for library in FakeLibrary.instances)
     assert all(s.closed for library in FakeLibrary.instances for s in library.streams)
+
+
+def test_a_failing_end_of_call_handler_never_stops_the_saving(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+
+    def broken(job_id: str) -> None:
+        raise RuntimeError("broken")
+
+    desk.recorder._on_ended = broken
+    try:
+        job_id = desk.recorder.start(AGREED, {})
+        time.sleep(0.3)
+        desk.recorder.stop()
+        desk.wait("idle")
+        assert desk.saved == [job_id]
+    finally:
+        desk.recorder.close()
+        for capture in desk.backend.captures:
+            capture.close()
+
+
+def test_stale_tab_cannot_start_or_control_a_later_recording(desk):
+    recorder = desk.recorder
+    first = recorder.status()["sequence"]
+    a = recorder.start(AGREED, {}, first)
+    recorder.stop(job_id=a)
+    with pytest.raises(RecorderError):
+        recorder.start(AGREED, {}, first)
+    b = recorder.start(AGREED, {}, recorder.status()["sequence"])
+    for command in [recorder.pause, recorder.stop]:
+        with pytest.raises(RecorderError):
+            command(job_id=a)
+    recorder.pause(job_id=b)
+    with pytest.raises(RecorderError):
+        recorder.resume(job_id=a)
+    assert recorder.status()["state"] == "paused"
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_paused_recording_loses_consent(desk, missing):
+    from types import SimpleNamespace
+    closed = []
+    recorder = desk.recorder
+    recorder._live = lambda: SimpleNamespace(start=lambda: None, close=lambda: closed.append(True),
+                                              feed=lambda data: None, snapshot=lambda: {"text": "old"})
+    job = recorder.start(AGREED, {})
+    recorder.pause()
+    with recorder._lock:
+        if missing:
+            desk.spool.consent.path(job).write_text("{")
+        else:
+            desk.spool.consent.withdraw(job)
+        assert recorder.status()["live"] is None
+        with pytest.raises((ConsentError, RecorderError)):
+            recorder.resume()
+    desk.wait("idle")
+    assert closed == [True]

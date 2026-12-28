@@ -13,7 +13,8 @@ here.
 `lca transcribe-stdin` on the server, which transcribes it and sends back the
 transcript as JSON. There is no daemon, no open port and no shared folder.
 
-- **What is sent:** the recording's audio, and nothing else from this machine.
+- **What is sent:** the full audio or video file, checksum, model, language and processing options.
+  Confirm the host on the command line with `--send-audio-to homeserver` (replace the alias as needed).
   Only a file inside the spool can be sent, and only after its checksum has been
   verified on the same open file.
 - **What is kept on the server:** no recording data. The audio is held in an

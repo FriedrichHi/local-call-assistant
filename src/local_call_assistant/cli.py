@@ -1,5 +1,7 @@
 """Command line: ``lca status | recover | ingest | ingest-dir | consent | process | retry | delete``,
-``lca preview | summary`` for summaries, and ``lca serve | page-key`` for the local page.
+``lca preview | summary`` for summaries, ``lca serve | page-key`` for the local page, and
+``lca replay-live`` to measure the live text on a recording, ``lca package`` to make and search
+a call's package as the page would.
 
 ``lca transcribe-stdin`` is the server side of homeserver transcription; it
 reads no configuration (see integrations/homeserver_server).
@@ -12,7 +14,7 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from local_call_assistant.config import Config, config_path, load_config
@@ -43,7 +45,7 @@ def build_pipeline(config: Config) -> Pipeline:
         "analysis": analysis,
         "note": note_handler(config.obsidian),
     }
-    return Pipeline(RecordingSpool(config.runtime_root), handlers, config.max_attempts)
+    return Pipeline(RecordingSpool(config.runtime_root), handlers, config.max_attempts, config)
 
 
 def cmd_status(config: Config, args: argparse.Namespace) -> int:
@@ -89,9 +91,11 @@ def cmd_consent(config: Config, args: argparse.Namespace) -> int:
 
 
 def _confirmation(config: Config, args: argparse.Namespace) -> Consent:
-    # Without a service that is switched on there is nothing to agree to yet.
-    summary = config.summaries_by is not None and not args.no_summary
-    return confirmed_now(ConsentState(args.state), args.remark, summary=summary)
+    if config.homeserver.enabled and args.send_audio_to != config.homeserver.host:
+        raise ValueError(f"to approve sending the complete recording, add "
+                         f"--send-audio-to {config.homeserver.host}")
+    summary = config.summaries_by is not None and args.summary
+    return confirmed_now(ConsentState(args.state), args.remark, summary=summary, config=config)
 
 
 def _lca(home: str | None) -> str:
@@ -122,7 +126,7 @@ def cmd_summary(config: Config, args: argparse.Namespace) -> int:
     if args.on and config.summaries_by is None:
         raise ValueError("no service for summaries is switched on in the configuration file")
     spool = RecordingSpool(config.runtime_root)
-    finished = spool.set_summary(args.job, args.on)
+    finished = spool.set_summary(args.job, args.on, config.summary_recipient)
     print(f"{args.job}: summary switched {'on' if args.on else 'off'}")
     if not finished:
         print(UNFINISHED_MESSAGE)
@@ -134,7 +138,7 @@ def cmd_summary(config: Config, args: argparse.Namespace) -> int:
 
 
 def cmd_preview(config: Config, args: argparse.Namespace) -> int:
-    """What would be sent for a summary. Works without any service; nothing is sent."""
+    """What would be sent for a summary. No transcript is sent. The name model may download."""
     spool = RecordingSpool(config.runtime_root)
     transcription = spool.load(args.job).stage("transcription")
     if not spool.consent.is_confirmed(args.job):
@@ -144,7 +148,7 @@ def cmd_preview(config: Config, args: argparse.Namespace) -> int:
     outgoing = cleaned_transcript(spool, transcription.outputs)
     print(outgoing.text)
     print(f"({len(outgoing.replacements.originals)} different names and contact details are "
-          "replaced by placeholders, other surnames are left out; nothing was sent)",
+          "replaced by placeholders, some details may remain; nothing was sent for analysis, model downloads are possible)",
           file=sys.stderr)
     return 0
 
@@ -225,6 +229,9 @@ def cmd_process(config: Config, args: argparse.Namespace) -> int:
         if not pipeline.spool.consent.is_confirmed(job_id):
             print(f"{job_id}  stopped: consent was withdrawn")
             continue
+        if held := pipeline.held_destination(manifest):
+            print(f"{job_id} held for {held}. Check the destinations in config.toml and "
+                  f"confirm again with lca consent {job_id}.")
         summary = {name: str(manifest.stage(name).status) for name in STAGE_ORDER}
         failed |= "failed" in summary.values()
         print(f"{job_id}  " + " ".join(f"{k}={v}" for k, v in summary.items()))
@@ -268,6 +275,120 @@ def cmd_page_key(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_replay_live(config: Config, args: argparse.Namespace) -> int:
+    """Plays a recording through the live transcript, as during a call, and reports the delay."""
+    try:  # numpy and faster-whisper come with the transcription part
+        from local_call_assistant.live_help.replay import read_recording, replay
+        from local_call_assistant.live_help.transcript import LiveTranscript, whisper_transcriber
+        from local_call_assistant.recording.timeline import HOLD_SECONDS
+        from local_call_assistant.web.server import STATUS_SECONDS
+
+        t, live = config.transcription, config.live
+        model = args.model or live.model
+        transcribe = whisper_transcriber(model, args.device or t.device, t.compute_type,
+                                         t.cpu_compute_type, t.language)
+    except ImportError:
+        print('error: the transcription part is not installed; run: pip install -e ".[transcription]"',
+              file=sys.stderr)
+        return 2
+    path = Path(args.file).resolve()
+    spool = RecordingSpool(config.runtime_root)
+    managed = path.is_relative_to(spool.root.resolve() / "recordings")
+    if managed:
+        if not spool.is_job_id(path.stem) or not spool.consent.is_confirmed(path.stem):
+            raise ValueError("recording consent is not confirmed")
+        if spool.path_of(spool.load(path.stem)).resolve() != path:
+            raise ValueError("not the confirmed recording")
+    elif not args.consent_confirmed:
+        raise ValueError("confirm permission for this external file with --consent-confirmed")
+    print(f"Loading the model {model} ...", flush=True)
+    transcribe.prepare()  # as at a call after the first: the model is loaded already
+    if managed and not spool.consent.is_confirmed(path.stem):
+        raise ValueError("recording consent is not confirmed")
+
+    def permitted_audio() -> Iterator[bytes]:
+        pieces = read_recording(path)
+        while True:
+            if managed and not spool.consent.is_confirmed(path.stem):
+                raise ValueError("recording consent is not confirmed")
+            piece = next(pieces, None)
+            if piece is None:
+                return
+            yield piece
+
+    result = replay(permitted_audio(), LiveTranscript(transcribe, live.window_seconds, live.step_seconds),
+                    step_seconds=live.step_seconds)
+    print(result.report(hold_seconds=HOLD_SECONDS, ask_seconds=STATUS_SECONDS))
+    used = transcribe.device_used
+    print(f"Model {model}, on {DEVICE_NAMES.get(used, used or 'no device')}.")
+    return 1 if result.problem else 0
+
+
+DEVICE_NAMES = {"cuda": "the graphics card (cuda)", "cpu": "the processor (cpu)"}
+
+
+def cmd_package(config: Config, args: argparse.Namespace) -> int:
+    """The package for a call, as the page makes it, with its review list and searches."""
+    import time
+
+    from local_call_assistant.live_help.desk import plane_tickets
+    from local_call_assistant.live_help.package import build, search
+    from local_call_assistant.live_help.rule import RuleError, call_scope, load_rule
+
+    settings = config.live_help
+    rule_file = settings.rule_file or config.runtime_root / "live-help.toml"
+    try:
+        rule = load_rule(rule_file, config.obsidian.inbox)
+        scope = call_scope(rule, args.client, set(args.sources))
+    except RuleError as error:
+        print(f"error: the live-help settings cannot be used: {error}", file=sys.stderr)
+        return 2
+    tickets = (plane_tickets(settings.plane_origin, settings.plane_workspace,
+                             settings.plane_key_env, settings.plane_comments,
+                             settings.plane_projects)
+               if settings.plane_origin and settings.plane_workspace else None)
+    began = time.perf_counter()
+    made = build(rule, scope, tickets)
+    packed = time.perf_counter()
+    index = made.start()
+    indexed = time.perf_counter()
+    review = made.review()
+    searches = []
+    for words in args.searches:
+        start = time.perf_counter()
+        found = search(made, index, words)
+        searches.append({"words": words, "milliseconds": round((time.perf_counter() - start) * 1000, 2),
+                         "found": [f.shown() for f in found]})
+    index.close()
+    timing = {"pack_seconds": round(packed - began, 3), "index_seconds": round(indexed - packed, 3)}
+    if args.json:
+        print(json.dumps({**review, **timing, "searches": searches}, ensure_ascii=False, indent=2))
+    else:
+        _print_package(review, timing, searches)
+    return 1 if review["problems"] else 0
+
+
+def _print_package(review: dict, timing: dict, searches: list[dict]) -> None:
+    documents = review["documents"]
+    passages = sum(d["passages"] for d in documents)
+    print(f"{len(documents)} pages and tickets, {passages} passages; packed in "
+          f"{timing['pack_seconds']} s, indexed in {timing['index_seconds']} s.")
+    for name, key in (("Held back whole", "held_reasons"), ("Passages held", "passage_reasons")):
+        if review[key]:
+            print(f"{name}: " + ", ".join(f"{n} {reason}" for reason, n in review[key].items()))
+    for problem in review["problems"]:
+        print(f"Problem: {problem}")
+    for d in documents:
+        print(f"  {d['changed'] or 'no date':10}  {d['source']}: {d['where']}  ({d['passages']} passages)")
+    for result in searches:
+        print(f"\nSearch: {result['words']}  ({result['milliseconds']} ms)")
+        for f in result["found"]:
+            print(f"  {f['source']}: {f['where']}, passage {f['passage']}, {f['changed'] or 'no date'}")
+            print(f"    {f['text'][:160]}")
+        if not result["found"]:
+            print("  nothing in the package on this")
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="lca", description="Local Call Assistant")
     root.add_argument("--home", help="runtime root (default: per-user app data folder)")
@@ -308,6 +429,23 @@ def parser() -> argparse.ArgumentParser:
     page.add_argument("--no-browser", action="store_true", help="do not open a browser")
     key = sub.add_parser("page-key", help="show the key that signs a device in to the page")
     key.add_argument("--replace", action="store_true", help="make a new key; signs every device out")
+    replay_live = sub.add_parser("replay-live", help="play a recording through the live text "
+                                 "and measure its delay (nothing is stored)")
+    replay_live.add_argument("file", help="a WAV file as the recorder saves it")
+    replay_live.add_argument("--consent-confirmed", action="store_true",
+                             help="I have permission to transcribe this external recording")
+    replay_live.add_argument("--device", choices=("auto", "cuda", "cpu"),
+                             help="cuda: the graphics card only, no falling back "
+                                  "(default: [transcription] device)")
+    replay_live.add_argument("--model", help="a Whisper model name (default: [live] model)")
+    package = sub.add_parser("package", help="make a call's package as the page would, show "
+                             "what it holds and search it (may contact Plane and cloud storage)")
+    package.add_argument("--client", required=True, help="a client id, or 'mine'")
+    package.add_argument("--source", action="append", required=True, dest="sources",
+                         help="a source id from the live-help settings; repeat for more")
+    package.add_argument("--search", action="append", default=[], dest="searches",
+                         help="words to search for; repeat for more")
+    package.add_argument("--json", action="store_true")
     remote = sub.add_parser(SERVER_COMMAND,
                             help="server side of homeserver transcription (run over SSH)")
     homeserver_server.add_arguments(remote)
@@ -322,7 +460,12 @@ def _add_consent_options(command: argparse.ArgumentParser, *, required: bool):
     group.add_argument("--only-me", dest="state", action="store_const",
                        const=str(ConsentState.ONLY_ME), help="nobody else can be heard")
     command.add_argument("--remark", default="", help="for example who agreed, and how")
-    command.add_argument("--no-summary", action="store_true",
+    command.add_argument("--send-audio-to", metavar="HOST",
+                         help="approve the configured second computer for the full recording")
+    summaries = command.add_mutually_exclusive_group()
+    summaries.add_argument("--summary", action="store_true",
+                           help="allow the configured service to summarise this recording")
+    summaries.add_argument("--no-summary", action="store_true",
                          help="do not send the cleaned text of this recording for a summary")
     return group
 
@@ -338,7 +481,8 @@ SERVER_COMMAND = "transcribe-stdin"
 COMMANDS = {"status": cmd_status, "recover": cmd_recover, "ingest": cmd_ingest,
             "ingest-dir": cmd_ingest, "consent": cmd_consent, "process": cmd_process,
             "retry": cmd_retry, "delete": cmd_delete, "serve": cmd_serve,
-            "page-key": cmd_page_key, "summary": cmd_summary, "preview": cmd_preview}
+            "page-key": cmd_page_key, "summary": cmd_summary, "preview": cmd_preview,
+            "replay-live": cmd_replay_live, "package": cmd_package}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

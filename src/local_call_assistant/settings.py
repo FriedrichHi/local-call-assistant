@@ -1,0 +1,294 @@
+"""The settings the page can change, written into config.toml without disturbing the rest.
+
+The file stays the one place where settings live, and stays yours: comments, order and
+every setting the page does not know are kept as they are. A change is applied to the
+text line by line, and the result is loaded exactly as the program loads it before
+anything is written. If the result would not load, or would not say what was asked for,
+nothing is written.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from local_call_assistant.config import (
+    LANGUAGE_PATTERN, WHISPER_MODEL_PATTERN, Config, _from_dict, config_path,
+)
+from local_call_assistant.storage.atomic import atomic_write_text, create_new_text
+
+DEVICES = ("auto", "cuda", "cpu")
+MODEL_REPOSITORY = "Systran/faster-whisper-{name}"
+NEW_FILE_HEADER = ("# Settings of Local Call Assistant. The page has a Settings button for the common\n"
+                   "# ones; docs/architecture.md lists all of them.\n")
+HEADER = re.compile(r"\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?")
+ANY_HEADER = re.compile(r"\s*\[")
+MAX_PATH_CHARS = 1000
+
+
+@dataclass(frozen=True)
+class Model:
+    name: str
+    megabytes: int  # the download, as Hugging Face lists it
+    about: str
+
+
+# Sizes read from huggingface.co on 2026-12-26.
+MODELS = (
+    Model("tiny", 75, "fastest, many mistakes"),
+    Model("base", 141, "fast, rough"),
+    Model("small", 464, "good on a processor"),
+    Model("medium", 1460, "better, wants a graphics card"),
+    Model("large-v3", 2948, "most accurate, needs a graphics card to be quick"),
+)
+
+# What only the file can change, in the words the page shows.
+ONLY_IN_FILE = (
+    "live draft text during recording ([live]), independent of the final transcript",
+    "packages, Ask and Web ([live_help])",
+    "the port of the page, and its address for a phone ([page])",
+    "transcription on another computer ([homeserver])",
+    "summaries through a Hermes server ([hermes])",
+    "which Claude command and model write the summary, and how long they may take ([claude])",
+    "how exactly the speech model calculates (compute_type under [transcription])",
+    "how often a failed step is tried again (max_attempts)",
+    "how old a file must be before a folder import takes it (ingest_min_age_seconds)",
+)
+
+
+class SettingsError(ValueError):
+    """A change that cannot be made; the text is shown to the user."""
+
+
+@dataclass(frozen=True)
+class Change:
+    section: str
+    key: str
+    value: bool | int | str | None  # None takes the setting out of the file
+
+
+# ----- what the page shows -------------------------------------------------------------
+
+def describe(config: Config) -> dict[str, Any]:
+    transcription = config.transcription
+    return {
+        "live_enabled": config.live.enabled,
+        "file": str(config_path(config.runtime_root)),
+        "values": {
+            "transcription": transcription.enabled, "model": str(transcription.model),
+            "language": transcription.language or "", "device": str(transcription.device),
+            "summaries": config.claude.enabled,
+            "inbox": str(config.obsidian.inbox) if config.obsidian.inbox else "",
+        },
+        "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
+                    "here": model_is_here(m.name)} for m in MODELS],
+        "devices": list(DEVICES),
+        # With [homeserver] switched on, the sound goes there: the other computer uses the
+        # model and the language from here, and its processor.
+        "transcription_elsewhere": config.homeserver.enabled,
+        "other_summaries": "Hermes" if config.hermes.enabled else None,
+        "only_in_file": list(ONLY_IN_FILE),
+    }
+
+
+def model_cache() -> Path:
+    """Where Hugging Face keeps downloaded models, by its own rules."""
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"])
+    home = os.environ.get("HF_HOME")
+    return (Path(home) if home else Path.home() / ".cache" / "huggingface") / "hub"
+
+
+def model_folder(name: str) -> Path:
+    return model_cache() / ("models--" + MODEL_REPOSITORY.format(name=name).replace("/", "--"))
+
+
+def model_is_here(name: str) -> bool:
+    """Whether the speech model was downloaded before, without asking the network."""
+    try:
+        return any(model_folder(name).glob("snapshots/*/model.bin"))
+    except OSError:
+        return False
+
+
+# ----- what the page asks for ----------------------------------------------------------
+
+def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
+    """The changes a request asks for. Only what differs from now is touched."""
+    now = describe(current)["values"]
+    changes: list[Change] = []
+    for name, value in body.items():
+        if name not in now:
+            raise SettingsError(f"the page cannot change '{name}'")
+        if value != now[name]:
+            changes.append(_change(name, value))
+    return changes
+
+
+def _change(name: str, value: Any) -> Change:
+    if name in {"transcription", "summaries"}:
+        if not isinstance(value, bool):
+            raise SettingsError("say yes or no")
+        return Change("transcription" if name == "transcription" else "claude", "enabled", value)
+    if not isinstance(value, str):
+        raise SettingsError(f"'{name}' must be text")
+    value = value.strip()
+    if name == "model":
+        if not WHISPER_MODEL_PATTERN.fullmatch(value):
+            raise SettingsError("the speech model must be a plain name such as \"small\"")
+        return Change("transcription", "model", value)
+    if name == "language":
+        if value and not LANGUAGE_PATTERN.fullmatch(value):
+            raise SettingsError("the language must be a code such as \"de\", or empty to detect it")
+        return Change("transcription", "language", value or None)
+    if name == "device":
+        if value not in DEVICES:
+            raise SettingsError("choose the graphics card, the processor, or automatic")
+        return Change("transcription", "device", value)
+    return Change("obsidian", "inbox", _folder(value))
+
+
+def _folder(text: str) -> str | None:
+    if not text:
+        return None
+    path = Path(text).expanduser()
+    if len(text) > MAX_PATH_CHARS or not path.is_absolute() or not path.is_dir():
+        raise SettingsError("the folder for notes does not exist; give its full path")
+    return str(path)
+
+
+# ----- writing the file ----------------------------------------------------------------
+
+def save(runtime_root: Path, changes: list[Change]) -> Config:
+    """Write the changes into the settings file and return the settings as they now load."""
+    path = config_path(runtime_root)
+    try:
+        before = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        before = NEW_FILE_HEADER
+    after = apply(before, changes)
+    config = _checked(runtime_root, after, changes)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, after)
+    return config
+
+
+def create(runtime_root: Path, changes: list[Change]) -> bool:
+    """Write a new settings file with these changes. False, and nothing is written, if
+    there is a settings file already, also one that appeared a moment ago."""
+    path = config_path(runtime_root)
+    text = apply(NEW_FILE_HEADER, changes)
+    _checked(runtime_root, text, changes)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return create_new_text(path, text)
+
+
+def _checked(runtime_root: Path, text: str, changes: list[Change]) -> Config:
+    try:
+        data = tomllib.loads(text)
+        config = _from_dict(runtime_root, data)
+    except (tomllib.TOMLDecodeError, ValueError, TypeError) as error:
+        raise SettingsError(f"these settings do not fit together: {error}") from None
+    except AttributeError:  # a section that is a value, such as: obsidian = "C:/Notes"
+        raise SettingsError("the settings file has a mistake: a name that should be a "
+                            "section in square brackets is written as a value. Open the "
+                            "file and correct it.") from None
+    for change in changes:
+        section = data.get(change.section, {})
+        found = section.get(change.key) if isinstance(section, dict) else object()
+        if found != change.value:
+            raise SettingsError(_BY_HAND)
+    return config
+
+
+def apply(text: str, changes: list[Change]) -> str:
+    """The text of a settings file with the changes made, everything else untouched."""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    for change in changes:
+        lines = _apply_one(lines, change)
+    return newline.join(lines) + newline
+
+
+def _apply_one(lines: list[str], change: Change) -> list[str]:
+    start, end = _section(lines, change.section)
+    if start is None:
+        if change.value is None:
+            return lines
+        gap = [""] if lines and lines[-1].strip() else []
+        return [*lines, *gap, f"[{change.section}]", _line(change)]
+    for index in range(start, end):
+        if _is_key(lines[index], change.key):
+            return _replace(lines, index, change)
+    if change.value is None:
+        return lines
+    last = max((i for i in range(start, end) if lines[i].strip()), default=start - 1)
+    return [*lines[:last + 1], _line(change), *lines[last + 1:]]
+
+
+def _section(lines: list[str], name: str) -> tuple[int | None, int]:
+    """The lines between a section's header and the next header."""
+    start = None
+    for index, line in enumerate(lines):
+        if not ANY_HEADER.match(line):
+            continue
+        if start is not None:
+            return start, index
+        match = HEADER.fullmatch(line)
+        if match and match[1].strip("\"'") == name:
+            start = index + 1
+    return start, len(lines)
+
+
+def _is_key(line: str, key: str) -> bool:
+    return re.match(rf"\s*(?:{re.escape(key)}|\"{re.escape(key)}\"|'{re.escape(key)}')\s*=", line) is not None
+
+
+def _replace(lines: list[str], index: int, change: Change) -> list[str]:
+    old = lines[index]
+    comment = _comment_of(old, change.key)
+    if comment is None:  # a value over several lines, or something this cannot read
+        raise SettingsError(_BY_HAND)
+    if change.value is None:
+        return [*lines[:index], *lines[index + 1:]]
+    indent = old[:len(old) - len(old.lstrip())]
+    new = indent + _line(change) + (f"  {comment}" if comment else "")
+    return [*lines[:index], new, *lines[index + 1:]]
+
+
+def _comment_of(line: str, key: str) -> str | None:
+    """The comment at the end of a one-line setting, "" without one, None if it is not one line."""
+    if not _parses_alone(line, key):
+        return None
+    for position, character in enumerate(line):
+        # A # inside a text value leaves the part before it unfinished, so it does not parse.
+        if character == "#" and _parses_alone(line[:position], key):
+            return line[position:].rstrip()
+    return ""
+
+
+def _parses_alone(text: str, key: str) -> bool:
+    try:
+        return list(tomllib.loads(text)) == [key]
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def _line(change: Change) -> str:
+    value = change.value
+    if isinstance(value, bool):
+        written = "true" if value else "false"
+    elif isinstance(value, int):
+        written = str(value)
+    else:
+        written = json.dumps(value, ensure_ascii=False)  # also a valid TOML basic string
+    return f"{change.key} = {written}"
+
+
+_BY_HAND = ("this setting is written in the settings file in a way the page cannot change; "
+            "open the file and change it there")

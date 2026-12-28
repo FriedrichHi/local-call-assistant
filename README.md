@@ -32,12 +32,24 @@ here has been proven on many real ones.
 | [Transcription](docs/transcription.md) with Whisper, on the processor or an NVIDIA graphics card | works |
 | **[Recording on Windows](docs/recording.md)**, microphone and computer sound together | **experimental**: tested with simulated devices only, not yet on real calls |
 | [Summaries](docs/summaries.md) by Claude, after a filter for surnames and contact details | works, off by default; the filter **misses some**, see below |
+| **Live help during a call** on Windows: a [rough live text](docs/live-transcript.md), a search in [your own notes](docs/live-help-package.md), and [short answers and a web search](docs/live-help-cards.md) by Claude at the press of a button | **experimental**, off by default: tested with invented calls and stand-ins, not yet on a real call |
 | [Use from a phone](docs/phone.md) over a private network | tested in a browser at phone size, not on a real phone |
 | [Transcription on a second computer](docs/homeserver.md) of yours, over SSH | works, off by default |
 | Draft notes in an [Obsidian](https://obsidian.md) folder | works, off by default |
 | macOS | never tested; there is no recorder for it |
 
 ## Install
+
+### Windows, with a click
+
+No command line needed. Download the project (the green Code button on GitHub, then
+Download ZIP, and unpack it) and double-click `Call Assistant.cmd` in its folder. It asks
+before it downloads anything, sets itself up with its own Python, switches transcription
+on, and puts a Call Assistant icon on the desktop and in the Start menu. No administrator
+rights are needed. See [start with a click](docs/launcher.md), also for updating and
+removing it.
+
+### With commands
 
 You need git and Python 3.11 to 3.14. On Debian and Ubuntu also
 `sudo apt install python3-venv`.
@@ -110,9 +122,8 @@ know whether they really agreed, so it does what a program can do:
 - It asks for every recording, with nothing ticked beforehand. No setting turns that off.
 - Without a yes, no recording starts, and an added file is only stored.
 - Consent can be withdrawn. The program then removes its transcript and summary and doesn't
-  process the recording any more. You can still play it until you delete it.
-- A summary by an AI service is a separate choice for each recording. Once you have switched such
-  a service on, that choice starts as yes; untick it, or add `--no-summary`.
+  process the recording any more. The file stays. Playback requires renewed consent.
+- Summaries start off. Tick the box for this recording or use `--summary`. For a second computer, include `--send-audio-to HOST` on the command line.
 - The answer, its time and your remark are kept with the recording.
 
 What it can't undo: a finished note in Obsidian (it holds the whole transcript), the original
@@ -122,19 +133,35 @@ German. Following the law, contracts and workplace rules stays your responsibili
 
 ## What leaves your computer
 
-| What | When | Where to |
-|---|---|---|
-| nothing about your calls | by default | |
-| the question whether the speech model is current, and downloads of models | when it transcribes; once more for a summary or its preview, for the model that finds names | huggingface.co |
-| the text, after a filter that takes out most surnames and contact details | only if you switch summaries on, and only for recordings you left ticked; then right after the transcription | Claude, or your own Hermes server and the AI provider behind it |
-| the whole recording file | only if you switch on transcription on a second computer | that computer, over SSH |
-| recordings with file names and remarks, transcripts and summaries | only if you set up the page for your phone | devices you signed in |
+Call content stays local by default. For summaries, a second computer and the notes folder, a missing or changed destination holds the transfer until you confirm again. Check the settings and restart after changing them.
 
-**The text for a summary is not anonymous.** First names, companies and places stay, and the
-filter misses details: on invented calls made difficult on purpose, 58 of 196 surnames and
-contact details got through ([measured](https://github.com/FriedrichHi/local-call-assistant/pull/11)
-on 23 December 2026). To read the text **before** it is sent, leave the summary off at first:
-[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, nothing is sent.
+| Destination or feature | What can leave and when |
+|---|---|
+| Claude summaries | With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery. |
+| Hermes summaries | On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text. |
+| Ask | With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings. |
+| Web | Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website. |
+| Claude usage data | Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC. |
+| Second computer | With remote transcription enabled and approved, SSH carries the complete audio or video file, checksum, model, language and processing options to the configured host. |
+| Plane | Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text. |
+| Cloud storage | Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw. |
+| Signed-in devices | Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete. |
+| Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, preview, Ask, Web suggestions and searches can fetch the name model, even before search confirmation. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
+| Windows setup and updates | Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP. |
+| Microsoft | The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too. |
+| Optional scripts | Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models. |
+
+Earlier versions, up to 26 December 2026, also let a library, Microsoft's ONNX Runtime, send usage
+data to Microsoft when they transcribed. What was sent was not measured. An installation from
+before needs the update: [more, and how to switch off Claude's own usage
+data](docs/privacy-and-consent.md#what-leaves-this-machine).
+
+**The text for a summary is not anonymous.** First names, companies and places can stay, and the
+filter misses details: in 220 invented everyday calls that nobody working on the filter had read,
+103 of 334 surnames and contact details got through, among them 43 of 139 surnames
+([measured](docs/privacy-bench.md) on 27 December 2026). A real call can be better or worse. To
+read the text **before** it is sent, leave the summary off at first:
+[how](docs/summaries.md#read-it-before-it-is-sent). If the filter can't run, no text is sent for a summary.
 
 The program doesn't encrypt its files. Use disk encryption.
 
@@ -203,6 +230,10 @@ Services differ. The middle column describes a common kind, not every one; check
 [Changes](CHANGELOG.md)
 
 Please never attach a real recording or transcript to an issue.
+
+## Credits
+
+The logo is in the hirler.works style: a dark green tile with white, teal and gold.
 
 ## License
 

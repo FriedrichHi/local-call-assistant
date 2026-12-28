@@ -6,13 +6,19 @@
 <title>Local Call Assistant</title>
 <link rel="icon" href="/static/icon.svg">
 <link rel="stylesheet" href="/static/page.css">
+<link rel="stylesheet" href="/static/live-help.css">
+<link rel="stylesheet" href="/static/controls.css">
+<script src="/static/controls.js" defer></script>
 <script src="/static/page.js" defer></script>
 </head>
-<body>
+<body class="package-unknown">
 <header>
   <a href="#" class="home">Local Call Assistant</a>
-  <button id="sign-out" class="quiet">Sign out</button>
+  <button id="sign-out" class="quiet">Sign out this browser</button>
+  <button id="app-settings" class="quiet" hidden>Settings</button>
+  <button id="app-quit" class="quiet" hidden>Quit</button>
 </header>
+<p id="app-notice" class="banner notice" role="status" hidden></p>
 <section id="recording" class="recording" aria-label="Recording in progress" hidden>
   <p class="now"><span class="dot" aria-hidden="true"></span> <strong id="rec-state">Recording</strong> <span id="rec-clock">00:00</span></p>
   <div class="levels">
@@ -25,6 +31,40 @@
     <button id="rec-stop" type="button" class="stop">Stop and save</button>
   </div>
   <p class="small">Keep this page open. Someone new joined? Pause, ask them, then continue.</p>
+  <div id="live-help-choice" class="for-live-help live-help-choice">
+    <p class="small"><strong>Live help:</strong> <span id="live-help-now">off</span></p>
+    <div class="actions">
+      <button type="button" data-choice="off">Off</button>
+      <button type="button" data-choice="asked">Everyone agreed just now</button>
+      <button type="button" data-choice="already">I already have everyone's consent</button>
+    </div>
+    <label class="remark small"><span>Note (optional), for example: by email on 20 Dec</span>
+      <input id="live-help-note" type="text" maxlength="200" autocomplete="off"></label>
+  </div>
+  <div id="cards" class="for-live-help cards">
+    <p class="small">Ask uses up to 90 seconds of speech after your latest yes and up to five passages with titles. Web can download a name model before you confirm any words.</p>
+    <div class="actions">
+      <button type="button" id="live-help-ask">Ask</button>
+      <button type="button" id="web-start">Web</button>
+      <button type="button" id="cards-hide" class="quiet">Hide cards</button>
+    </div>
+    <form id="web-form" hidden>
+      <label class="remark small"><span>Words for Claude. Edit before sending. Claude chooses the actual search.</span>
+        <input id="web-words" type="text" maxlength="200" autocomplete="off"></label>
+      <div class="actions">
+        <button id="web-search">Search the web</button>
+        <button type="button" id="web-cancel" class="quiet">Cancel</button>
+      </div>
+    </form>
+    <p id="cards-message" class="small" role="status"></p>
+    <div id="cards-list"></div>
+  </div>
+  <div id="live" class="live" hidden>
+    <p class="now"><strong>Live text</strong> <span id="live-behind" class="small"></span>
+      <button id="live-hide" type="button" class="quiet">Hide</button></p>
+    <p class="small">A rough draft, only on this computer and not saved. Final transcription after saving has a separate switch.</p>
+    <div id="live-lines" aria-live="off"></div>
+  </div>
 </section>
 <p id="offline" class="banner" role="alert" hidden>No connection to the program. What you see may be out of date.</p>
 
@@ -32,15 +72,55 @@
   <details class="card ask" id="ask">
     <summary>Ask everyone before you record</summary>
     <p>Everyone who can be heard has to agree, every time. You can read this out:</p>
-    <blockquote lang="en">I would like to record this conversation for my notes. The recording stays with me. Is that all right with everyone?</blockquote>
-    <blockquote lang="de">Ich würde das Gespräch gern für meine Notizen aufnehmen. Die Aufnahme bleibt bei mir. Sind alle einverstanden?</blockquote>
+    <blockquote lang="en">I would like to record this conversation for my notes. <span id="audio-en"></span> Is that all right with everyone?</blockquote>
+    <blockquote lang="de">Ich würde das Gespräch gern für meine Notizen aufnehmen. <span id="audio-de"></span> Sind alle einverstanden?</blockquote>
     <div class="for-summaries">
-      <p>An AI service writes the summaries, so say that too, or untick the summary for that recording:</p>
+      <p>Only tick the summary box if everyone agrees to this too.</p>
       <blockquote lang="en">An AI service gets the text of our conversation to write me a summary. My computer takes out surnames and contact details first, but it can miss some.</blockquote>
       <blockquote lang="de">Ein KI-Dienst bekommt den Text unseres Gesprächs und schreibt mir eine Zusammenfassung. Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen.</blockquote>
     </div>
+    <div class="for-live-help">
+      <p>Live help is its own question. Read this out, or skip it when you already have everyone's consent another way (by email, or said before):</p>
+      <blockquote lang="en">While we talk, an AI assistant from Anthropic, a US company, can show me notes: from my own notes, and when I ask for it, from a web search. It only does that when I press a button. It gets the text of what we say, never the sound. My computer takes out surnames and contact details first, but it can miss some. Is that all right with everyone?</blockquote>
+      <blockquote lang="de">Während wir sprechen, kann mir ein KI-Assistent von Anthropic, einer US-Firma, Hinweise anzeigen: aus meinen eigenen Notizen und, wenn ich danach frage, aus einer Websuche. Das tut er nur, wenn ich eine Taste drücke. Er bekommt den Text des Gesprächs, nie den Ton. Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen. Sind alle einverstanden?</blockquote>
+    </div>
     <p>Ask again when someone joins later. If anyone says no, do not record.</p>
   </details>
+
+  <details class="card">
+    <summary>What leaves your computer</summary>
+    <p>Call content stays here by default. The list covers every feature, also those that are off on this computer. For summaries, the second computer and the notes folder, a missing or changed destination holds the transfer until you confirm again.</p>
+    <p><strong>Claude summaries</strong> With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery.</p>
+    <p><strong>Hermes summaries</strong> On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text.</p>
+    <p><strong>Ask</strong> With live help agreed, pressing Ask sends Claude filtered speech and speaker labels from up to 90 seconds since the latest yes, plus up to five filtered passages and titles, including ticket names and IDs. These can be results you ticked in Search everything. Client material also needs permission in the settings.</p>
+    <p><strong>Web</strong> Claude receives your confirmed words and a search instruction. Private words you confirm twice go too. Claude controls the actual query. This app cannot verify it. Opening a result contacts that website.</p>
+    <p><strong>Claude usage data</strong> Claude can send usage and error reports to Anthropic and its providers. Its settings file is excluded. The app passes through DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DO_NOT_TRACK and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.</p>
+    <p><strong>Second computer</strong> With remote transcription enabled and approved, SSH carries the complete audio or video file, checksum, model, language and processing options to the configured host.</p>
+    <p><strong>Plane</strong> Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text.</p>
+    <p><strong>Cloud storage</strong> Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw.</p>
+    <p><strong>Signed-in devices</strong> Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete.</p>
+    <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Summaries, preview, Ask, Web suggestions and searches can fetch the name model, even before search confirmation. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
+    <p><strong>Windows setup and updates</strong> Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates contact the configured Git remote or GitHub for the project page and ZIP.</p>
+    <p><strong>Microsoft</strong> The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too.</p>
+    <p><strong>Optional scripts</strong> Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models.</p>
+  </details>
+
+  <section id="package" class="card package" aria-labelledby="package-title" hidden>
+    <h2 id="package-title">Package for the call</h2>
+    <p class="hint">Pages and tickets you can search during the call. Search runs here. Reading sources can contact Plane and cloud storage. When live help is on for the call, pressing Ask sends the best passages. Surnames and contact details are taken out first, but some can be missed.</p>
+    <div id="package-body"></div>
+    <form id="package-search" hidden>
+      <div id="package-everything"></div>
+      <label class="remark"><span>Search words</span>
+        <input id="package-words" type="text" autocomplete="off" maxlength="2000"></label>
+      <div class="actions">
+        <button class="primary" id="package-find">Search</button>
+        <button type="button" id="package-clear" class="quiet">Hide results</button>
+      </div>
+      <ol id="package-found" class="found"></ol>
+    </form>
+    <p id="package-message" class="message" role="status"></p>
+  </section>
 
   <form id="record" class="card" hidden>
     <h2>Record a call on this computer</h2>
@@ -51,14 +131,15 @@
       <label class="remark"><span>The others, as played by this computer</span><select id="device-computer"></select></label>
       <p class="hint">Everything this computer plays is recorded, not only the call. With headphones the two sides are kept apart better.</p>
     </details>
-    <button class="primary record" id="record-button" disabled>Start recording</button>
+    <button class="primary record" id="record-button" disabled aria-describedby="record-why">Start recording</button>
+    <p id="record-why" class="hint">Choose one of the two answers above first.</p>
     <p id="record-message" class="message" role="status"></p>
   </form>
 
   <form id="add" class="card">
-    <h2>Add a recording</h2>
+    <h2>Add a sound file you already have</h2>
     <label class="file">
-      <span id="file-name">Choose a recording</span>
+      <span id="file-name">Choose a file</span>
       <input id="file" type="file" accept="audio/*,.m4a,.mp3,.mp4,.wav,.ogg,.oga,.opus,.flac,.webm,.aac,.amr,.3gp">
     </label>
     <div id="add-rest" hidden>
@@ -69,14 +150,81 @@
     <p id="add-message" class="message" role="status"></p>
   </form>
 
-  <section aria-labelledby="list-title">
+  <p class="hint package-note">Recordings are hidden while a package is open, because their names can name other clients.</p>
+  <section id="recordings" aria-labelledby="list-title">
     <h2 id="list-title">Recordings</h2>
     <p id="notice" class="banner" hidden></p>
     <ul id="jobs"></ul>
-    <p id="empty" class="hint" hidden>Nothing here yet. Add a recording above.</p>
+    <p id="empty" class="hint" hidden>Nothing here yet. Your recordings and the files you add appear here.</p>
   </section>
 </main>
 
 <main id="detail" hidden></main>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form id="settings-form" method="dialog">
+    <h2 id="settings-title">Settings</h2>
+    <fieldset>
+      <legend>Transcript</legend>
+      <label class="choice"><input id="set-transcription" type="checkbox"> <span>Write a final transcript after saving a recording</span></label>
+      <p id="set-live-state" class="hint"></p>
+      <p id="set-transcription-where" class="hint"></p>
+      <label class="remark"><span>Speech model</span><select id="set-model"></select></label>
+      <p id="set-model-note" class="hint"></p>
+      <label class="remark"><span>Language spoken</span>
+        <select id="set-language">
+          <option value="">Detect it</option>
+          <option value="de">German</option>
+          <option value="en">English</option>
+          <option value="fr">French</option>
+          <option value="es">Spanish</option>
+          <option value="it">Italian</option>
+          <option value="pt">Portuguese</option>
+          <option value="nl">Dutch</option>
+          <option value="pl">Polish</option>
+          <option value="tr">Turkish</option>
+        </select></label>
+      <label class="remark"><span>Runs on</span>
+        <select id="set-device">
+          <option value="auto">The graphics card if it works, else the processor</option>
+          <option value="cuda">The graphics card only</option>
+          <option value="cpu">The processor only</option>
+        </select></label>
+    </fieldset>
+    <fieldset>
+      <legend>Summaries</legend>
+      <label class="choice"><input id="set-summaries" type="checkbox"> <span>Let Claude write a summary of a recording</span></label>
+      <p id="set-summaries-note" class="hint">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and you must opt in for each recording.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Notes</legend>
+      <label class="remark"><span>Folder for draft notes, for example an Obsidian inbox. Empty for none.</span>
+        <input id="set-inbox" type="text" autocomplete="off" spellcheck="false"></label>
+    </fieldset>
+    <fieldset id="set-icons" hidden>
+      <legend>Icons</legend>
+      <label class="choice"><input id="set-icon-desktop" type="checkbox"> <span>Icon on the desktop</span></label>
+      <label class="choice"><input id="set-icon-start" type="checkbox"> <span>Entry in the Start menu</span></label>
+      <p class="hint">Without both, start the program with the file "Call Assistant.cmd" in its folder.</p>
+    </fieldset>
+    <p id="settings-message" class="message" role="status"></p>
+    <div class="actions">
+      <button class="primary" id="settings-save">Save</button>
+      <button type="button" id="settings-cancel">Cancel</button>
+    </div>
+    <details id="settings-more">
+      <summary>Everything else</summary>
+      <p class="hint">These are changed in the settings file. Restart after editing. A change of destination requires fresh confirmation.</p>
+      <ul id="settings-rest" class="hint"></ul>
+      <p id="settings-file" class="hint"></p>
+      <button type="button" id="settings-open-file">Open the settings file</button>
+    </details>
+    <p id="settings-closing" class="hint"></p>
+  </form>
+</dialog>
+<dialog id="app-closed" aria-labelledby="app-closed-title">
+  <h2 id="app-closed-title">Call Assistant is closed</h2>
+  <p>You can close this window. To open it again, use the Call Assistant icon.</p>
+</dialog>
 </body>
 </html>

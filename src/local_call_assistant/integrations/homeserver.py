@@ -21,6 +21,7 @@ and keeps nothing (see homeserver_server). The call is constrained:
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -94,7 +95,8 @@ def build_command(ssh: str, config: HomeserverConfig, transcription: Transcripti
 
 
 def transcribe_remote(config: HomeserverConfig, transcription: TranscriptionConfig,
-                      audio_path: Path, sha256: str, resolve=resolve_ssh) -> Transcript:
+                      audio_path: Path, sha256: str, resolve=resolve_ssh,
+                      context: StageContext | None = None) -> Transcript:
     command = build_command(resolve(config.ssh_command), config, transcription, sha256)
     with open(audio_path, "rb", buffering=0) as audio:
         # The opened object must be the regular file that passed the spool's
@@ -109,7 +111,9 @@ def transcribe_remote(config: HomeserverConfig, transcription: TranscriptionConf
         if _sha256_of(audio) != sha256:
             raise HomeserverError("spooled audio changed before it could be sent")
         audio.seek(0)  # the child inherits this position
-        code, output = _run(command, audio, config.timeout_seconds)
+        if context:
+            context.require_consent()
+        code, output = _run(command, audio, config.timeout_seconds, context)
     if code != 0:
         raise HomeserverError(EXIT_MESSAGES.get(code, f"homeserver transcription failed (exit {code})"))
     return _parse(output, sha256)
@@ -121,7 +125,7 @@ def homeserver_handler(transcription: TranscriptionConfig, config: HomeserverCon
         if not transcription.enabled:
             raise StageSkipped("transcription is disabled in the configuration")
         result = transcribe_remote(config, transcription, context.audio_path,
-                                   context.manifest.sha256, resolve)
+                                   context.manifest.sha256, resolve, context)
         return write_transcript(context.spool.root, context.manifest.job_id, result, "homeserver")
     return handle
 
@@ -133,14 +137,19 @@ def _sha256_of(handle: BinaryIO) -> str:
     return digest.hexdigest()
 
 
-def _run(command: list[str], audio: BinaryIO, timeout: float) -> tuple[int, bytes]:
+def _run(command: list[str], audio: BinaryIO, timeout: float,
+         context: StageContext | None = None) -> tuple[int, bytes]:
     # stdout goes to a temporary file rather than memory; no pipes, so the
     # timeout always holds. Its size is watched while ssh runs, so a server
     # that keeps writing is stopped instead of filling the disk.
     with tempfile.TemporaryFile(prefix="lca-homeserver-") as output:
         try:
-            process = subprocess.Popen(command, stdin=audio, stdout=output,
-                                       stderr=subprocess.DEVNULL)
+            # Serialize only launch with CLI withdrawal, never the network wait.
+            with context.spool.consent.locked(context.manifest.job_id) if context else nullcontext():
+                if context:
+                    context.require_consent()
+                process = subprocess.Popen(command, stdin=audio, stdout=output,
+                                           stderr=subprocess.DEVNULL)
         except OSError:
             raise HomeserverError("ssh could not be started") from None
         try:
