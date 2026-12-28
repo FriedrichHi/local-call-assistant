@@ -297,7 +297,7 @@
       if (list.state !== "ready") {
         needs.push((list.state === "missing" ? "The file with your clients and sources is not there yet: " : "The file with your clients and sources cannot be used as it is: ")
           + (list.usual_place ? '"live-help.toml", in the same folder as your recordings.' : "the one the settings file names under [live_help].")
-          + ' Until that is put right, you cannot bring pages to a call, and "Web" does not work.'
+          + ' Open Clients and sources here. Until that is put right, you cannot bring pages to a call, and "Web" does not work.'
           + (live ? ' "Ask" then uses only what is said.' : ""));
       } else if (!live) needs.push('For "Web" you then type the search words yourself.');
     }
@@ -519,6 +519,18 @@
     }
   }
 
+  byId("edit-list").addEventListener("click", () => {
+    write("list-saved", "");
+    editSources(ask, async ({ needs_restart }) => {
+      write("list-saved", "List saved. " + (needs_restart
+        ? (desktop ? "Use Save in Settings to restart with the new settings." : "Restart the program to use the new settings.")
+        : "The next package will use it."));
+      byId("help-check").focus();
+      await refreshNotes();
+      await checkHelp();
+    });
+  });
+  byId("settings").addEventListener("close", () => write("list-saved", ""));
   choice.addEventListener("change", marks);
   byId("names-download").addEventListener("click", () => download({}));
   byId("names-cancel").addEventListener("click", () => download({ cancel: downloadRun }));

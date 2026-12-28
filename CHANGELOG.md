@@ -4,6 +4,9 @@ There are no releases yet.
 
 ## Unreleased (0.2.0, now as beta 1)
 
+- Make or change the list for live help in **Settings → Live help → Clients and sources**.
+  See what each call can read and what Ask may send before saving. New sources stay
+  hidden until sorted. Windows also has a folder picker.
 - **Change microphones or speakers during a Windows recording**, even while
   paused. Both names appear before you start. This browser remembers devices
   you chose and used. If both devices stop, you have a minute to choose another

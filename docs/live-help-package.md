@@ -16,7 +16,15 @@ server stops, or 12 hours after it was made.
 ## Turning it on
 
 Under **Settings** on the page, or in `config.toml` on the laptop, which also has the other choices.
-Settings says if the rule file is missing or cannot be used. The switch only offers live help:
+Open **Live help → Clients and sources** on this computer to set up
+[the list](live-help-rule.md). On Windows you can choose a folder in a window. On any
+system you can type the full path. The page shows the ID each client goes by when you
+pack. Sort each source before using it. Removing a client leaves their sources hidden
+and stops checking for their names in other pages.
+
+Save the list and check the results under **Check live help**. The next package reads the
+file again. Restart if Settings says the program still uses older settings. The switch
+only offers live help:
 every call still starts with it off and asks for a yes.
 
 ```toml

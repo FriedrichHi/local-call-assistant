@@ -3,6 +3,35 @@
 The packer and "Search everything" use these checks before reading a source.
 The code is in `src/local_call_assistant/live_help/`.
 
+## Make your list
+
+On the computer that records, open **Settings → Live help → Clients and sources**.
+Finish any recording and end any package first.
+
+1. Add each client and other spellings of their name. Each needs at least three letters.
+   Leave sharing off unless your agreement lets pages go to Claude.
+2. Add a folder by its full path, or press **Choose folder** on Windows. The page checks
+   the path without listing anything inside. Choose a specific folder, outside the
+   recordings. Avoid links, network drives, your whole home folder or a whole cloud
+   folder. List any extra subfolders to skip, one per line.
+3. For Plane type the short project key, such as `SSG`. Set the project ID and workspace
+   [separately](live-help-package.md#turning-it-on). The API key belongs in the
+   environment, usually `PLANE_API_KEY`. The page never asks Plane for a project list.
+4. A new source stays hidden. Pick a client or **Mine**. Passages from Mine can go to
+   Claude on Ask when everyone agreed. Removing a client leaves their sources unsorted.
+   Their names also stop protecting mentions in other pages.
+5. Press **Review before saving**. Check each call, including one without a client.
+   This shows what the rules allow. It cannot tell which pages will pass the text checks
+   or whether Plane will answer. **Save list** keeps one previous copy with `.bak`
+   added to the filename and runs **Check live help**. It leaves the live help switch alone.
+
+The page keeps comments, order and extra exclusions. If another editor changed the file,
+open the list again. If the file has a mistake or an edit cannot be made safely, use
+**Open the file**. For a custom filename or without the Windows editor, the page gives the location.
+For example, the page can keep a list written across several lines but may need you to
+edit that list in the file. The editor accepts up to 50 clients and 50 sources and
+limits each request and file to 64 KiB.
+
 ## Check the list before a call
 
 In Settings, under Live help, press **Check live help**. It checks the file and reports
@@ -120,7 +149,8 @@ The full lists are in `rule.py`. The source's own `never` folders come on top of
 
 ## The settings file
 
-Create `live-help.toml` beside `config.toml` on this computer. Keep it out of the repository. An invented example, with Windows paths (the
+Settings writes `live-help.toml` in the recordings folder unless `[live_help] rule_file`
+names another local file. Keep it out of the repository and away from synced folders. An invented example, with Windows paths (the
 tests use Linux paths, so this example itself is not parsed by them):
 
 ```toml

@@ -91,6 +91,16 @@ class Desk:
         self._ended = ""  # why the last package ended, shown until the next one
 
     # ----- reading ---------------------------------------------------------------
+    def package_open(self) -> bool:
+        with self._lock:
+            self._expire()
+            return self._packing is not None or self._package is not None
+
+    def list_changed(self) -> None:
+        # A stale picker must not pack a source whose path or owner changed under it.
+        with self._lock:
+            self._generation += 1
+
     def state(self) -> dict[str, Any]:
         """For the page. While a package exists, other clients are not even listed."""
         with self._lock:
@@ -102,12 +112,12 @@ class Desk:
                 return {"stage": "searching" if self._index else "review",
                         "generation": self._generation, **self._package.review(),
                         "everything": self._everything_state()}
-            ended = self._ended
+            ended, generation = self._ended, self._generation
         try:
             rule = self._rule()
         except DeskError as error:
             return {"stage": "settings", "problem": str(error), "ended": ended}
-        return {"stage": "pick", "generation": self._generation,
+        return {"stage": "pick", "generation": generation,
                 "clients": [MINE, *(c.id for c in rule.clients)], "ended": ended}
 
     def sources(self, client: str) -> dict[str, Any]:
@@ -336,8 +346,10 @@ class Desk:
     def _rule(self) -> Rule:
         try:
             return load_rule(self.rule_file, self.inbox)
-        except RuleError as error:
-            raise DeskError(f"the live-help settings cannot be used: {error}") from None
+        except RuleError:
+            # Unknown TOML keys can themselves contain private text.
+            raise DeskError("The live-help settings cannot be used. "
+                            "Open Clients and sources in Settings.") from None
 
     def _current(self, generation: int) -> None:
         """Called with the lock held: the action must mean the package that exists now."""

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -18,13 +20,29 @@ TRIAL_FAILED = "Claude could not answer. Check the installation and connection."
 SENTENCE = "Mr. Okonkwo will call you back on Thursday."
 
 
+def network_mount(path: Path) -> bool:
+    """On Linux a network mount looks like an ordinary path. Check before any stat."""
+    if not sys.platform.startswith("linux"):
+        return False
+    remote = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "ceph", "autofs", "afs"}
+    with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as mounts:
+        for line in mounts:
+            fields, _, kind = line.partition(" - ")
+            fs = kind.split()[0]
+            if fs in remote or fs.startswith("fuse."):
+                mount = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields.split()[4])
+                if path.absolute().is_relative_to(mount):
+                    return True
+    return False
+
+
 def _local(path: Path) -> bool:
     """False on a network or in cloud storage: looking there could contact it.
 
     Ancestors are inspected in order before a child is touched. A link can lead anywhere,
     so it raises Unsafe before anything behind it is looked at; the reader refuses it too.
     """
-    if str(path).startswith(("//", "\\")):
+    if str(path).startswith(("//", "\\")) or network_mount(path):
         return False
     if os.name == "nt":
         import ctypes
@@ -45,12 +63,8 @@ def _local(path: Path) -> bool:
 def _readable(source: rule.Source) -> bool:
     try:
         root = reader._open_root(source)
-        try:
-            with os.scandir(root.fd if root.fd is not None else root.path) as entries:
-                next(entries, None)
-            return True
-        finally:
-            root.close()
+        root.close()  # Never list even the first entry.
+        return True
     except (OSError, ValueError, reader.Unsafe):
         return False
 
@@ -77,16 +91,32 @@ def _mistake(error: rule.RuleError) -> str:
     # Unknown keys include the actual text from the file. Never echo a parser message.
     text = str(error)
     for prefix, advice in (
-        ("cannot read the live-help settings: FileNotFoundError", "is missing. Create it for Web and packages."),
+        ("cannot read the live-help settings: FileNotFoundError", "is missing. Open Clients and sources in Settings."),
         ("cannot read the live-help settings: TOMLDecodeError", "has a syntax error. Check the TOML."),
         ("cannot read", "cannot be read. Check the file and its encoding."),
         ("unknown", "has an unknown setting. Check the field names."),
+        ("each tracker project", "lists a Plane project twice. Keep just one copy."),
+        ("each client id", "uses the same client ID twice."),
+        ("each source id", "uses the same source ID twice."),
         ("each", "has a repeated or malformed entry. Check the lists and IDs."),
         ("a source names", "refers to an unknown client. Check the client IDs."),
-        ("a folder", "has an invalid folder. Check the local folder names."),
+        ("a folder source needs", "needs a full path to a local folder."),
+        ("a folder source lies", "has an unsafe folder name or one on the never-list."),
+        ("a folder source takes", "has a Plane project on a folder. Use a path only."),
+        ("a tracker source takes", "has a path or subfolder on a Plane project."),
+        ("client name", "needs a non-empty client name."),
+        ("folder path", "needs a full path to a local folder."),
+        ("tracker project", "needs a short Plane project key like SSG."),
+        ("never ", "needs a subfolder like notes/old, without a drive or .."),
+        ("'clients'", "needs a list of clients."),
+        ("'sources'", "needs a list of sources."),
+        ("'names'", "needs a list of names."),
+        ("'never'", "needs a list of subfolders to skip."),
+        ("'never_trackers'", "needs a list of Plane projects to skip."),
         ("source 'kind'", "needs a kind for each source. Use folder or tracker."),
         ("client 'send'", "needs true or false for send."),
         ("every client", "needs a name of at least three letters for each client."),
+        ("'mine'", "uses the reserved client ID mine."),
         ("ids", "needs IDs with lowercase letters, digits or dashes."),
     ):
         if text.startswith(prefix):
@@ -102,7 +132,7 @@ def _sources(config: Config) -> tuple[list[str], bool]:
         # Checking the list does not require resolving the user's notes destination.
         parsed = rule.load_rule(path)
     except FileNotFoundError:
-        return ["live-help.toml is missing. Create it for Web and packages."], False
+        return ["live-help.toml is missing. Open Clients and sources in Settings."], False
     except rule.RuleError as error:
         return ["live-help.toml " + _mistake(error)], False
     except (OSError, ValueError, RuntimeError, reader.Unsafe):
@@ -140,7 +170,7 @@ def needs_attention(config: Config) -> bool:
             or not names.model_is_here() or not _sources(config)[1])
 
 
-def local(config: Config) -> dict[str, Any]:
+def local(config: Config, saved: Config | None = None) -> dict[str, Any]:
     lines = ["Live text is on." if config.live.enabled else "Turn on live text for Ask."]
     lines.append("The speech model for live text is here." if settings.model_is_here(config.live.model)
                  else "The live speech model is not here yet. The first live text downloads it.")
@@ -160,7 +190,9 @@ def local(config: Config) -> dict[str, Any]:
     except Exception:
         lines.append(FAILED)
         found = False
-    lines.extend(_sources(config)[0])
+    if saved and saved.live_help.rule_file != config.live_help.rule_file:
+        lines.append("Checking the saved list. Restart to use it for calls.")
+    lines.extend(_sources(saved or config)[0])
     return {"lines": lines, "can_try": found}
 
 

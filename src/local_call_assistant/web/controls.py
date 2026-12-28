@@ -22,14 +22,15 @@ import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from local_call_assistant import settings, version
-from local_call_assistant.config import Config, config_path, load_config
+from local_call_assistant.config import LIVE_HELP_RULE_FILE, Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
-from local_call_assistant.desktop import download, first_start, shortcuts, updates
+from local_call_assistant.desktop import download, first_start, folder_picker, shortcuts, updates
 from local_call_assistant.integrations import claude_cli
-from local_call_assistant.live_help import checks
+from local_call_assistant.live_help import checks, list_file, sources
 from local_call_assistant.web.auth import Gate
 from local_call_assistant.web.service import RequestError, Service
 
@@ -89,6 +90,7 @@ class Controls:
         self._lock = threading.RLock()
         self.download = download.name_download()
         self._checking = False
+        self._picker = threading.Lock()
         self._requests: list[str] = []
         self.updates = updates.Updates(self)
         self._offered: tuple[tuple[str, ...], list[claude_cli.Program]] | None = None
@@ -287,6 +289,9 @@ class Controls:
                 return {"message": checks.trial(config)}
             if action == "notice":
                 return {"warn": checks.needs_attention(config)}
+            saved = self._settings_now()
+            if saved.live_help.rule_file != config.live_help.rule_file:
+                return checks.local(config, saved)
             return checks.local(config)
         except Exception:
             raise RequestError("Could not check live help. Check the settings file.", 409) from None
@@ -426,6 +431,68 @@ class Controls:
             if desk.state()["stage"] in PACKAGE_OPEN:
                 raise RequestError(BESIDE_A_PACKAGE, 409)
             yield
+
+    @contextmanager
+    def _editing_list(self) -> Iterator[Config]:
+        desk = self.service.live_help
+        with desk._lock if desk else nullcontext():
+            if desk and desk.package_open():
+                raise RequestError(BESIDE_A_PACKAGE, 409)
+            with self._lock:
+                self._before_call()
+                # Never fall back to a previously configured destination on a parse error.
+                yield load_config(self.service.config.runtime_root)
+
+    def clients_and_sources(self, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            if body == {"action": "choose"} and os.name == "nt":
+                return self._choose_folder()
+            with self._editing_list() as config:
+                if body == {"action": "open"}:
+                    return _open_list(config)
+            # A slow drive or summary must not hold up recording. Check both guards again
+            # before returning anything private or committing a prepared change.
+            result = sources.prepare(config, body)
+            with self._editing_list() as now:
+                if (now.live_help.rule_file != config.live_help.rule_file
+                        or now.obsidian.inbox != config.obsidian.inbox):
+                    raise list_file.Problem(list_file.CHANGED)
+                if isinstance(result, dict):
+                    return result
+                if result.path != list_file.location(now):
+                    raise list_file.Problem(list_file.CHANGED)
+                result.publish()
+                desk = self.service.live_help
+                if desk:
+                    desk.list_changed()
+                running = self.service.config
+                return {"needs_restart": (running.live_help != now.live_help
+                                          or running.obsidian.inbox != now.obsidian.inbox)}
+        except RequestError:
+            raise
+        except list_file.Problem as error:
+            raise RequestError(str(error), 409) from None
+        except Exception:
+            # No exception from the filesystem, parser or child process goes to HTTP or logs.
+            raise RequestError("Cannot use the list. Check the settings file and access.", 409) from None
+
+    def _choose_folder(self) -> dict[str, Any]:
+        with self._editing_list():
+            if not self._picker.acquire(blocking=False):
+                raise RequestError("A folder window is already open.", 409)
+        try:
+            # Never keep the recording or package lock while someone browses.
+            path = folder_picker.choose()
+        except subprocess.TimeoutExpired:
+            raise RequestError("The folder window timed out. Try again or type the path.", 409) from None
+        except Exception:
+            raise RequestError("The folder window failed. Type the full path.", 409) from None
+        finally:
+            self._picker.release()
+        with self._editing_list() as config:
+            if path:
+                sources.folder(config, path)
+            return {"path": path}
 
     def open_settings_file(self) -> dict[str, Any]:
         """Show the settings file in the editor every Windows has."""
@@ -602,6 +669,41 @@ def post_settings(handler: Handler) -> None:
     _answer(handler, lambda: controls.save_settings(body))
 
 
+def _open_list(config: Config) -> dict[str, Any]:
+    path = list_file.location(config)
+    if list_file.entry(path) is None:
+        raise RequestError("There is no file yet.", 409)
+    if os.name == "nt" and path.name == LIVE_HELP_RULE_FILE:
+        # No private name on a command line. A custom filename gets the manual fallback.
+        editor = Path(os.environ["SystemRoot"]) / "System32" / "notepad.exe"
+        try:
+            subprocess.Popen([str(editor), LIVE_HELP_RULE_FILE], cwd=path.parent,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError:
+            return {"opened": False, "file": str(path)}
+        return {"opened": True}
+    return {"opened": False, "file": str(path)}
+
+
+def post_sources(handler: Handler) -> None:
+    try:
+        if handler._only("Content-Type") != "application/json":
+            raise ValueError
+        length = handler._length()
+        if length > list_file.MAX_BYTES:
+            raise RequestError("The list is too large for this page.", 413)
+        raw = handler.rfile.read(length)
+        body = json.loads(raw.decode("utf-8"), object_pairs_hook=updates.manifest.unique)
+        if len(raw) != length or type(body) is not dict:
+            raise ValueError
+    except RequestError:
+        raise
+    except (ValueError, RecursionError):
+        raise RequestError("The request is malformed.") from None
+    handler._json(_controls(handler).clients_and_sources(body))
+
+
 def post_check(handler: Handler, action: str) -> None:
     if handler._body():
         raise RequestError("the request is malformed")
@@ -670,7 +772,7 @@ def get_file(handler: Handler, name: str) -> None:
 
 # (method, pattern, handler, only on this computer). All of them need a session.
 ROUTE_SPECS = (
-    ("GET", r"/static/(controls\.js|controls\.css|setup\.js|setup\.css|updates\.js)", get_file, False),
+    ("GET", r"/static/(controls\.js|controls\.css|sources\.js|setup\.js|setup\.css|updates\.js)", get_file, False),
     ("GET", "/api/app", get_state, True),
     ("GET", "/api/app/updates", get_updates, True),
     ("POST", "/api/app/updates", post_updates, True),
@@ -678,6 +780,7 @@ ROUTE_SPECS = (
     ("POST", "/api/app/code", post_code, True),
     ("GET", "/api/app/settings", get_settings, True),
     ("POST", "/api/app/settings", post_settings, True),
+    ("POST", "/api/app/settings/sources", post_sources, True),
     ("POST", "/api/app/settings/open-file", post_open_settings_file, True),
     ("POST", r"/api/app/settings/(check|trial|notice)", post_check, True),
     ("GET", "/api/app/settings/download", get_download, True),
