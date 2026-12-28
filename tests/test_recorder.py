@@ -36,6 +36,7 @@ class FakeCapture(Capture):
         self.on_audio = on_audio
         self.gone: set[str] = set()
         self.closed = threading.Event()
+        self.closed_at: float | None = None
         self.threads = [threading.Thread(target=self._play, args=(side,), daemon=True) for side in TONE]
         for thread in self.threads:
             thread.start()
@@ -61,6 +62,8 @@ class FakeCapture(Capture):
         self.gone.add(side)
 
     def close(self) -> None:
+        # Same clock as Recorder. The WAV ends here, before finalizing the file.
+        self.closed_at = time.perf_counter()
         self.closed.set()
 
 
@@ -145,17 +148,26 @@ def test_both_sides_are_recorded_and_kept_apart(desk: Desk) -> None:
 
 def test_a_pause_is_not_in_the_file(desk: Desk) -> None:
     job_id = desk.recorder.start(AGREED, {})
+    running = desk.recorder._running
     time.sleep(1.0)
     desk.recorder.pause()
+    before = running.paused_at - running.started
     paused = desk.recorder.status()
+    assert abs(paused["seconds"] - before) < 0.1
     time.sleep(1.5)
     assert desk.recorder.status()["state"] == "paused"
     assert desk.recorder.status()["seconds"] == paused["seconds"]
-    desk.recorder.resume()
+    with desk.recorder._lock:
+        desk.recorder.resume()
+        resumed = running.last_tick
     time.sleep(1.0)
-    assert abs(desk.recorder.status()["seconds"] - paused["seconds"] - 1.0) < 0.3
+    with desk.recorder._lock:
+        seconds = desk.recorder.status()["seconds"]
+        assert abs(seconds - before - (desk.recorder._clock() - resumed)) < 0.3
     desk.recorder.stop()
-    assert abs(len(desk.audio(job_id)) / RATE - 2.0) < 0.3
+    after = desk.backend.captures[0].closed_at - resumed
+    assert before >= 1 and after >= 1
+    assert abs(len(desk.audio(job_id)) / RATE - (before + after)) < 0.3
 
 
 def test_stopping_while_paused_saves(desk: Desk) -> None:
