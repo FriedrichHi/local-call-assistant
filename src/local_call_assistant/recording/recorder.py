@@ -186,6 +186,8 @@ class Recorder:
             now = self._clock()
             self._drop_waiting(running)
             running.not_recorded += now - running.paused_at
+            if running.lost_since is not None:  # the minute goes on where the pause stopped it
+                running.lost_since += now - running.paused_at
             running.paused_at, running.last_tick = None, now
             running.timeline = Timeline(self._recorded_time(running, now))
             running.heard_at = dict.fromkeys(Timeline.SIDES, now)
@@ -265,7 +267,7 @@ class Recorder:
                            and now - running.heard_at[side] > SILENT_SECONDS],
                 "lost": sorted(running.devices.lost), "overflows": running.overflows,
                 "devices": running.devices.status(),
-                "waiting_seconds": (None if running.lost_since is None else
+                "waiting_seconds": (None if running.lost_since is None or state == "paused" else
                                     max(0, math.ceil(DEVICE_WAIT_SECONDS - (now - running.lost_since)))),
                 "live": _live_status(running.live),
             }
@@ -316,19 +318,17 @@ class Recorder:
         self._check_alone(running, now)
         if not self._is_shown(now):
             running.devices.cancel_changes("The page stopped responding before the change finished.")
-        if running.paused_at is not None:
-            running.lost_since = None  # nothing is missed in a pause; it counts from Continue on
-        if running.lost_since is not None and now - running.lost_since >= DEVICE_WAIT_SECONDS:
+        if (running.lost_since is not None and running.paused_at is None
+                and now - running.lost_since >= DEVICE_WAIT_SECONDS):
             running.stop_reason = "Both sound devices stopped. The recording was saved."
         if running.stop_reason is not None:
             return
         running.devices.check(now)
         running.overflows = running.devices.overflows()
-        if running.devices.lost == set(Timeline.SIDES) and running.paused_at is None:
-            if running.lost_since is None:
-                running.lost_since = now
-        else:
+        if running.devices.lost != set(Timeline.SIDES):
             running.lost_since = None
+        elif running.lost_since is None and running.paused_at is None:
+            running.lost_since = now  # nothing is missed in a pause
         if running.paused_at is None:
             self._write_settled(running, now, everything=False)
         else:

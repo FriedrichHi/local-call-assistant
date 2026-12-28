@@ -370,3 +370,44 @@ def test_a_pause_without_devices_does_not_end_the_recording(call):
     assert call.rec.status()["state"] == "paused" and call.rec.status()["waiting_seconds"] is None
     call.rec.resume(call.job)
     until(lambda: call.rec.status()["waiting_seconds"] == 60)
+
+
+@pytest.mark.parametrize(("opens_after", "sends_after", "failure"), [
+    (9.9, 2.9, None), (9.9, 3.1, "sent no sound"), (10.1, 0, "too long")])
+def test_opening_and_sending_each_have_their_own_time(call, opens_after, sends_after, failure):
+    from local_call_assistant.recording.devices import Source
+
+    source = Source("x", 0.0)
+    source.opened_at, source.first = opens_after, opens_after + sends_after
+    source.capture = Stream(lambda *a: None, microphone="x")
+    devices = call.rec._running.devices
+    with call.rec._lock:
+        devices.pending[MIC] = source
+        devices.check(opens_after + 0.05 if failure == "too long" else opens_after + sends_after)
+    assert (failure or "") in call.device()["failure"]
+    assert call.device()["id"] == ("left" if failure else "x")
+
+
+def test_a_pause_stops_the_minute_but_does_not_give_a_new_one(call):
+    call.initial.gone.update((MIC, OUT))
+    until(lambda: call.rec.status()["waiting_seconds"] == 60)
+    for _ in range(5):
+        with call.rec._lock:
+            call.now += 9
+            call.rec.answered()
+        until(lambda: call.rec._running.last_tick == call.now)
+    assert call.rec.status()["waiting_seconds"] == 15
+    call.rec.pause(call.job)
+    assert call.rec.status()["waiting_seconds"] is None  # at once, not with the next look
+    for _ in range(12):
+        with call.rec._lock:
+            call.now += 9
+            call.rec.answered()
+        until(lambda: call.rec._running.last_tick == call.now)
+    call.rec.resume(call.job)
+    assert call.rec.status()["waiting_seconds"] == 15
+    call.now += 8
+    call.rec.answered()
+    until(lambda: call.rec._running.last_tick == call.now)
+    call.now += 7
+    until(lambda: call.saved)
