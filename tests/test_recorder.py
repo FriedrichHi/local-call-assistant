@@ -129,13 +129,14 @@ def loudest_frequency(samples) -> float:
 
 def test_both_sides_are_recorded_and_kept_apart(desk: Desk) -> None:
     job_id = desk.recorder.start(AGREED, {})
-    begun = time.monotonic()
+    begun = desk.recorder._running.started
     time.sleep(3.0)
-    status = desk.recorder.status()
-    assert status["state"] == "recording" and status["job_id"] == job_id
-    assert abs(status["seconds"] - 3) < 0.3 and status["level"]["microphone"] > 0.1
+    with desk.recorder._lock:
+        status, so_far = desk.recorder.status(), desk.recorder._clock() - begun
+    assert so_far >= 3 and status["state"] == "recording" and status["job_id"] == job_id
+    assert abs(status["seconds"] - so_far) < 0.3 and status["level"]["microphone"] > 0.1
     desk.recorder.stop()
-    lasted = time.monotonic() - begun
+    lasted = desk.backend.captures[0].closed_at - begun  # the file is sealed after that
     assert desk.saved == [job_id] and desk.recorder.status()["state"] == "idle"
     manifest = desk.spool.load(job_id)
     assert manifest.status is JobStatus.COMPLETE and desk.spool.consent.get(job_id) == AGREED
@@ -172,10 +173,13 @@ def test_a_pause_is_not_in_the_file(desk: Desk) -> None:
 
 def test_stopping_while_paused_saves(desk: Desk) -> None:
     job_id = desk.recorder.start(AGREED, {})
+    running = desk.recorder._running
     time.sleep(0.5)
     desk.recorder.pause()
+    before = running.paused_at - running.started
     desk.recorder.stop()
-    assert desk.saved == [job_id] and 0.3 < len(desk.audio(job_id)) / RATE < 0.9
+    assert desk.saved == [job_id] and before >= 0.5
+    assert abs(len(desk.audio(job_id)) / RATE - before) < 0.3
 
 
 # ----- refusals ------------------------------------------------------------------
@@ -366,11 +370,13 @@ def test_a_slow_disk_is_not_mistaken_for_sleep(desk: Desk, monkeypatch: pytest.M
 
     job_id = desk.recorder.start(AGREED, {})
     monkeypatch.setattr(desk.spool, "append", append)
+    begun = desk.recorder._running.started
     time.sleep(5.0)
     assert desk.recorder.status()["message"] == ""
     desk.recorder.stop()
     audio = desk.audio(job_id)
-    assert held_up and abs(len(audio) / RATE - 5.0) < 0.4
+    lasted = desk.backend.captures[0].closed_at - begun
+    assert held_up and lasted >= 5 and abs(len(audio) / RATE - lasted) < 0.4
     windows = audio[RATE // 2:-RATE // 2, 0]
     windows = windows[:len(windows) // 800 * 800].reshape(-1, 800)
     assert (np.abs(windows).max(axis=1) > 5_000).all()  # the tone never stops
