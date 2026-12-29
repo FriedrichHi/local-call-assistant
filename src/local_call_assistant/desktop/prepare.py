@@ -26,6 +26,11 @@ STEP_MODEL, STEP_CHECK = "model", "check"
 PROGRESS_SECONDS = 0.5
 TEST_SECONDS, SAMPLE_RATE = 3, 16_000
 OFFLINE, DISK_FULL, OTHER = "offline", "disk", "other"
+NOT_HERE = "not-here"  # the model was to be on this computer already, and is not
+
+
+class ModelNotHere(RuntimeError):
+    """Nothing was to be downloaded, but the speech model is not on this computer."""
 NETWORK_WORDS = ("connect", "timeout", "timedout", "network", "offline", "resolve", "proxy",
                  "ssl", "getaddrinfo", "localentrynotfound")
 
@@ -50,11 +55,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--progress", help="file to append progress lines to")
     parser.add_argument("--no-graphics-card", action="store_true",
                         help="do not try the graphics card")
+    parser.add_argument("--no-download", action="store_true",
+                        help="use the model only if it is on this computer already")
     args = parser.parse_args(argv)
     progress = Progress(Path(args.progress) if args.progress else None)
     root = Path(args.home) if args.home else default_runtime_root()
     try:
-        result = prepare(args.model, root, progress, try_graphics_card=not args.no_graphics_card)
+        result = prepare(args.model, root, progress, try_graphics_card=not args.no_graphics_card,
+                         may_download=not args.no_download)
     except Exception as error:  # noqa: BLE001 - reported in plain words by the launcher
         print(json.dumps({"ok": False, "kind": kind_of(error),
                           "error": f"{type(error).__name__}: {error}"[:500]}))
@@ -64,8 +72,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def prepare(model: str, root: Path, progress: Progress, *,
-            try_graphics_card: bool) -> dict[str, object]:
-    folder, downloaded = fetch_model(model, progress)
+            try_graphics_card: bool, may_download: bool = True) -> dict[str, object]:
+    folder, downloaded = fetch_model(model, progress, may_download)
     device, problem = "cpu", None
     if try_graphics_card:
         progress.say(STEP_CHECK, "Trying the graphics card")
@@ -80,7 +88,7 @@ def prepare(model: str, root: Path, progress: Progress, *,
             "downloaded": downloaded, "settings": write_settings(root, model)}
 
 
-def fetch_model(model: str, progress: Progress) -> tuple[str, bool]:
+def fetch_model(model: str, progress: Progress, may_download: bool = True) -> tuple[str, bool]:
     """The folder of the model, and whether this setup downloaded all of it.
 
     A model that was partly here already (another program began it) is completed, but it
@@ -94,6 +102,8 @@ def fetch_model(model: str, progress: Progress) -> tuple[str, bool]:
             return folder, False
     except Exception:  # noqa: BLE001 - not on this computer yet, whatever the library calls it
         pass
+    if not may_download:
+        raise ModelNotHere(f"the speech model {model} is not on this computer")
     megabytes = next((m.megabytes for m in settings.MODELS if m.name == model), None)
     was_here = settings.model_folder(model).exists()
     done = threading.Event()
@@ -158,6 +168,8 @@ def kind_of(error: BaseException) -> str:
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
+        if isinstance(current, ModelNotHere):
+            return NOT_HERE
         if isinstance(current, OSError) and current.errno == errno.ENOSPC:
             return DISK_FULL
         words = f"{type(current).__name__} {current}".lower()

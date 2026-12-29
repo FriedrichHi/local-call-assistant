@@ -46,9 +46,9 @@
     ModelFrom    = 'huggingface.co/Systran'
     ModelLicence = 'MIT'
     Models = @(
-        @{ Name = 'tiny';     Megabytes = 75;   About = 'fastest, many mistakes' }
+        @{ Name = 'tiny';     Megabytes = 75;   About = 'smallest, many mistakes' }
         @{ Name = 'base';     Megabytes = 141;  About = 'fast, rough' }
-        @{ Name = 'small';    Megabytes = 464;  About = 'good on a processor' }
+        @{ Name = 'small';    Megabytes = 464;  About = 'good without a graphics card' }
         @{ Name = 'medium';   Megabytes = 1460; About = 'better, wants a graphics card' }
         @{ Name = 'large-v3'; Megabytes = 2948; About = 'most accurate, needs a graphics card to be quick' }
     )

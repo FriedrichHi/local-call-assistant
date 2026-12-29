@@ -8,17 +8,20 @@
 <link rel="stylesheet" href="/static/page.css">
 <link rel="stylesheet" href="/static/live-help.css">
 <link rel="stylesheet" href="/static/controls.css">
+<link rel="stylesheet" href="/static/setup.css">
 <script src="/static/controls.js" defer></script>
+<script src="/static/setup.js" defer></script>
 <script src="/static/page.js" defer></script>
 </head>
 <body class="package-unknown">
 <header>
-  <a href="#" class="home">Local Call Assistant</a>
+  <a href="#" class="home"><img src="/static/icon.svg" alt="" width="28" height="28"> Local Call Assistant</a>
   <button id="sign-out" class="quiet">Sign out this browser</button>
   <button id="app-settings" class="quiet" hidden>Settings</button>
   <button id="app-quit" class="quiet" hidden>Quit</button>
 </header>
 <p id="app-notice" class="banner notice" role="status" hidden></p>
+<div id="setup-note" class="note" hidden><p>Recording and transcripts are not set up yet.<span class="waits"> End the package for the call first, then set them up.</span></p><button type="button" id="setup-now">Set up now</button></div>
 <section id="recording" class="recording" aria-label="Recording in progress" hidden>
   <p class="now"><span class="dot" aria-hidden="true"></span> <strong id="rec-state">Recording</strong> <span id="rec-clock">00:00</span></p>
   <div class="levels">
@@ -67,6 +70,12 @@
   </div>
 </section>
 <p id="offline" class="banner" role="alert" hidden>No connection to the program. What you see may be out of date.</p>
+
+<main id="first-start" class="setup" aria-labelledby="setup-title" hidden>
+  <ol class="stages" id="setup-stages" aria-label="Setup"></ol>
+  <h1 id="setup-title" tabindex="-1"></h1>
+  <div id="setup-body"></div>
+</main>
 
 <main id="overview">
   <details class="card ask" id="ask">
@@ -129,7 +138,7 @@
       <summary>Microphone and speakers</summary>
       <label class="remark"><span>Your side</span><select id="device-microphone"></select></label>
       <label class="remark"><span>The others, as played by this computer</span><select id="device-computer"></select></label>
-      <p class="hint">Everything this computer plays is recorded, not only the call. With headphones the two sides are kept apart better.</p>
+      <p class="soft">Everything this computer plays is recorded, not only the call. With headphones the two sides are kept apart better.</p>
     </details>
     <button class="primary record" id="record-button" disabled aria-describedby="record-why">Start recording</button>
     <p id="record-why" class="hint">Choose one of the two answers above first.</p>
@@ -153,9 +162,11 @@
   <p class="hint package-note">Recordings are hidden while a package is open, because their names can name other clients.</p>
   <section id="recordings" aria-labelledby="list-title">
     <h2 id="list-title">Recordings</h2>
+    <div id="stored-only" class="note" hidden><p>No final transcript is written, because that is switched off. Recordings are stored without one.</p><button type="button" id="stored-only-settings" hidden>Open Settings</button></div>
+    <p id="switch-state" class="soft"></p>
     <p id="notice" class="banner" hidden></p>
     <ul id="jobs"></ul>
-    <p id="empty" class="hint" hidden>Nothing here yet. Your recordings and the files you add appear here.</p>
+    <p id="empty" class="soft" hidden>Nothing here yet. Your recordings and the files you add appear here.</p>
   </section>
 </main>
 
@@ -164,15 +175,29 @@
 <dialog id="settings" aria-labelledby="settings-title">
   <form id="settings-form" method="dialog">
     <h2 id="settings-title">Settings</h2>
-    <fieldset>
-      <legend>Transcript</legend>
-      <label class="choice"><input id="set-transcription" type="checkbox"> <span>Write a final transcript after saving a recording</span></label>
-      <p id="set-live-state" class="hint"></p>
-      <p id="set-transcription-where" class="hint"></p>
-      <label class="remark"><span>Speech model</span><select id="set-model"></select></label>
-      <p id="set-model-note" class="hint"></p>
-      <label class="remark"><span>Language spoken</span>
-        <select id="set-language">
+    <p class="soft">The i next to a setting opens an explanation.</p>
+    <section class="setting" data-setting="transcription">
+      <div class="head"><h3 id="label-transcription">Transcripts</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-transcription" aria-label="More about transcripts">i</button></div>
+      <p class="soft">Turns every recording you confirmed into text.</p>
+      <p id="set-transcription-where" class="soft"></p>
+      <p id="set-live-state" class="soft"></p>
+      <div class="more" id="more-transcription" hidden><p>When this is off, a recording is stored without a final transcript.</p><p>The first time a transcript is written, the speech model is downloaded from huggingface.co if it is not on this computer yet.</p></div>
+      <label class="check"><input id="set-transcription" type="checkbox"> <span>Write a final transcript after saving a recording</span></label>
+      <p class="default" id="default-transcription"></p>
+    </section>
+    <section class="setting" data-setting="model">
+      <div class="head"><h3 id="label-model">Speech model</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-model" aria-label="More about speech model">i</button></div>
+      <p class="soft">A larger model makes fewer mistakes and usually takes longer.</p>
+      <div class="more" id="more-model" hidden><p>tiny and base are for trying things out. small is good without a graphics card. medium and large-v3 want a graphics card to be quick.</p><p>Models are kept in one folder for all programs that use them. "What runs and where" below names it.</p></div>
+      <select id="set-model" aria-labelledby="label-model"></select>
+      <p id="set-model-note" class="soft"></p>
+      <p class="default" id="default-model"></p>
+    </section>
+    <section class="setting" data-setting="language">
+      <div class="head"><h3 id="label-language">Language spoken</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-language" aria-label="More about language spoken">i</button></div>
+      <p class="soft">The language of your calls. "Detect it" is right for most.</p>
+      <div class="more" id="more-language" hidden><p>Detection listens to the first half minute. If your calls often begin with silence or music, choose the language here.</p></div>
+      <select id="set-language" aria-labelledby="label-language">
           <option value="">Detect it</option>
           <option value="de">German</option>
           <option value="en">English</option>
@@ -183,43 +208,63 @@
           <option value="nl">Dutch</option>
           <option value="pl">Polish</option>
           <option value="tr">Turkish</option>
-        </select></label>
-      <label class="remark"><span>Runs on</span>
-        <select id="set-device">
+        </select>
+      <p class="default" id="default-language"></p>
+    </section>
+    <section class="setting" data-setting="device">
+      <div class="head"><h3 id="label-device">Runs on</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-device" aria-label="More about runs on">i</button></div>
+      <p class="soft">Where a transcript is calculated.</p>
+      <div class="more" id="more-device" hidden><p>A graphics card from NVIDIA is many times faster, and needs the graphics card parts. With the first choice, the processor takes over when the card cannot be used.</p></div>
+      <select id="set-device" aria-labelledby="label-device">
           <option value="auto">The graphics card if it works, else the processor</option>
           <option value="cuda">The graphics card only</option>
           <option value="cpu">The processor only</option>
-        </select></label>
-    </fieldset>
-    <fieldset>
-      <legend>Summaries</legend>
-      <label class="choice"><input id="set-summaries" type="checkbox"> <span>Let Claude write a summary of a recording</span></label>
-      <p id="set-summaries-note" class="hint">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and you must opt in for each recording.</p>
-    </fieldset>
-    <fieldset>
-      <legend>Notes</legend>
-      <label class="remark"><span>Folder for draft notes, for example an Obsidian inbox. Empty for none.</span>
-        <input id="set-inbox" type="text" autocomplete="off" spellcheck="false"></label>
-    </fieldset>
-    <fieldset id="set-icons" hidden>
-      <legend>Icons</legend>
-      <label class="choice"><input id="set-icon-desktop" type="checkbox"> <span>Icon on the desktop</span></label>
-      <label class="choice"><input id="set-icon-start" type="checkbox"> <span>Entry in the Start menu</span></label>
-      <p class="hint">Without both, start the program with the file "Call Assistant.cmd" in its folder.</p>
-    </fieldset>
-    <p id="settings-message" class="message" role="status"></p>
-    <div class="actions">
-      <button class="primary" id="settings-save">Save</button>
-      <button type="button" id="settings-cancel">Cancel</button>
-    </div>
+        </select>
+      <p class="default" id="default-device"></p>
+    </section>
+    <section class="setting" data-setting="summaries">
+      <div class="head"><h3 id="label-summaries">Summaries</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-summaries" aria-label="More about summaries">i</button></div>
+      <p class="soft">Lets Claude, an AI service from Anthropic, write a short summary of a transcript.</p>
+      <p class="risk"><b>Good to know:</b> <span id="set-summaries-note">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer, which also sends usage data about itself. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and you must opt in for each recording.</span></p>
+      <div class="more" id="more-summaries" hidden><p>Each recording has its own tick box. It starts empty, so you choose for each call.</p><p>What the filter takes out, and what it misses, is described in docs/summaries.md of the project.</p></div>
+      <label class="check"><input id="set-summaries" type="checkbox"> <span>Let Claude write a summary of a recording</span></label>
+      <p class="default" id="default-summaries"></p>
+    </section>
+    <section class="setting" data-setting="inbox">
+      <div class="head"><h3 id="label-inbox">Draft notes</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-inbox" aria-label="More about draft notes">i</button></div>
+      <p class="soft">Writes a note for each transcript into a folder, for example an Obsidian inbox. Empty: no notes.</p>
+      <div class="more" id="more-inbox" hidden><p>The note holds the whole transcript, and the summary with the names in it. If that folder is synced or on a network, the note leaves this computer that way.</p></div>
+      <input id="set-inbox" type="text" autocomplete="off" spellcheck="false" aria-labelledby="label-inbox" placeholder="The full path of a folder">
+      <p class="default" id="default-inbox"></p>
+    </section>
+    <section class="setting" id="set-icons" hidden>
+      <div class="head"><h3>Icons</h3></div>
+      <p class="soft">Where you open the program from.</p>
+      <label class="check"><input id="set-icon-desktop" type="checkbox"> <span>Icon on the desktop</span></label>
+      <label class="check"><input id="set-icon-start" type="checkbox"> <span>Entry in the Start menu</span></label>
+      <p class="soft">Without both, start the program with the file "Call Assistant.cmd" in its folder.</p>
+    </section>
+    <section class="setting" id="set-parts" hidden>
+      <div class="head"><h3>Speech parts</h3></div>
+      <p class="soft">The parts for recording and transcripts, the speech model and the parts for the graphics card. The setup shows what it would download and asks first.</p>
+      <button type="button" id="setup-again">Open the setup</button>
+    </section>
+    <div id="settings-where"></div>
     <details id="settings-more">
       <summary>Everything else</summary>
-      <p class="hint">These are changed in the settings file. Restart after editing. A change of destination requires fresh confirmation.</p>
-      <ul id="settings-rest" class="hint"></ul>
-      <p id="settings-file" class="hint"></p>
+      <p class="soft">These are changed in the settings file. Restart after editing. A change of destination requires fresh confirmation.</p>
+      <ul id="settings-rest" class="soft"></ul>
+      <p id="settings-file" class="soft"></p>
       <button type="button" id="settings-open-file">Open the settings file</button>
     </details>
-    <p id="settings-closing" class="hint"></p>
+    <p id="settings-closing" class="soft"></p>
+    <div class="stay">
+      <p id="settings-message" class="message" role="status"></p>
+      <div class="actions">
+        <button type="button" id="settings-cancel">Cancel</button>
+        <button class="primary" id="settings-save">Save</button>
+      </div>
+    </div>
   </form>
 </dialog>
 <dialog id="app-closed" aria-labelledby="app-closed-title">

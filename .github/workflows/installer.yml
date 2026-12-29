@@ -1,0 +1,89 @@
+name: Windows installer
+# Builds the installer and tries it for real on GitHub's machine: install without showing
+# anything, fill the folder for the speech parts, remove it again. The installer is kept as
+# an artifact of the run for a few days. Nothing is released from here.
+on:
+  pull_request:
+    paths:
+      - packaging/windows/**
+      - launcher/windows/Parts.psd1
+      - launcher/windows/requirements*.txt
+      - launcher/windows/call-assistant.ico
+      - src/**
+      - tests/test_installer.py
+      - tests/test_desktop.py
+      - tests/test_first_start.py
+      - tests/test_controls.py
+      - pyproject.toml
+      - .github/workflows/installer.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  installer:
+    # This machine has Inno Setup 6.7.
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What the program does for the installer: the lock, the answers, the folders.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - run: python -m pip install -e ".[test]"
+      - run: python -m pytest -q -rs tests/test_installer.py tests/test_desktop.py tests/test_first_start.py tests/test_controls.py
+      - name: Build
+        shell: pwsh
+        run: ./packaging/windows/Build-Installer.ps1 -Out dist -Work build/installer -WithFailingVariant
+      - name: Install, fill, refuse, update, remove
+        shell: pwsh
+        run: >
+          ./packaging/windows/Test-Installer.ps1
+          -Setup (Get-ChildItem dist/*-Setup.exe).FullName
+          -FailingSetup (Get-ChildItem build/installer/failing/*-FailsHalfway.exe).FullName
+          -FailingAtTheEndSetup (Get-ChildItem build/installer/failing/*-FailsAtTheEnd.exe).FullName
+          -LosesTheNameSetup (Get-ChildItem build/installer/failing/*-LosesTheName.exe).FullName
+          -LosesTheNameAtTheEndSetup (Get-ChildItem build/installer/failing/*-LosesTheNameAtTheEnd.exe).FullName
+      - name: Keep what the installer wrote down, if it failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-logs
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LocalCallAssistant-Setup
+          path: |
+            dist/*-Setup.exe
+            dist/*-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
+      # Only pictures: the checks are done and the installer is kept by now. A page that
+      # looks different from what this expects must not hide that, so these two steps
+      # may fail, and the first one has a time of its own.
+      - name: Pictures of the installer's pages
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: powershell
+        run: >
+          ./packaging/windows/Show-Installer.ps1
+          -Setup (Get-ChildItem dist/*-Setup.exe).FullName
+          -FailingAtTheEndSetup (Get-ChildItem build/installer/failing/*-FailsAtTheEnd.exe).FullName
+          -Pictures build/installer/pictures
+      - name: Keep the pictures
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-pictures
+          path: build/installer/pictures/*.png
+          if-no-files-found: ignore
+          retention-days: 7
