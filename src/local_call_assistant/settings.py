@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from local_call_assistant.config import (
-    LANGUAGE_PATTERN, WHISPER_MODEL_PATTERN, ClaudeConfig, Config, TranscriptionConfig,
-    _from_dict, config_path,
+    LANGUAGE_PATTERN, LIVE_HELP_RULE_FILE, WHISPER_MODEL_PATTERN, ClaudeConfig, Config,
+    LiveConfig, LiveHelpConfig, TranscriptionConfig, _from_dict, config_path,
 )
 from local_call_assistant.storage.atomic import atomic_write_text, create_new_text
 
@@ -62,12 +62,13 @@ MODELS = (
 
 # What only the file can change, in the words the page shows.
 ONLY_IN_FILE = (
-    "live draft text during recording ([live]), independent of the final transcript",
-    "packages, Ask and Web ([live_help])",
+    "the speech model of the live text, and how often it is written ([live])",
+    "where live help finds its list of clients and sources, tickets from Plane, and the Claude "
+    "model for its cards ([live_help])",
     "the port of the page, and its address for a phone ([page])",
     "transcription on another computer ([homeserver])",
     "summaries through a Hermes server ([hermes])",
-    "which Claude command and model write the summary, and how long they may take ([claude])",
+    "a custom Claude command, the summary model and its time limit ([claude])",
     "how exactly the speech model calculates (compute_type under [transcription])",
     "how often a failed step is tried again (max_attempts)",
     "how old a file must be before a folder import takes it (ingest_min_age_seconds)",
@@ -77,7 +78,12 @@ ONLY_IN_FILE = (
 # What the program does when the file says nothing, for the "Default" marks of the page.
 DEFAULTS = {"transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
             "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
-            "summaries": ClaudeConfig().enabled, "inbox": ""}
+            "live": LiveConfig().enabled, "summaries": ClaudeConfig().enabled,
+            "live_help": LiveHelpConfig().enabled, "inbox": ""}
+# The settings that are a plain yes or no, and the section of the file each one switches.
+SWITCHES = {"transcription": "transcription", "live": "live", "summaries": "claude",
+            "live_help": "live_help"}
+READY, MISSING, UNUSABLE = "ready", "missing", "unusable"
 
 
 class SettingsError(ValueError):
@@ -88,7 +94,7 @@ class SettingsError(ValueError):
 class Change:
     section: str
     key: str
-    value: bool | int | str | None  # None takes the setting out of the file
+    value: bool | int | str | list[str] | None  # None takes the setting out of the file
 
 
 # ----- what the page shows -------------------------------------------------------------
@@ -96,16 +102,18 @@ class Change:
 def describe(config: Config) -> dict[str, Any]:
     transcription = config.transcription
     return {
-        "live_enabled": config.live.enabled,
         "file": str(config_path(config.runtime_root)),
         "values": {
             "transcription": transcription.enabled, "model": str(transcription.model),
             "language": transcription.language or "", "device": str(transcription.device),
-            "summaries": config.claude.enabled,
+            "live": config.live.enabled, "summaries": config.claude.enabled,
+            "live_help": config.live_help.enabled,
             "inbox": str(config.obsidian.inbox) if config.obsidian.inbox else "",
         },
         "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
                     "here": model_is_here(m.name)} for m in MODELS],
+        "live_model": _live_model(config.live.model),
+        "live_help_file": live_help_file(config),
         "defaults": dict(DEFAULTS),
         "devices": list(DEVICES),
         # With [homeserver] switched on, the sound goes there: the other computer uses the
@@ -114,6 +122,36 @@ def describe(config: Config) -> dict[str, Any]:
         "other_summaries": "Hermes" if config.hermes.enabled else None,
         "only_in_file": list(ONLY_IN_FILE),
     }
+
+
+def _live_model(name: str) -> dict[str, Any]:
+    """The live text has a speech model of its own, chosen in the file."""
+    return {"name": name, "here": model_is_here(name),
+            "megabytes": next((m.megabytes for m in MODELS if m.name == name), None)}
+
+
+def live_help_file(config: Config) -> dict[str, Any]:
+    """Whether live help can use its list of clients and sources. Neither its path nor
+    anything in it is told: both can name a client."""
+    from local_call_assistant.live_help.rule import RuleError, load_rule
+
+    path = config.live_help.rule_file or config.runtime_root / LIVE_HELP_RULE_FILE
+    try:
+        load_rule(path, config.obsidian.inbox)
+        state = READY
+    except RuleError:
+        # lexists also returns False for impossible paths, such as an embedded null.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            state = MISSING
+        except (OSError, ValueError):
+            state = UNUSABLE
+        else:
+            state = UNUSABLE
+    except OSError:  # the notes folder it is checked against cannot be reached
+        state = UNUSABLE
+    return {"state": state, "usual_place": path == config.runtime_root / LIVE_HELP_RULE_FILE}
 
 
 def model_cache() -> Path:
@@ -144,17 +182,17 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     changes: list[Change] = []
     for name, value in body.items():
         if name not in now:
-            raise SettingsError(f"the page cannot change '{name}'")
+            raise SettingsError("the page cannot change this setting")
         if value != now[name]:
             changes.append(_change(name, value))
     return changes
 
 
 def _change(name: str, value: Any) -> Change:
-    if name in {"transcription", "summaries"}:
+    if name in SWITCHES:
         if not isinstance(value, bool):
             raise SettingsError("say yes or no")
-        return Change("transcription" if name == "transcription" else "claude", "enabled", value)
+        return Change(SWITCHES[name], "enabled", value)
     if not isinstance(value, str):
         raise SettingsError(f"'{name}' must be text")
     value = value.strip()

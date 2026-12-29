@@ -27,7 +27,7 @@ from local_call_assistant.transcription import load_segments
 from local_call_assistant.web.worker import Worker
 
 from local_call_assistant.integrations import claude_cli
-from local_call_assistant.integrations.analysis import local_names
+from local_call_assistant.privacy import names
 from local_call_assistant.live_help import cards
 from local_call_assistant.live_help.desk import Desk, DeskError, plane_tickets
 from local_call_assistant.privacy.deidentify import DeidentifyError, NameFinder
@@ -44,6 +44,11 @@ DISK_RESERVE_BYTES = 512 * 1024**2
 COPY_CHUNK_BYTES = 1024 * 1024
 MAX_NAME_CHARS = 120
 EARLIEST_RECORDING = 946_684_800.0  # 2000-01-01; older file times are clock errors
+
+
+NO_NAMES = ("nothing was sent: the model that finds names is not on this computer; "
+            "download it in Settings")
+BAD_NAMES = "nothing was sent: the name model did not work. Check live help in Settings."
 
 
 class RequestError(ValueError):
@@ -73,6 +78,8 @@ class Service:
         self._web_confirm: tuple[str, str, str, str] | None = None  # token, job, revision, words
         self._help_since: dict[str, float] = {}
         self._names: NameFinder | None = None
+        self._loading = threading.Lock()
+        self._names_problem = ""
         self.call_claude: Callable[[list[str], str, float], str] = claude_cli.run
 
     def prepare(self) -> None:
@@ -181,6 +188,8 @@ class Service:
         if consent is not None and consent.confirmed:
             status["live_help"] = {"choice": str(consent.live_help),
                                    "note": consent.live_help_note}
+            if consent.live_help_allowed and self._names_problem:
+                status["names_problem"] = self._names_problem
             status["cards"] = self.cards.get(job_id, []) if consent.live_help_allowed else []
         elif job_id:
             status["live"] = None
@@ -191,23 +200,24 @@ class Service:
                       ticked: list[tuple[str, int]]) -> dict[str, Any]:
         """One card from the last minute and a half and the package, through Claude."""
         revision = self.live_help_allowed(job_id)
+        finder = self._name_finder()
         lines = self._recent(job_id)
         found, held = self._desk().passages_for_ask(generation, " ".join(l.text for l in lines),
                                                    ticked)
         settings = self.config.live_help
-        command = claude_cli.isolated_command(self.config.claude, cards.CARD_PROMPT,
-                                              settings.card_model)
+        command = self._claude(cards.CARD_PROMPT)
         send = self._guarded(job_id, revision, command, settings.card_timeout_seconds, generation)
         return self._card(job_id, revision, lambda: cards.ask_card(
-            lines, found, self._name_finder(), send, held), generation)
+            lines, found, finder, send, held), generation)
 
     def live_help_web_words(self, job_id: str) -> dict[str, Any]:
         """Search words proposed from the last question, on this computer, without Claude."""
         revision = self.live_help_allowed(job_id)
+        finder = self._name_finder()
         lines, heard = self._allowed_lines(job_id)
         private = self._private_words()
         try:
-            words, removed = cards.propose_words(lines, heard, self._name_finder(), private)
+            words, removed = cards.propose_words(lines, heard, finder, private)
         except DeidentifyError:
             raise RequestError("no proposal: names could not be taken out reliably", 500) from None
         if revision != self.live_help_allowed(job_id):
@@ -218,9 +228,10 @@ class Service:
         """A web search with exactly the words the user confirmed. A private word needs a second
         press, which must carry the one-use confirmation for exactly these words."""
         revision = self.live_help_allowed(job_id)
+        finder = self._name_finder()
         normalized = " ".join(words.split())
         try:
-            flagged = cards.private_in(normalized, self._name_finder(), self._private_words())
+            flagged = cards.private_in(normalized, finder, self._private_words())
         except DeidentifyError:
             raise RequestError("nothing was sent: names could not be taken out reliably", 500) from None
         if flagged:
@@ -235,10 +246,17 @@ class Service:
                     self._web_confirm = (token, job_id, revision, normalized)
                     return {"private": flagged, "confirm": token}
         settings = self.config.live_help
-        command = claude_cli.isolated_command(self.config.claude, cards.WEB_PROMPT,
-                                              settings.card_model, tool=WEB_TOOL)
+        command = self._claude(cards.WEB_PROMPT, WEB_TOOL)
         send = self._guarded(job_id, revision, command, settings.web_timeout_seconds)
         return self._card(job_id, revision, lambda: cards.web_card(normalized, send))
+
+    def _claude(self, prompt: str, tool: str | None = None) -> list[str]:
+        """How Claude is called for a card. Without the program, the page says so."""
+        try:
+            return claude_cli.isolated_command(self.config.claude, prompt,
+                                               self.config.live_help.card_model, tool=tool)
+        except claude_cli.ClaudeError as error:
+            raise RequestError(f"no card, nothing was sent: {error}", 502) from None
 
     def _guarded(self, job_id: str, revision: str, command: list[str],
                  timeout: float, generation: int | None = None) -> Callable[[str], str]:
@@ -309,9 +327,35 @@ class Service:
             raise RequestError(LIVE_HELP_OFF, 404)
         return self.live_help
 
+    def _load_names(self) -> None:
+        try:
+            self._names = names.LocalNameFinder(local_only=True)
+            self._names_problem = ""
+        except names.MissingModel:
+            self._names_problem = NO_NAMES
+        except Exception:  # native libraries can fail in several ways
+            self._names_problem = BAD_NAMES
+        finally:
+            self._loading.release()
+
+    def _preload(self) -> None:
+        if self.live_help is None or self._names is not None or not self._loading.acquire(False):
+            return
+        self._names_problem = ""
+        try:
+            threading.Thread(target=self._load_names, daemon=True).start()
+        except RuntimeError:
+            self._names_problem = BAD_NAMES
+            self._loading.release()
+
     def _name_finder(self) -> NameFinder:
         if self._names is None:
-            self._names = local_names()
+            # Tried again after a problem: a download can end during the call.
+            if not self._loading.acquire(False):
+                raise RequestError("The name model is loading. Try again in a moment.", 409)
+            self._load_names()
+        if self._names is None:
+            raise RequestError(self._names_problem, 409)
         return self._names
 
     def devices(self) -> dict[str, Any]:
@@ -326,7 +370,10 @@ class Service:
         if choice is not LiveHelp.OFF:
             consent = replace(consent, live_help=choice, live_help_at=consent.at,
                               live_help_note=clean_remark(live_help_note))
-        return self._recorder().start(consent, chosen, sequence)
+        job = self._recorder().start(consent, chosen, sequence)
+        if consent.live_help_allowed:
+            self._preload()
+        return job
 
     def set_live_help(self, job_id: str, choice: str, note: str) -> dict[str, Any]:
         """One tap during the call: live help for the recording the page shows, with a note."""
@@ -339,6 +386,8 @@ class Service:
             # unsettled audio still waiting to reach the draft.
             seconds = self._recorder().status().get("seconds")
             self._help_since[job_id] = seconds + 0.1 if seconds is not None else 0.0
+        if changed.live_help_allowed:
+            self._preload()
         return {"choice": str(changed.live_help), "note": changed.live_help_note}
 
     def running_job(self) -> str | None:
@@ -523,8 +572,8 @@ def _set_recorded_time(path: Path, seconds: float) -> None:
 
 # ----- live help: the package for a call ---------------------------------------------
 
-LIVE_HELP_OFF = "live help is switched off; see [live_help] in config.toml"
-LIVE_TEXT_OFF = "this needs the live text; switch on [live] in config.toml"
+LIVE_HELP_OFF = "live help is switched off; switch it on in Settings"
+LIVE_TEXT_OFF = "this needs the live text; switch it on in Settings"
 NO_LIVE_TEXT = ("there is no live text yet. Only what is said after your latest yes counts, and only "
                 "the last minute and a half; wait for the next sentences and press again. "
                 "If no live text appears at all, look for a warning in the recording panel")

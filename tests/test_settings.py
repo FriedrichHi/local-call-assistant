@@ -138,9 +138,55 @@ def test_it_knows_which_speech_models_are_on_this_computer(
 def test_live_text_and_final_text_are_independent(tmp_path):
     (tmp_path / "config.toml").write_text("[live]\nenabled = true\n")
     shown = settings.describe(load_config(tmp_path))
-    assert not shown["values"]["transcription"] and shown["live_enabled"]
+    assert not shown["values"]["transcription"] and shown["values"]["live"]
     for section in ["[live]", "[live_help]"]:
         assert any(section in line for line in shown["only_in_file"])
+
+
+def test_the_live_switches_are_off_until_asked_for_and_leave_the_rest_alone(tmp_path):
+    before = load_config(tmp_path)
+    assert settings.DEFAULTS["live"] is settings.DEFAULTS["live_help"] is False
+    assert not before.live.enabled and not before.live_help.enabled
+    text = ('# mine\n[live]\nmodel = "tiny"  # quick\n\n[live_help]\nenabled = false # not yet\n'
+            'card_model = "haiku"\n[live_help.plane_projects]\n')
+    (tmp_path / "config.toml").write_text(text, encoding="utf-8")
+    for name in ("live", "live_help"):
+        for wrong in ("true", 1, None):
+            with pytest.raises(settings.SettingsError):
+                settings.changes_from({name: wrong}, before)
+    one = settings.save(tmp_path, settings.changes_from({"live": True}, load_config(tmp_path)))
+    assert one.live.enabled and not one.live_help.enabled  # one switch never moves the other
+    both = settings.save(tmp_path, settings.changes_from({"live_help": True}, one))
+    assert both.live.enabled and both.live.model == "tiny" and not both.claude.enabled
+    assert both.live_help.enabled and both.live_help.card_model == "haiku"
+    after = (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert "# mine" in after and "# quick" in after and "enabled = true  # not yet" in after
+
+
+def test_settings_say_what_live_help_still_needs_without_naming_a_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "models"))
+    shown = settings.describe(load_config(tmp_path))
+    assert shown["live_model"] == {"name": "small", "megabytes": 464, "here": False}
+    assert shown["live_help_file"] == {"state": "missing", "usual_place": True}
+    rule = tmp_path / "live-help.toml"
+    rule.write_text("[[clients]]\nid = 'nordwind'\n", encoding="utf-8")  # no names: not usable
+    assert settings.describe(load_config(tmp_path))["live_help_file"]["state"] == "unusable"
+    rule.write_text("[[sources]]\nid = 'a'\nkind = 'folder'\nclient = ['mine']\n", encoding="utf-8")
+    assert settings.describe(load_config(tmp_path))["live_help_file"]["state"] == "unusable"
+    rule.write_text("[[clients]]\nid = 'nordwind'\nnames = ['Nordwind']\n", encoding="utf-8")
+    assert settings.describe(load_config(tmp_path))["live_help_file"]["state"] == "ready"
+    (tmp_path / "config.toml").write_text('[live_help]\nrule_file = "a\\u0000b"\n', encoding="utf-8")
+    odd = load_config(tmp_path)  # no path at all: Settings opens and saves all the same
+    assert settings.describe(odd)["live_help_file"]["state"] == "unusable"
+    assert settings.changes_from({"language": "de"}, odd)
+    elsewhere = tmp_path / "Nordwind rules.toml"
+    rule.rename(elsewhere)
+    (tmp_path / "config.toml").write_text(
+        f"[live]\nmodel = 'my-own'\n[live_help]\nrule_file = '{elsewhere}'\n", encoding="utf-8")
+    shown = settings.describe(load_config(tmp_path))
+    assert shown["live_help_file"] == {"state": "ready", "usual_place": False}
+    assert "nordwind" not in str(shown).casefold()
+    assert shown["live_model"]["megabytes"] is None
 
 
 def test_documented_rule_file_uses_the_application_folder():

@@ -129,7 +129,7 @@ def load_rule(path: Path, inbox: Path | None = None) -> Rule:
     """Read the settings. Anything missing, unknown or malformed raises RuleError."""
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except (OSError, ValueError) as error:  # ValueError: not text, not TOML, or no possible path
         raise RuleError(f"cannot read the live-help settings: {type(error).__name__}") from None
     return replace(parse_rule(data), inbox=inbox.resolve() if inbox else None)
 
@@ -170,7 +170,7 @@ def _parse_source(item: Any, known_clients: set[str]) -> Source:
     except ValueError:
         raise RuleError("source 'kind' must be 'folder' or 'tracker'") from None
     client = entry.get("client")
-    if client is not None and client not in known_clients:
+    if client is not None and (not isinstance(client, str) or client not in known_clients):
         raise RuleError("a source names a client that is not in the settings")
     if kind is Kind.FOLDER:
         path = _root(entry.get("path"))

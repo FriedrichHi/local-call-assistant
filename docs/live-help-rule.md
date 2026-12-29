@@ -1,8 +1,16 @@
 # Live help: what it may read
 
-Live help is not built yet. This is the rule for what it may read, and the code that enforces
-it (`src/local_call_assistant/live_help/`). Nothing calls it yet; the packer and "Search
-everything" will read only through it.
+The packer and "Search everything" use these checks before reading a source.
+The code is in `src/local_call_assistant/live_help/`.
+
+## Check the list before a call
+
+In Settings, under Live help, press **Check live help**. It checks the file and reports
+each source by number in file order. It tries to open each local folder without opening
+the notes. It skips Plane because that would contact Plane. The count shows how many sources
+allow sharing in principle. A package, the other checks and everyone's yes still matter.
+With no valid list, Ask can use the live text alone. Web needs a valid list to check
+private words. Neither downloads the name model. Get it in Settings before the call.
 
 ## The rule
 
@@ -112,7 +120,7 @@ The full lists are in `rule.py`. The source's own `never` folders come on top of
 
 ## The settings file
 
-It lives on the laptop, never in this repository. An invented example, with Windows paths (the
+Create `live-help.toml` beside `config.toml` on this computer. Keep it out of the repository. An invented example, with Windows paths (the
 tests use Linux paths, so this example itself is not parsed by them):
 
 ```toml

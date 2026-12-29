@@ -7,12 +7,13 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from test_first_start import Bench, bench  # noqa: F401
 from test_page import NO_JOB, PUBLIC, Page, StandInRecorder, _example, page  # noqa: F401
 
-from local_call_assistant import settings
+from local_call_assistant import settings, version
 from local_call_assistant.config import config_path, load_config
 from local_call_assistant.desktop import first_start
 from local_call_assistant.web import auth, controls as controls_module
@@ -45,14 +46,15 @@ def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tup
 
 
 def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
-    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 13
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 16
     page.server.controls = Controls(page.server, page.service, page.server.gate)
     host = PUBLIC.removeprefix("https://")
     _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
                               cookie="", host=host, origin=PUBLIC)
     elsewhere = headers["set-cookie"].split(";")[0]
     for route in CONTROL_ROUTES:
-        path = _example(route).replace("controls.js|controls.css|setup.js|setup.css", "setup.js")
+        path = _example(route).replace("check|trial|notice", "check")
+        path = path.replace("controls.js|controls.css|setup.js|setup.css", "setup.js")
         assert not route.public
         assert page.call(route.method, path, host="evil.example")[0] == 421
         assert page.call(route.method, path, cookie="x=y")[0] == 401
@@ -337,7 +339,8 @@ def test_quit_ends_the_program(page: Page, monkeypatch: pytest.MonkeyPatch) -> N
     made, ends = with_controls(page, monkeypatch, desktop=True, notice="Port 1 is used.")
     assert page.json("GET", "/api/app") == {"desktop": True, "notice": "Port 1 is used.",
                                             "busy": None, "ends_with_window": False,
-                                            "started": made.started}
+                                            "started": made.started,
+                                            "version": version.in_words()}
     # Another program each time: a window sees that the one it waited for is the new one.
     assert Controls(page.server, page.service, page.server.gate).started != made.started
     page.server.controls = made
@@ -424,7 +427,8 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     made, ends = with_controls(page, monkeypatch, desktop=True)
     shown = page.json("GET", "/api/app/settings")
     assert shown["values"] == {"transcription": True, "model": "small", "language": "",
-                               "device": "auto", "summaries": False, "inbox": ""}
+                               "device": "auto", "live": False, "summaries": False,
+                               "live_help": False, "inbox": ""}
     assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 9
     assert page.json("POST", "/api/app/settings", {"values": shown["values"]}) == {"restart": None}
     assert made.outcome is None and not (page.root / "config.toml").exists()
@@ -438,6 +442,17 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     config = load_config(page.root)
     assert (config.transcription.model, config.transcription.language) == ("large-v3", "de")
     assert config.obsidian.inbox == tmp_path
+
+
+def test_the_live_switches_take_effect_with_a_new_start(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    made, _ends = with_controls(page, monkeypatch, desktop=True)
+    assert page.service.live_help is None  # off until it is switched on
+    assert page.json("POST", "/api/app/settings", {
+        "values": {"live": True, "live_help": True}}) == {"restart": "now"}
+    assert made.outcome == RESTART
+    saved = load_config(page.root)
+    assert saved.live.enabled and saved.live_help.enabled and not saved.claude.enabled
 
 
 def test_settings_say_where_the_sound_goes_as_the_file_says_now(
@@ -479,6 +494,17 @@ def test_only_what_was_asked_for_is_written(page: Page, monkeypatch: pytest.Monk
     assert saved.claude.enabled and saved.transcription.language == "de" and made.outcome == RESTART
 
 
+def test_settings_report_when_the_running_program_needs_a_restart(tmp_path: Path) -> None:
+    service = Mock(config=load_config(tmp_path))
+    controls = Controls(Mock(), service, Mock())
+    assert controls.settings()["needs_restart"] is False
+    # A file-only choice can require a restart even when both switches still match.
+    config_path(tmp_path).write_text('[live_help]\nrule_file = "other.toml"\n', encoding="utf-8")
+    assert controls.settings()["needs_restart"] is True
+    service.config = load_config(tmp_path)
+    assert controls.settings()["needs_restart"] is False
+
+
 def test_saving_starts_again_when_the_file_says_more_than_the_program_knows(
         page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
     made, _ends = with_controls(page, monkeypatch, desktop=True)
@@ -491,6 +517,14 @@ def test_saving_starts_again_when_the_file_says_more_than_the_program_knows(
     assert page.json("POST", "/api/app/settings", {"values": {}}) == {"restart": "now"}
     assert made.outcome == RESTART
     assert (page.root / "config.toml").read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("text", ['[live_help]\nrule_file = "other.toml"\n', '[live]\nmodel = "tiny"\n'])
+def test_saving_starts_again_for_what_only_the_file_says_about_the_live_settings(
+        page: Page, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    with_controls(page, monkeypatch, desktop=True)
+    (page.root / "config.toml").write_text(text, encoding="utf-8")
+    assert page.json("POST", "/api/app/settings", {"values": {}}) == {"restart": "now"}
 
 
 def test_the_two_icons_are_switched_from_the_page(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:

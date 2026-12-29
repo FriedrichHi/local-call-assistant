@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,9 @@ ENV_ALLOWLIST = frozenset({
 })
 ENV_ALLOWED_PREFIXES = ("LC_",)
 BATCH_SUFFIXES = (".cmd", ".bat")
+# The installed program has no console, so Windows would open one for Claude at each
+# question, over the call.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NPM_NATIVE_EXECUTABLE = Path("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
 
 
@@ -68,25 +72,113 @@ class ClaudeError(RuntimeError):
     pass
 
 
+class TimedOut(ClaudeError):
+    pass
+
+
+class NotSignedIn(ClaudeError):
+    pass
+
+
+WINDOWS = os.name == "nt"
+MISSING = ("the claude command was not found. Install Claude Code from Anthropic or name "
+           "its program under [claude] command in the settings file.")
+UPDATING = ("Claude is here, but its .cmd/.bat launcher has no usable program. "
+            "This version may be too old or being updated. Update Claude or try again.")
+
+
+@dataclass(frozen=True)
+class Program:
+    path: Path
+    kind: str
+
+
+def _paths(name: str) -> list[tuple[Path, str]]:
+    # Never ask Windows to look up a bare name. It can search the current folder
+    # even with a carefully rebuilt PATH.
+    if Path(name).is_absolute():
+        return [(Path(name), "settings file")]
+    if Path(name).name != name or name in ("", ".", ".."):
+        return []
+    return [(Path(part) / name, "PATH") for part in os.get_exec_path()
+            if Path(part).is_absolute()]
+
+
+def _fallbacks() -> list[tuple[Path, str]]:
+    if not WINDOWS:
+        return [(Path.home() / ".local/bin/claude", "personal installation"),
+                (Path("/usr/local/bin/claude"), "system installation")]
+    places = [("APPDATA", "npm/claude.cmd", "npm"),
+              ("USERPROFILE", ".local/bin/claude.exe", "personal installation"),
+              ("LOCALAPPDATA", "Microsoft/WinGet/Links/claude.exe", "WinGet")]
+    return [(Path(os.environ[key]) / suffix, kind)
+            for key, suffix, kind in places if os.environ.get(key)]
+
+
+def _candidates(path: Path) -> list[Path]:
+    if not path.is_absolute() or str(path).startswith(("//", "\\")):
+        return []
+    if os.name == "nt":
+        import ctypes
+
+        if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) == 4:  # DRIVE_REMOTE
+            return []
+    if WINDOWS and not path.suffix:
+        return [path.with_suffix(ext) for ext in (".exe", *BATCH_SUFFIXES)]
+    if WINDOWS:
+        return [path]
+    found = shutil.which(str(path))
+    return [Path(found)] if found else []
+
+
+def _program(candidate: Path, here: Path, kind: str) -> Program | None:
+    try:
+        if not candidate.is_absolute() or candidate.parent.resolve() == here or not candidate.is_file():
+            return None
+        if candidate.name.rstrip(" .").lower().endswith(BATCH_SUFFIXES):
+            candidate = candidate.parent / NPM_NATIVE_EXECUTABLE
+            kind = "npm"
+        target = candidate.resolve(strict=True)
+        if (target.parent != here and target.is_file()
+                and not target.name.rstrip(" .").lower().endswith(BATCH_SUFFIXES)):
+            return Program(candidate, kind)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return None
+
+
+def discover(name: str = "claude") -> list[Program]:
+    programs: list[Program] = []
+    launcher = False
+    try:
+        here = Path.cwd().resolve()
+        places = _paths(name)
+        for fallback in (False, True):
+            if fallback:
+                if name != "claude":
+                    break
+                places = _fallbacks()
+            for path, kind in places:
+                for candidate in _candidates(path):
+                    program = _program(candidate, here, kind)
+                    if program and all(p.path != program.path for p in programs):
+                        programs.append(program)
+                    elif (candidate.is_absolute() and candidate.suffix.lower() in BATCH_SUFFIXES
+                          and candidate.is_file() and candidate.parent.resolve() != here):
+                        launcher = True
+            if programs:
+                return programs
+    except (OSError, RuntimeError, ValueError):
+        raise ClaudeError(MISSING) from None
+    raise ClaudeError(UPDATING if launcher else MISSING)
+
+
 def resolve_executable(name: str) -> str:
-    found = shutil.which(name)
-    if found is None:
-        raise ClaudeError("the claude command was not found on PATH")
-    if not found.lower().endswith(BATCH_SUFFIXES):
-        return found
-    native = Path(found).parent / NPM_NATIVE_EXECUTABLE
-    if native.is_file():
-        return str(native)
-    raise ClaudeError("claude resolves to a .cmd/.bat launcher; set claude.command to "
-                      "the claude executable itself")
+    return str(discover(name)[0].path)
 
 
 def build_command(config: ClaudeConfig) -> list[str]:
-    command = [resolve_executable(config.command[0]), *config.command[1:],
-               *ISOLATION_FLAGS, "--system-prompt", SYSTEM_PROMPT]
-    if config.model:
-        command += ["--model", config.model]
-    return command
+    return isolated_command(config, SYSTEM_PROMPT, config.model)
 
 
 def child_environment() -> dict[str, str]:
@@ -117,6 +209,8 @@ def isolated_command(config: ClaudeConfig, system_prompt: str, model: str | None
 
 def run(command: list[str], message: str, timeout_seconds: float) -> str:
     """Run one isolated call with the message on standard input; the result text."""
+    if command[0].rstrip(" .").lower().endswith(BATCH_SUFFIXES):
+        raise ClaudeError(UPDATING)
     # The message is handed over as a prefilled, self-deleting temporary file
     # rather than through input=: on Windows, subprocess writes input= before
     # its timed wait, so a child that never reads stdin would block us forever.
@@ -132,12 +226,14 @@ def run(command: list[str], message: str, timeout_seconds: float) -> str:
             completed = subprocess.run(
                 command, stdin=stdin_file, capture_output=True,
                 text=True, encoding="utf-8", errors="replace", cwd=empty_directory,
-                env=child_environment(), timeout=timeout_seconds, check=False)
+                env=child_environment(), timeout=timeout_seconds, check=False,
+                creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
-            raise ClaudeError("claude did not finish within the timeout") from None
+            raise TimedOut("claude did not finish within the timeout") from None
         except OSError:
             raise ClaudeError("claude could not be started") from None
     if completed.returncode != 0:
+        _check_login(completed.stdout + " " + completed.stderr)
         raise ClaudeError(f"claude exited with code {completed.returncode}")
     return _result_of(completed.stdout)
 
@@ -152,12 +248,19 @@ def claude_handler(config: ClaudeConfig, names: Callable[[], NameFinder] = local
     return handle
 
 
+def _check_login(text: str) -> None:
+    if any(hint in text.lower() for hint in ("not logged in", "not signed in", "please run /login",
+                                             "authentication_error", "authentication failed")):
+        raise NotSignedIn("Claude seems to be signed out")
+
+
 def _result_of(stdout: str) -> str:
     try:
         document = json.loads(stdout)
     except ValueError:
         raise ClaudeError("claude output was not the expected JSON") from None
     if not isinstance(document, dict) or document.get("is_error"):
+        _check_login(stdout)
         raise ClaudeError("claude reported an error")
     result = document.get("result")
     if not isinstance(result, str) or not result.strip():

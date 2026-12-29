@@ -31,7 +31,7 @@ may read). Off by default.
 
 ## Switching it on
 
-In the configuration file:
+Under **Settings** on the page, or in the configuration file, which also has the other choices:
 
 ```toml
 [live]

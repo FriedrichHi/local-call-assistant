@@ -64,6 +64,7 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
     service = Service(config, pipeline, worker)
     # The installed program before its speech parts are there (desktop/first_start.py):
     # the page asks first, and until then nothing is recorded or transcribed.
+    controls = None
     setup = first_start.FirstStart.here(config)
     # A service manager stops programs with SIGTERM. Treated like Ctrl+C, so that
     # the work in progress is ended too and not left running on its own.
@@ -107,6 +108,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         print("stopped")
         return 0
     finally:
+        if controls is not None:
+            controls.download.cancel()
         if service.live_help is not None:
             service.live_help.dispose("The page closed.")
         if setup is not None:

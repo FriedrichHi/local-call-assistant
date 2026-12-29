@@ -329,6 +329,7 @@ function showRecording(status) {
     byId("rec-pause").textContent = status.state === "paused" ? "Continue" : "Pause";
     byId("rec-pause").disabled = byId("rec-stop").disabled = status.state === "saving";
     byId("rec-warning").textContent = recordingWarning(status);
+    byId("names-problem").textContent = status.names_problem || "";
     showLiveHelpChoice(status.live_help);
     showCards(status.cards || [], status.live_help?.choice || "off");
     showLive(status.live);

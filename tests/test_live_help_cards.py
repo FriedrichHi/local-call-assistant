@@ -147,6 +147,36 @@ def test_the_answer_can_come_with_the_start_of_the_recording(service) -> None:
         s.start_recording("only-me", "", False, {}, "sure", "")
 
 
+def test_switched_on_in_settings_every_call_still_starts_without_live_help(tmp_path: Path) -> None:
+    from local_call_assistant import settings
+    from local_call_assistant.config import load_config
+
+    wanted = {"live": True, "live_help": True}
+    config = settings.save(tmp_path, settings.changes_from(wanted, load_config(tmp_path)))
+    made = Service(config, build_pipeline(config), Worker(tmp_path))
+    jobs, sent = ["b" * 32, "c" * 32], []
+    now = SimpleNamespace(job=None)
+
+    def start(consent, chosen, sequence):
+        now.job = jobs.pop(0)
+        made.spool.consent.confirm(now.job, consent)
+        return now.job
+
+    made.recorder = SimpleNamespace(start=start, status=lambda: {"state": "recording", "job_id": now.job},
+                                    recent_lines=lambda job, seconds: ([], 0.0))
+    made.call_claude = lambda *what: sent.append(what)
+    for _ in range(2):  # a yes in the first call does not reach the second
+        job = made.start_recording("everyone-agreed", "", False, {})
+        assert made.spool.consent.get(job).live_help is LiveHelp.OFF
+        for ask in (lambda: made.live_help_ask(job, None, []), lambda: made.live_help_web_words(job),
+                    lambda: made.live_help_web(job, "Lofoten")):
+            with pytest.raises(RequestError, match="live help is off"):
+                ask()
+        made.set_live_help(job, "asked", "")
+        made.live_help_allowed(job)
+    assert sent == []
+
+
 # ----- Ask ------------------------------------------------------------------------------
 
 def test_ask_sends_the_call_and_the_package_passages_with_no_tool(service) -> None:
@@ -290,7 +320,7 @@ def test_no_live_text_no_card(service) -> None:
     s = service.service
     s.set_live_help(JOB, "asked", "")
     service.recorder.lines = []
-    with pytest.raises(RequestError, match="switch on"):
+    with pytest.raises(RequestError, match="switch it on"):
         s.live_help_ask(JOB, None, [])
     s.config = replace(s.config, live=LiveConfig(enabled=True))
     with pytest.raises(RequestError, match="after your latest yes"):  # not a wrong hint at the settings
@@ -560,3 +590,62 @@ def test_new_yes_starts_a_new_window(service):
     s.set_live_help(JOB, "asked", "")
     s.live_help_ask(JOB, None, [])
     assert "Hallo" not in service.sent[0][1] and "Fotos" in service.sent[0][1]
+
+
+def test_without_the_claude_program_the_page_says_so_and_nothing_is_sent(
+        service, monkeypatch: pytest.MonkeyPatch) -> None:
+    from local_call_assistant.integrations import claude_cli
+
+    def missing(name: str) -> str:
+        raise claude_cli.ClaudeError("the claude command was not found on PATH")
+
+    monkeypatch.setattr(claude_cli, "resolve_executable", missing)
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    for ask in (lambda: s.live_help_ask(JOB, None, []), lambda: s.live_help_web(JOB, "heat pump")):
+        with pytest.raises(RequestError, match="claude command was not found") as error:
+            ask()
+        assert error.value.status == 502
+    assert service.sent == []
+
+
+@pytest.mark.parametrize("when", ["record", "yes"])
+def test_name_model_preloads_offline_and_failure_does_not_stop_recording(service, monkeypatch, when):
+    import threading
+    from local_call_assistant.privacy import names
+
+    s = service.service
+    s._names = None
+    entered, finish = threading.Event(), threading.Event()
+
+    def missing(*, local_only):
+        assert local_only
+        entered.set()
+        finish.wait(3)
+        raise names.MissingModel("private location")
+
+    monkeypatch.setattr(names, "LocalNameFinder", missing)
+    if when == "record":
+        assert s.start_recording("everyone-agreed", "", False, {}, "already") == JOB
+    else:
+        s.set_live_help(JOB, "asked", "")
+    assert entered.wait(1)
+    assert service.recorder.state == "recording"
+    finish.set()
+    assert s._loading.acquire(timeout=2)
+    s._loading.release()
+    if when == "record":
+        return  # the recorder double does not write consent to the spool
+    status = s.recorder_status()
+    assert status["state"] == "recording" and "download it in Settings" in status["names_problem"]
+    assert "private location" not in status["names_problem"]
+    monkeypatch.setattr(s, "_allowed_lines", lambda *args: pytest.fail("read speech"))
+    monkeypatch.setattr(s, "_private_words", lambda: pytest.fail("read package"))
+    for request in (lambda: s.live_help_ask(JOB, None, []),
+                    lambda: s.live_help_web_words(JOB), lambda: s.live_help_web(JOB, "solar")):
+        with pytest.raises(RequestError, match="nothing was sent: the model that finds names"):
+            request()
+    assert service.sent == []
+    # Downloaded meanwhile: the next press works, without a new yes.
+    monkeypatch.setattr(names, "LocalNameFinder", lambda *, local_only: no_names)
+    assert s._name_finder() is no_names
