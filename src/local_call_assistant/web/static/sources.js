@@ -86,8 +86,16 @@ function editSources(ask, saved) {
     const other = field(row, "Other names or spellings, one per line", item.names.slice(1).join("\n"), "lines");
     const send = field(row, "Pages for this client may go to Claude", item.send || false, "checkbox");
     row.append(node("p", "Check what you agreed with them first.", "soft"));
+    const names = node("select");
+    names.append(new Option("As the default", ""), new Option("Take names out", "true"),
+      new Option("Send names as they are", "false"));
+    names.value = "remove_names" in item ? String(item.remove_names) : "";
+    const label = node("label", "People’s names for this client", "remark");
+    label.append(names);
+    row.append(label, node("p", "Applies to Ask and summaries. Web has its own setting.", "soft"));
     const client = { id: item.id, name, read() {
       const result = { id: item.id, names: [name.value, ...lines(other)] };
+      if (names.value) result.remove_names = names.value === "true";
       if (send.checked || "send" in item) result.send = send.checked;
       return result;
     } };

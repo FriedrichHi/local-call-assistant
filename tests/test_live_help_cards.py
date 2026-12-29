@@ -1057,3 +1057,218 @@ def test_coverage_counts_speech_once_and_excludes_silence():
              Line("computer", 120, 180, "Later"),
              Line("microphone", 120, 180, "Together")]
     assert choose(lines, "", 20, cards.SPLIT).coverage == "Used 1 of 2 minutes: the newest part."
+
+
+# Name choices. Deliberately use the real cards, desk and consent store.
+def _privacy(s, remove=False, web=False):
+    from local_call_assistant.config import PrivacyConfig
+
+    s.config = replace(s.config, privacy=PrivacyConfig(remove, web))
+
+
+def _yes(s):
+    s.set_live_help(JOB, "asked", "", live_help_remove_names=False, web_remove_names=False)
+
+
+def test_old_page_and_stricter_settings_both_pin_the_strict_version(service):
+    s = service.service
+    _privacy(s)
+    for shown in ({}, {"live_help_remove_names": True, "web_remove_names": True}):
+        s.set_live_help(JOB, "asked", "", **shown)
+        consent = s.spool.consent.get(JOB)
+        assert consent.live_help_remove_names and consent.web_remove_names
+    s.start_recording("only-me", "", True, {}, "asked", summary_remove_names=True)
+    assert service.recorder.started[-1].summary_remove_names
+    _privacy(s, True, True)
+    _yes(s)
+    _privacy(s)
+    assert s.recorder_status()["remove_names"] and s.recorder_status()["web_remove_names"]
+    _yes(s)
+    assert not s.recorder_status()["remove_names"] and not s.recorder_status()["web_remove_names"]
+    _privacy(s, True, True)
+    assert s.recorder_status()["remove_names"]
+    _privacy(s)
+    assert s.recorder_status()["remove_names"] and s.recorder_status()["web_remove_names"]
+
+
+@pytest.mark.parametrize("web", [False, True])
+def test_tightening_after_cleaning_stops_the_send(service, monkeypatch, web):
+    s = service.service
+    _privacy(s)
+    _yes(s)
+    clean = cards.deidentify
+
+    def change(text, finder):
+        assert finder is None
+        result = clean(text, finder)
+        (s.spool.root / "config.toml").write_text("[privacy]\nremove_names=true\nweb_remove_names=true")
+        return result
+
+    monkeypatch.setattr(cards, "deidentify", change)
+    with pytest.raises(RequestError, match="name setting changed"):
+        if web:
+            s.live_help_web(JOB, "Mira Vellum")
+        else:
+            s.live_help_ask(JOB, None, [])
+    assert not service.sent
+    assert s.recorder_status()["web_remove_names" if web else "remove_names"]
+
+
+def test_loose_history_passes_through_the_finder_on_a_strict_follow_up(service):
+    s = service.service
+    _privacy(s)
+    _yes(s)
+    s.answer = "Lina Quill signed."
+    first = s.live_help_ask(JOB, None, [], "Did Mira Vellum sign?")
+    assert "Vellum" in first["sent"] and not first["remove_names"]
+    _privacy(s, True)
+    s._names = names_of("Mira Vellum", "Lina Quill")
+    second = s.live_help_ask(JOB, None, [], "Who else?", follow=first["id"])
+    previous = json.loads(second["sent"])["previous"]
+    assert previous and "signed" in str(previous)
+    assert "Quill" not in second["sent"] and "Vellum" not in second["sent"]
+    assert second["remove_names"] and not s.recorder_status()["cards"][1]["remove_names"]
+    _privacy(s)
+    assert s.recorder_status()["remove_names"]  # another yes needed
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_client_overrides_default_but_not_send_or_web(service, strict):
+    s = service.service
+    _privacy(s, not strict)
+    path = service.tmp / "live-help.toml"
+    path.write_text(path.read_text().replace("send = true", f"remove_names = {str(strict).lower()}"))
+    generation = _start_package(service)
+    _yes(s)
+    s._names = names_of("Mira Vellum")
+    card = s.live_help_ask(JOB, generation, [], "Mira Vellum Fotos")
+    assert card["remove_names"] is strict and ("Vellum" in card["sent"]) is not strict
+    assert card["held"] and "Fotos kommen von Lena" not in card["sent"]
+    assert not s.recorder_status()["web_remove_names"]
+
+
+def test_strict_package_during_call_tightens_live_and_later_summary(service):
+    s = service.service
+    _privacy(s)
+    s.start_recording("only-me", "", False, {}, "asked", live_help_remove_names=False)
+    initial = service.recorder.started[-1]
+    assert not initial.call_remove_names
+    # The fixture already owns JOB, so start a fresh job with this consent.
+    job = s.spool.start(sample_rate=16000, channels=1, consent=initial).job_id
+    service.recorder.status = lambda: {"state": "recording", "job_id": job}
+    path = service.tmp / "live-help.toml"
+    path.write_text(path.read_text().replace("send = true", "remove_names = true"))
+    generation = _start_package(service)
+    s.live_help.end(generation)
+    assert s.recorder_status()["remove_names"]
+    s.spool.append(job, b"\x00\x01" * 16000)
+    s.spool.finalize(job)
+    service.recorder.status = lambda: {"state": "idle"}
+    s.config = replace(s.config, claude=replace(s.config.claude, enabled=True))
+    s.set_summary(job, True, summary_remove_names=False)
+    stored = s.spool.consent.get(job)
+    assert stored.summary and stored.summary_remove_names and stored.call_remove_names
+    assert "nordlicht" not in str(stored.to_dict())
+
+
+def test_no_finder_or_preload_and_contacts_still_filtered(service, monkeypatch):
+    s = service.service
+    _privacy(s)
+    s._names = None
+    s._names_problem = "earlier failure"
+    monkeypatch.setattr(s, "_name_finder", lambda: pytest.fail("tried the model"))
+    monkeypatch.setattr(s, "_load_names", lambda: pytest.fail("preloaded"))
+    _yes(s)
+    assert not s._loading.locked()
+    assert "names_problem" not in s.recorder_status() and "web_names_problem" not in s.recorder_status()
+    text = ("Mira Vellum wrote to mira@example.org. Phone 0171 5551234. "
+            "Visit 42 Cedar Street. See https://example.org/help?")
+    service.recorder.lines = [Line("computer", 1, 5, text)]
+    card = s.live_help_ask(JOB, None, [])
+    assert not card["remove_names"]
+    proposal = s.live_help_web_words(JOB)["words"]
+    for cleaned in (card["sent"], proposal):
+        assert "Mira Vellum" in cleaned
+        assert not any(word in cleaned for word in ("example.org", "5551234", "Cedar", "https"))
+    s.answer = '{"results":[]}'
+    web = s.live_help_web(JOB, proposal)
+    assert not web["remove_names"] and web["sent"] == "Search words: " + proposal
+    assert web["sent"] == service.sent[-1][1]
+    for private in ("mira@example.org", "0171 5551234", "42 Cedar Street",
+                    "https://example.org/help", "55", "Kellerhof"):
+        assert s.live_help_web(JOB, private)["confirm"]
+    assert len(service.sent) == 2
+
+
+@pytest.mark.parametrize("ask_strict", [True, False])
+def test_missing_model_only_blocks_the_side_that_needs_it(service, monkeypatch, ask_strict):
+    from local_call_assistant.privacy import names
+
+    s = service.service
+    _privacy(s, ask_strict, not ask_strict)
+    _yes(s)
+    s._names = None
+
+    def missing(**kwargs):
+        raise names.MissingModel()
+
+    monkeypatch.setattr(names, "LocalNameFinder", missing)
+    s.answer = '{"results":[]}'
+    def ask():
+        return s.live_help_ask(JOB, None, [])
+
+    def web():
+        return s.live_help_web(JOB, "Mira Vellum")
+
+    with pytest.raises(RequestError, match="download it"):
+        (ask if ask_strict else web)()
+    assert ("names_problem" in s.recorder_status()) is ask_strict
+    assert ("web_names_problem" in s.recorder_status()) is not ask_strict
+    assert not (web if ask_strict else ask)()["remove_names"]
+    assert len(service.sent) == 1
+
+
+def test_package_change_during_cleaning_closes_a_passage_free_ask(service, monkeypatch):
+    s = service.service
+    _privacy(s)
+    _yes(s)
+    path = service.tmp / "live-help.toml"
+    path.write_text(path.read_text().replace("send = true", "remove_names = true"))
+    clean = cards.deidentify
+
+    def open_package(text, finder):
+        result = clean(text, finder)
+        _start_package(service)
+        return result
+
+    monkeypatch.setattr(cards, "deidentify", open_package)
+    with pytest.raises(RequestError, match="name setting changed"):
+        s.live_help_ask(JOB, None, [], "Mira Vellum")
+    assert service.sent == []
+
+
+def test_start_uses_strict_package_even_without_a_summary_yes(service):
+    s = service.service
+    _privacy(s)
+    path = service.tmp / "live-help.toml"
+    path.write_text(path.read_text().replace("send = true", "remove_names = true"))
+    _start_package(service)
+    s.start_recording("only-me", "", False, {}, "asked",
+                      live_help_remove_names=False, web_remove_names=False)
+    stored = service.recorder.started[-1]
+    assert stored.live_help_remove_names and not stored.web_remove_names
+    assert stored.call_remove_names and not stored.summary
+    job = s.spool.start(sample_rate=16000, channels=1, consent=stored).job_id
+    s.spool.append(job, b"\x00\x01" * 16000)
+    s.spool.finalize(job)
+    s.spool.set_summary(job, True, remove_names=False)
+    assert s.spool.consent.get(job).summary_remove_names
+
+
+def test_strict_web_flags_a_typed_full_name_even_without_a_placeholder(service):
+    s = service.service
+    _privacy(s, web=True)
+    s._names = names_of("Mira Vellum")
+    _yes(s)
+    assert s.live_help_web(JOB, "Mira Vellum")["confirm"]
+    assert not service.sent

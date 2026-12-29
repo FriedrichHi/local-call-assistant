@@ -88,6 +88,7 @@
   /** The choices of the form, by the names the program knows them by. */
   const fields = {
     transcription: "set-transcription", model: "set-model", language: "set-language",
+    remove_names: "set-remove_names", web_remove_names: "set-web_remove_names",
     device: "set-device", live: "set-live", summaries: "set-summaries",
     call_start: "set-call_start", call_end: "set-call_end", live_help: "set-live_help", inbox: "set-inbox",
   };
@@ -275,6 +276,8 @@
       }
     }
     byId("set-live").checked = values.live;
+    byId("set-remove_names").checked = values.remove_names !== false;
+    byId("set-web_remove_names").checked = values.web_remove_names !== false;
     byId("set-summaries").checked = values.summaries;
     byId("set-live_help").checked = values.live_help;
     showCalls(data, keep);

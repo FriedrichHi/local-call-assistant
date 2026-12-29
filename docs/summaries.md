@@ -5,7 +5,7 @@ surnames and contact details, among them 43 of 139 surnames
 ([measured](privacy-bench.md) on 27 December 2026). A real call can be better or worse.
 
 A summary is written by Claude (or a Hermes server), so for that the text of the
-conversation has to leave your computer. Before it does, names are shortened and
+conversation has to leave your computer. By default, names are shortened and
 contact details are taken out, on your computer, as far as the filter finds them; it
 [misses some](#what-it-does-not-do). This is off until you switch it on.
 
@@ -21,6 +21,32 @@ The same person or detail gets the same placeholder throughout, so the summary m
 sense. In the answer the placeholders are filled in again, on your computer. The list
 of what was replaced never leaves it.
 
+## People’s names
+
+**Take names out before text is sent** starts on, including after an upgrade.
+In config.toml this is `remove_names = true` under `[privacy]`. Switch it off
+to leave people's names in. Both modes filter emails, phone numbers, addresses
+and links. Only name removal needs the model. Web has a separate setting.
+
+The client’s own choice overrides the default for Ask and summaries. If you
+choose **Send names as they are**, names stay in even if the default changes
+to **Take names out**. With **As the default** or no client, a stricter
+default applies before sending, including on retry.
+
+The recording keeps the call’s choice even if you turn the summary on later.
+If the page said names would be taken out when you said yes, they stay out.
+Opening a package during recording can only tighten the choice. If that
+package takes names out, they stay out even after you close it.
+Because the recording stores no client ID, changing the client to **Take names
+out** after the call cannot affect it, so switch off the summary for that recording.
+
+Uploads, command-line imports and fresh consent without a client use the
+default. A recorded requirement to take names out still holds. Missing or
+damaged name choices count as taking names out. `lca summary` uses the call’s
+choice and `lca preview` prints the mode it used.
+**What Claude was given** shows the actual mode, with old summaries counted
+as names taken out.
+
 ## Switch it on
 
 ```bash
@@ -33,16 +59,16 @@ enabled = true
 ```
 
 This uses the `claude` program and its sign-in, see
-[architecture](architecture.md#configuration-configtoml). Names are found by a small
-language model on your computer. It is downloaded from Hugging Face the first time
-(355 MB); nothing about your calls is sent there. To load and try it before the first
-real call, use a recording that has a transcript and confirmed consent:
+[architecture](architecture.md#configuration-configtoml). When name removal is on,
+a small language model finds names on your computer. The first use can download it
+from Hugging Face (355 MB). No call content goes there. To try it before a real call,
+choose a recording with name removal on, a transcript and confirmed consent.
 
 ```bash
 lca preview <job>        # prints what would be sent, and sends nothing
 ```
 
-There is no setting to send the text unchanged. If the names cannot be taken out,
+If name removal is required and cannot run,
 because the model is missing, damaged or does not work on this computer, nothing is
 sent and the summary fails with a message. A draft note then waits too, until you try
 again or switch the summary off for that recording.
@@ -109,7 +135,7 @@ must not be read by others; leave the box empty.
   "the Hendersons". Expect worse in real calls, above all where the speech recognition
   wrote a name in a strange way. Look at `lca preview` or "What Claude was given" for
   your first recordings.
-- **First names can stay**, and so do companies, places, job titles, dates and amounts. A
+- **Even with name removal on, first names can stay**, and so do companies, places, job titles, dates and amounts. A
   company named after a person ("Zimmermann GmbH") often keeps its name. A year or
   another short number soon after "call me" or "number" may be taken for a phone number.
 - For names that put the family name first, such as many East Asian ones, the first

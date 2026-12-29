@@ -42,7 +42,8 @@ class Service:
         for module in (claude_cli, hermes):
             monkeypatch.setattr(module, "analyse", self._analyse)
 
-    def _analyse(self, config: object, job_id: str, text: str) -> str:
+    def _analyse(self, config: object, job_id: str, text: str, *, remove_names: bool) -> str:
+        assert remove_names
         self.got.append(text)
         self.meanwhile()
         return ANSWER

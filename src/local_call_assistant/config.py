@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -121,6 +121,19 @@ CALL_END_MODES = call_programs.END
 
 
 @dataclass(frozen=True)
+class PrivacyConfig:
+    remove_names: bool = True
+    web_remove_names: bool = True
+
+
+def _privacy_from(section: dict[str, Any]) -> PrivacyConfig:
+    if (not isinstance(section, dict) or set(section) - {"remove_names", "web_remove_names"}
+            or any(type(value) is not bool for value in section.values())):
+        raise ValueError("[privacy] remove_names and web_remove_names must be true or false")
+    return PrivacyConfig(**section)
+
+
+@dataclass(frozen=True)
 class Config:
     runtime_root: Path
     max_attempts: int = 3
@@ -133,6 +146,8 @@ class Config:
     page: PageConfig = field(default_factory=PageConfig)
     live: LiveConfig = field(default_factory=LiveConfig)
     live_help: LiveHelpConfig = field(default_factory=LiveHelpConfig)
+    privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
+    _from_file: bool = field(default=False, compare=False, repr=False)
     call_end: str = "auto"
     call_start: str = "off"
     programs: dict[str, call_programs.Rule] = field(default_factory=dict)
@@ -365,7 +380,23 @@ def load_config(runtime_root: Path | None = None) -> Config:
     if path.exists():
         with path.open("rb") as stream:
             data = tomllib.load(stream)
+        return replace(_from_dict(root, data), _from_file=True)
     return _from_dict(root, data)
+
+
+def current_privacy(config: Config) -> PrivacyConfig:
+    """File edits can tighten the running settings before the next restart."""
+    if config.privacy.remove_names and config.privacy.web_remove_names:
+        return config.privacy
+    try:
+        if not config._from_file and not config_path(config.runtime_root).exists():
+            return config.privacy
+        with config_path(config.runtime_root).open("rb") as stream:
+            saved = _privacy_from(tomllib.load(stream).get("privacy", {}))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return PrivacyConfig()
+    return PrivacyConfig(config.privacy.remove_names or saved.remove_names,
+                         config.privacy.web_remove_names or saved.web_remove_names)
 
 
 def _from_dict(root: Path, data: dict[str, Any]) -> Config:
@@ -388,6 +419,7 @@ def _from_dict(root: Path, data: dict[str, Any]) -> Config:
     homeserver = _homeserver_from(data.get("homeserver", {}), transcription)
     return Config(
         runtime_root=root,
+        privacy=_privacy_from(data.get("privacy", {})),
         call_start=recording.get("call_start", Config.call_start),
         programs=call_programs.parse(recording.get("programs", [])),
         call_end=recording.get("call_end", Config.call_end),

@@ -286,5 +286,32 @@ test("a sampled card shows its coverage and exact message as plain text", () => 
   assert.equal(tree.children[1].text, "Used 9 of 62 minutes: the newest part and what fits your question.");
   const details = tree.children.find(child => child?.tag === "details");
   assert.equal(details.children[0].text, "What was sent");
-  assert.equal(details.children[1].text, "<word> [gap]");
+  assert.equal(details.children[1].text, "Names: taken out");
+  assert.equal(details.children.find(child => child.tag === "pre").text, "<word> [gap]");
+  const web = run('cardNode({kind:"web", words:"Mira", sent:"Search words: Mira", results:[], remove_names:false})');
+  const sent = web.children.find(child => child.tag === "details");
+  assert.equal(sent.children[1].text, "Names: sent as they are");
+  assert.equal(sent.children[2].text, "Search words: Mira");
+});
+
+test("a yes sends the versions on screen and the two model errors stay separate", async () => {
+  const {find,run} = soundPage();
+  for (const id of ["live-strict", "live-keep", "live-web-words"]) find(id).children = [];
+  run(`const modes = {summary_remove_names:true, live_help_remove_names:true, web_remove_names:false};
+       showRecording({state:"idle", sequence:"one", name_choices:modes})`);
+  find("ask").open = true;
+  run('showRecording({...recording.status, name_choices:{...modes, live_help_remove_names:false}})');
+  assert.equal(find("live-strict").hidden, false);
+  await run("startRecording({preventDefault(){}})");
+  assert.equal(run("posts[0].live_help_remove_names"), true);
+  assert.equal(run("posts[0].web_remove_names"), false);
+  assert.equal(run("posts[0].summary_remove_names"), true);
+  run(`showRecording({...active, name_choices:modes, live:{lines:[{}]}, live_help:{choice:"asked"},
+       help_revision:"yes", remove_names:true, web_remove_names:false, names_problem:"missing"})`);
+  assert.equal(find("web-start").disabled, false);
+  assert.ok(find("live-help-ask").disabled);
+  assert.match(find("live-help-names").textContent, /Names: taken out.*Web.*Names: sent as they are/);
+  run(`showRecording({...recording.status, names_problem:"", web_names_problem:"missing"})`);
+  assert.ok(find("web-start").disabled);
+  assert.ok(!find("live-help-ask").disabled);
 });

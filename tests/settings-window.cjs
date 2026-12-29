@@ -9,9 +9,9 @@ const html = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/w
 
 const FILE = {
   values: { call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
-    summaries: false, live_help: false, inbox: "" },
+    summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
   defaults: { call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
-    summaries: false, live_help: false, inbox: "" },
+    summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
   models: [{ name: "small", megabytes: 464, about: "good", here: true }],
   live_model: { name: "small", megabytes: 464, here: true },
   live_help_file: { state: "ready", usual_place: true },
@@ -46,7 +46,7 @@ async function openWindow(change = {}, desktop = false) {
   const find = (id) => {
     if (!elements.has(id)) {
       const select = ["set-model", "set-language", "set-device", "set-call_end", "claude-choice"].includes(id);
-      const box = /^set-(transcription|live|summaries|live_help|icon-.*)$/.test(id);
+      const box = /^set-(transcription|live|summaries|live_help|remove_names|web_remove_names|icon-.*)$/.test(id);
       elements.set(id, Object.assign(made(select ? "SELECT" : "INPUT"), { type: box ? "checkbox" : "" }));
     }
     return elements.get(id);
@@ -386,4 +386,14 @@ test("the call end choice is saved on its own and the setting link opens it", as
   page.pick("call_end", "ask");
   await page.save();
   assert.deepEqual(page.sent, [{call_end: "ask"}]);
+});
+
+test("the two name switches start on and save independently", async () => {
+  const page = await openWindow();
+  assert.ok(page.find("set-remove_names").checked && page.find("set-web_remove_names").checked);
+  page.turn("remove_names", false);
+  await page.save();
+  page.turn("web_remove_names", false);
+  await page.save();
+  assert.deepEqual(page.sent, [{remove_names:false}, {web_remove_names:false}]);
 });

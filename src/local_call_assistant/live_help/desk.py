@@ -79,6 +79,7 @@ class Desk:
         self._run = run or _thread
         self._later = later or _timer
         self._lock = threading.RLock()
+        self.on_pack: Callable[[bool | None], None] | None = None
         self.on_drop: Callable[[], None] = _nothing
         self._generation = 0
         self._packing: _Packing | None = None
@@ -95,6 +96,35 @@ class Desk:
         with self._lock:
             self._expire()
             return self._packing is not None or self._package is not None
+
+    def remove_names(self, default: bool) -> bool:
+        override = self.name_override()
+        return default if override is None else override
+
+    def name_override(self) -> bool | None:
+        """Return the open package's choice, or None to follow Settings.
+
+        A list edited outside Settings can tighten the package's original choice.
+        """
+        with self._lock:
+            self._expire()
+            client = (self._packing.client if self._packing else
+                      self._package.scope.client if self._package else MINE)
+            if client == MINE:
+                return None
+            try:
+                original = self._rule_used.client(client) if self._rule_used else None
+                if original is None or original.remove_names is True:
+                    return True
+                current = load_rule(self.rule_file).client(client)
+            except RuleError:
+                return True
+            if current is None or current.remove_names is True:
+                return True
+            # Ignoring a strict default requires an explicit no in both versions.
+            if original.remove_names is False and current.remove_names is False:
+                return False
+            return None
 
     def list_changed(self) -> None:
         # A stale picker must not pack a source whose path or owner changed under it.
@@ -152,6 +182,9 @@ class Desk:
         with self._lock:
             if generation != self._generation:
                 raise DeskError(CHANGED)
+            if self.on_pack:
+                entry = rule.client(client)
+                self.on_pack(entry.remove_names if entry else None)
             self._drop("")
             self._ended = ""
             self._generation += 1

@@ -77,6 +77,7 @@ class Client:
     id: str
     names: tuple[str, ...]  # every name the client goes by, matched in paths and text
     send: bool = False  # may its material go to Claude? Check the contract first.
+    remove_names: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -151,7 +152,7 @@ def parse_rule(data: dict[str, Any]) -> Rule:
 
 def _parse_client(item: Any) -> Client:
     entry = _table(item, "client")
-    _only_keys(entry, {"id", "names", "send"}, "client")
+    _only_keys(entry, {"id", "names", "send", "remove_names"}, "client")
     names = tuple(_text(n, "client name") for n in _list(entry, "names"))
     if not names or any(sum(ch.isalpha() for ch in client_name_key(n)) < MIN_CLIENT_NAME_LENGTH
                         for n in names):
@@ -159,7 +160,9 @@ def _parse_client(item: Any) -> Client:
     send = entry.get("send", False)
     if not isinstance(send, bool):
         raise RuleError("client 'send' must be true or false")
-    return Client(_id(entry), names, send)
+    if type(entry.get("remove_names", True)) is not bool:
+        raise RuleError("client 'remove_names' must be true or false")
+    return Client(_id(entry), names, send, entry.get("remove_names"))
 
 
 def _parse_source(item: Any, known_clients: set[str]) -> Source:

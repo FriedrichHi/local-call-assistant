@@ -67,6 +67,8 @@ class ConsentStore:
             if (current is not None and current.state is ConsentState.WITHDRAWN
                     and current != replacing):
                 raise ConsentError(f"consent for job {job_id} was just withdrawn")
+            if current and current.call_remove_names:
+                consent = replace(consent, call_remove_names=True, summary_remove_names=True)
             self._write(job_id, consent)
 
     def withdraw(self, job_id: str, remark: str = "") -> None:
@@ -76,22 +78,43 @@ class ConsentStore:
                 return  # the stronger mark stays
             self._write(job_id, Consent(ConsentState.WITHDRAWN, utc_now(), clean_remark(remark)))
 
-    def set_summary(self, job_id: str, allowed: bool, destination: str = "") -> None:
+    def tighten_names(self, job_id: str, *, call: bool = False, live: bool = False,
+                      web: bool = False, summary: bool = False, follows_default: bool = False) -> None:
+        """A stricter setting cannot be undone by closing a package or retrying."""
+        with self.locked(job_id):
+            current = self.get(job_id)
+            if current is None or not current.confirmed:
+                return
+            changed = replace(current, call_remove_names=current.call_remove_names or call,
+                              call_follows_default=current.call_follows_default or follows_default,
+                              summary_remove_names=current.summary_remove_names or call or summary,
+                              live_help_remove_names=current.live_help_remove_names or live,
+                              web_remove_names=current.web_remove_names or web)
+            if changed != current:
+                self._write(job_id, changed)
+
+    def set_summary(self, job_id: str, allowed: bool, destination: str = "", *,
+                    remove_names: bool = True, default: bool = True) -> None:
         """Change only whether this recording may be summarised."""
         with self.locked(job_id):
             current = self.get(job_id)
             if current is None or not current.confirmed:
                 raise ConsentError("consent is not confirmed")
+            remove = not allowed or remove_names is not False or current.call_filter(default)
             self._write(job_id, replace(current, summary=allowed,
+                                        summary_remove_names=remove,
                                         summary_destination=destination if allowed else ""))
 
-    def set_live_help(self, job_id: str, choice: LiveHelp, note: str = "") -> Consent:
+    def set_live_help(self, job_id: str, choice: LiveHelp, note: str = "", *,
+                      remove_names: bool = True, web_remove_names: bool = True) -> Consent:
         """Change only the live-help answer of this recording, with the time and a note."""
         with self.locked(job_id):
             current = self.get(job_id)
             if current is None or not current.confirmed:
                 raise ConsentError("consent is not confirmed")
             changed = replace(current, live_help=LiveHelp(choice),
+                              live_help_remove_names=choice == LiveHelp.OFF or remove_names,
+                              web_remove_names=choice == LiveHelp.OFF or web_remove_names,
                               live_help_note=clean_remark(note) if choice != LiveHelp.OFF else "",
                               live_help_at=utc_now())
             self._write(job_id, changed)

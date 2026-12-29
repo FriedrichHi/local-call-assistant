@@ -2,14 +2,14 @@
 2026: through the subscription sign-in, and only while this call's live-help answer is a yes.
 
 Ask sends a question, selected live text and at most five passages from the
-package (or the ones the user ticked in "Search everything"), with surnames and contact details
+package (or the ones the user ticked in "Search everything"), with contact details and optionally surnames
 taken out on this computer first. The call has no tools. The card cites passages by number; a
 number Claude invents is dropped, and a point without one says "no source". Source names and
 dates come from the package's own records, never from the answer.
 
 The web search is a separate call whose only tool is web search. It gets nothing but the words
 the user confirmed: no transcript, no passage. The words are proposed on this computer from the
-last question, with names, contact details and every word of the package, the index and the
+last question, with optional name removal, contact details and every word of the package, the index and the
 client list taken out; the user sees and changes them, and a private word they type back needs
 a second press. Web results are never fed into an Ask card.
 
@@ -104,13 +104,15 @@ class Card:
     sent: str = ""
     limited_from: float | None = None
     coverage: str = ""
+    remove_names: bool = True
     history: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def shown(self) -> dict[str, Any]:
         return {"kind": self.kind, "asked": self.asked, "points": list(self.points),
                 "results": list(self.results), "seconds": round(self.seconds, 1),
                 "held": self.held, "words": self.words, "sent": self.sent,
-                "limited_from": self.limited_from, "coverage": self.coverage}
+                "limited_from": self.limited_from, "coverage": self.coverage,
+                "remove_names": self.remove_names}
 
 
 # ----- Ask -----------------------------------------------------------------------------
@@ -153,7 +155,7 @@ def _talk(selection: excerpts.Selection, cleaned: list[str], typed: bool) -> str
     return "\n".join(parts)
 
 
-def _prepare(lines: Iterable[Any], passages: list[Found], names: NameFinder,
+def _prepare(lines: Iterable[Any], passages: list[Found], names: NameFinder | None,
              question: str, history: History, span: str = "600",
              clipped: bool = False) -> tuple[str, Replacements, excerpts.Selection]:
     # Earlier labels must never restore to a different person in this request.
@@ -199,12 +201,12 @@ def _prepare(lines: Iterable[Any], passages: list[Found], names: NameFinder,
 
 
 def card_message(lines: Iterable[Any], passages: list[Found],
-                 names: NameFinder) -> tuple[str, Replacements]:
+                 names: NameFinder | None) -> tuple[str, Replacements]:
     message, replacements, _ = _prepare(lines, passages, names, "", ())
     return message, replacements
 
 
-def ask_card(lines: list[Any], passages: list[Found], names: NameFinder, call: Call,
+def ask_card(lines: list[Any], passages: list[Found], names: NameFinder | None, call: Call,
              held: int = 0, clock: Callable[[], float] = time.monotonic, *,
              question: str = "", history: History = (), span: str = "600",
              clipped: bool = False) -> Card:
@@ -219,7 +221,7 @@ def ask_card(lines: list[Any], passages: list[Found], names: NameFinder, call: C
     return Card("ask", question or replacements.restore(asked),
                 tuple({**p, "text": replacements.restore(p["text"])} for p in points),
                 seconds=clock() - started, held=held, sent=cleaned, limited_from=limited,
-                coverage=selection.coverage if question else "",
+                remove_names=names is not None, coverage=selection.coverage if question else "",
                 history=(*history, exchange)[-MAX_HISTORY:])
 
 
@@ -282,10 +284,10 @@ class PrivateWords:
         return False
 
 
-def propose_words(lines: list[Any], now: float, names: NameFinder,
+def propose_words(lines: list[Any], now: float, names: NameFinder | None,
                   private: PrivateWords) -> tuple[str, int]:
     """Search words from the other side's last question (or their last 20 seconds of audio),
-    and how many words were taken out. Built here, without Claude: surnames and contact details
+    and how many words were taken out. Built here, without Claude: contact details and optionally surnames
     go first, through the same cleaning as for the summaries, then every private word."""
     theirs = [line for line in lines if line.side != "microphone" and line.text.strip()]
     asking = [line for line in theirs if "?" in line.text]
@@ -304,25 +306,29 @@ def propose_words(lines: list[Any], now: float, names: NameFinder,
     return " ".join(list(dict.fromkeys(kept))[:MAX_WEB_WORDS]), removed
 
 
-def private_in(words: str, names: NameFinder, private: PrivateWords) -> list[str]:
+def private_in(words: str, names: NameFinder | None, private: PrivateWords) -> list[str]:
     """The words the user typed that count as private: a name or contact detail the cleaning
     finds, or a word of the package, the index or the clients."""
     if not words.strip():
         return []
     cleaned, replacements = deidentify(words, names)
     flagged = list(replacements.originals.values())
+    if names is not None and not flagged and cleaned != words:
+        # A full name shortened to a first name leaves no placeholder.
+        flagged.append(words)
     flagged += [m.group() for m in _WORD.finditer(LABEL.sub(" ", cleaned)) if private.private(m.group())]
     return list(dict.fromkeys(flagged))
 
 
-def web_card(words: str, call: Call, clock: Callable[[], float] = time.monotonic) -> Card:
+def web_card(words: str, call: Call, clock: Callable[[], float] = time.monotonic, *,
+             remove_names: bool = True) -> Card:
     words = " ".join(words.split())
     if not words or len(words) > MAX_WEB_CHARS:
         raise CardError("give one to a dozen search words")
     started = clock()
     answer = call(f"Search words: {words}")
     return Card("web", results=tuple(parse_results(answer)), seconds=clock() - started,
-                words=words)
+                words=words, sent=f"Search words: {words}", remove_names=remove_names)
 
 
 def parse_results(answer: str) -> list[dict[str, str]]:

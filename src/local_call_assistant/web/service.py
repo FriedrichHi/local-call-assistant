@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
-from local_call_assistant.config import Config
+from local_call_assistant.config import Config, current_privacy
 from local_call_assistant.consent import (Consent, ConsentState, LiveHelp, clean_remark,
                                           confirmed_now)
 from local_call_assistant.integrations.analysis import sent_path
@@ -86,7 +86,8 @@ class Service:
         self._cards_lock = self.live_help._lock if self.live_help else threading.RLock()
         if self.live_help:
             self.live_help.on_drop = self.cards.clear
-        self._web_confirm: tuple[str, str, str, str] | None = None  # token, job, revision, words
+            self.live_help.on_pack = self._package_opening
+        self._web_confirm: tuple[str, str, str, str, bool] | None = None
         self._help_since: dict[str, float] = {}
         self._names: NameFinder | None = None
         self._loading = threading.Lock()
@@ -108,7 +109,8 @@ class Service:
         working_on, waiting = self.worker.busy_with()
         jobs = [self._summary(m, working_on, waiting) for m in self.spool.iter_manifests()]
         jobs.sort(key=lambda job: job["started_at"], reverse=True)
-        return {"jobs": jobs, "damaged": self.spool.damaged_jobs(),
+        return {"remove_names": current_privacy(self.config).remove_names,
+                "jobs": jobs, "damaged": self.spool.damaged_jobs(),
                 "transcription_enabled": self.config.transcription.enabled,
                 "live_enabled": self.config.live.enabled,
                 "audio_destination": self.config.audio_destination,
@@ -128,6 +130,10 @@ class Service:
         result["writes_notes"] = bool(self.config.obsidian.inbox)
         provider = manifest.stage("analysis").outputs.get("provider")
         result["summary_provider"] = {"claude-cli": "Claude", "hermes": "Hermes"}.get(provider)
+        default = current_privacy(self.config).remove_names
+        result["remove_names"] = consent.call_filter(default) if consent else default
+        result["summary_remove_names"] = consent.summary_filter(default) if consent else default
+        result["sent_remove_names"] = manifest.stage("analysis").outputs.get("remove_names") is not False
         result["summary_allowed"] = consent is not None and consent.summary
         result["segments"], result["analysis"], result["sent"] = [], None, None
         if consent is not None and consent.confirmed:
@@ -191,6 +197,38 @@ class Service:
         }
 
     # ----- recording -----------------------------------------------------
+    def _package_opening(self, override: bool | None) -> None:
+        job = self.running_job()
+        if not job or override is False:
+            return  # nothing to tighten, so don't wait for the consent lock
+        strict = current_privacy(self.config).remove_names if override is None else override
+        # A package on the default brings the default with it, also for a later summary.
+        self.spool.consent.tighten_names(job, call=strict, live=strict, follows_default=override is None)
+
+    def _choices(self) -> dict[str, bool]:
+        privacy = current_privacy(self.config)
+        default = privacy.remove_names
+        remove = self.live_help.remove_names(default) if self.live_help else default
+        return {"live_help_remove_names": remove, "web_remove_names": privacy.web_remove_names,
+                "summary_remove_names": remove}
+
+    def _remove_names(self, job_id: str, *, web: bool = False) -> bool:
+        with self._cards_lock:
+            consent = self.spool.consent.get(job_id)
+            if consent is None:
+                return True
+            if web:
+                if consent.web_remove_names:
+                    return True
+                strict = current_privacy(self.config).web_remove_names
+            else:
+                if consent.live_help_remove_names:
+                    return True
+                strict = self._choices()["live_help_remove_names"]
+            if strict:
+                self.spool.consent.tighten_names(job_id, live=not web, web=web)
+            return strict
+
     def recorder_status(self) -> dict[str, Any]:
         if self.recorder is None:
             return {"state": "unavailable", "message": self.no_recorder_reason}
@@ -199,6 +237,7 @@ class Service:
 
     def _recorder_status(self) -> dict[str, Any]:
         status = self._recorder().status()
+        status["name_choices"] = self._choices()
         # The local page only needs a cue. Its existing form starts a manual recording.
         if status["state"] == "idle" and self.calls and self.calls.asking():
             status["call_question"] = True
@@ -207,8 +246,20 @@ class Service:
         if consent is not None and consent.confirmed:
             status["live_help"] = {"choice": str(consent.live_help),
                                    "note": consent.live_help_note}
-            if consent.live_help_allowed and self._names_problem:
-                status["names_problem"] = self._names_problem
+            if consent.live_help_allowed:
+                choices = status["name_choices"]
+                status["remove_names"] = consent.live_help_remove_names or choices["live_help_remove_names"]
+                status["web_remove_names"] = consent.web_remove_names or choices["web_remove_names"]
+                # Once the page shows a stricter choice it stays until a new yes,
+                # even if a package closes before the next request.
+                if (status["remove_names"] != consent.live_help_remove_names
+                        or status["web_remove_names"] != consent.web_remove_names):
+                    self.spool.consent.tighten_names(job_id, live=status["remove_names"],
+                                                    web=status["web_remove_names"])
+                if self._names_problem and status["remove_names"]:
+                    status["names_problem"] = self._names_problem
+                if self._names_problem and status["web_remove_names"]:
+                    status["web_names_problem"] = self._names_problem
             status["help_revision"] = consent.live_help_at
             status["help_seconds"] = max(0, status.get("seconds", 0) - self._help_since.get(job_id, 0))
             status["claude_problem"] = self._claude_problem
@@ -240,7 +291,8 @@ class Service:
         span = span or ("600" if question else "90")
         if span not in ("90", "600", "all") or (follow and not question):
             raise RequestError("Choose a range and type a question for a follow-up.")
-        finder = self._name_finder()
+        remove = self._remove_names(job_id)
+        finder = self._name_finder() if remove else None
         seconds = float("inf") if span == "all" else float(span)
         lines, heard, clipped = self._allowed_lines(job_id, seconds)
         if not lines:
@@ -252,10 +304,10 @@ class Service:
         found, held = self._desk().passages_for_ask(generation, words, ticked)
         command = self._claude(cards.CARD_PROMPT)
         timeout = self.config.live_help.card_timeout_seconds
-        send = self._guarded(job_id, revision, command, timeout, generation)
+        send = self._guarded(job_id, revision, command, timeout, generation, remove_names=remove)
         return self._card(job_id, revision, lambda: cards.ask_card(
             lines, found, finder, send, held, question=question, history=history, span=span, clipped=clipped),
-            generation, filtering=True)
+            generation, filtering=remove)
 
     def _history(self, job_id: str, revision: str, generation: int | None,
                  follow: str) -> cards.History:
@@ -269,13 +321,13 @@ class Service:
     def live_help_web_words(self, job_id: str) -> dict[str, Any]:
         """Search words proposed from the last question, on this computer, without Claude."""
         revision = self.live_help_allowed(job_id)
-        finder = self._name_finder()
+        finder = self._name_finder() if self._remove_names(job_id, web=True) else None
         lines, heard, _ = self._allowed_lines(job_id)
         private = self._private_words()
         try:
             words, removed = cards.propose_words(lines, heard, finder, private)
         except DeidentifyError:
-            raise RequestError("no proposal: names could not be taken out reliably", 500) from None
+            raise RequestError("no proposal: the text could not be filtered reliably", 500) from None
         if revision != self.live_help_allowed(job_id):
             raise RequestError("live help changed", 409)
         return {"words": words, "removed": removed}
@@ -284,12 +336,13 @@ class Service:
         """A web search with exactly the words the user confirmed. A private word needs a second
         press, which must carry the one-use confirmation for exactly these words."""
         revision = self.live_help_allowed(job_id)
-        finder = self._name_finder()
+        finder = self._name_finder() if self._remove_names(job_id, web=True) else None
+        remove = finder is not None
         normalized = " ".join(words.split())
         try:
             flagged = cards.private_in(normalized, finder, self._private_words())
         except DeidentifyError:
-            raise RequestError("nothing was sent: names could not be taken out reliably", 500) from None
+            raise RequestError("nothing was sent: the text could not be filtered reliably", 500) from None
         if flagged:
             with self._cards_lock:
                 if not self._still_allowed(job_id, revision, None):
@@ -297,14 +350,15 @@ class Service:
                 pending, self._web_confirm = self._web_confirm, None
                 if not (confirm and pending is not None
                         and secrets.compare_digest(confirm, pending[0])
-                        and pending[1:] == (job_id, revision, normalized)):
+                        and pending[1:] == (job_id, revision, normalized, remove)):
                     token = secrets.token_urlsafe(16)
-                    self._web_confirm = (token, job_id, revision, normalized)
+                    self._web_confirm = (token, job_id, revision, normalized, remove)
                     return {"private": flagged, "confirm": token}
         settings = self.config.live_help
         command = self._claude(cards.WEB_PROMPT, WEB_TOOL)
-        send = self._guarded(job_id, revision, command, settings.web_timeout_seconds)
-        return self._card(job_id, revision, lambda: cards.web_card(normalized, send))
+        send = self._guarded(job_id, revision, command, settings.web_timeout_seconds,
+                             remove_names=remove, web=True)
+        return self._card(job_id, revision, lambda: cards.web_card(normalized, send, remove_names=remove))
 
     def _claude(self, prompt: str, tool: str | None = None) -> list[str]:
         """How Claude is called for a card. Without the program, the page says so."""
@@ -315,7 +369,8 @@ class Service:
             raise RequestError(f"no card, nothing was sent: {error}", 502) from None
 
     def _guarded(self, job_id: str, revision: str, command: list[str],
-                 timeout: float, generation: int | None = None) -> Callable[[str], str]:
+                 timeout: float, generation: int | None = None, *,
+                 remove_names: bool, web: bool = False) -> Callable[[str], str]:
         """The call to Claude, which checks once more, right before anything leaves, that the
         call still runs and the same yes holds: cleaning takes seconds, and the user may have
         pressed Off or Stop meanwhile. Stop never waits for Claude."""
@@ -323,6 +378,8 @@ class Service:
             with self._cards_lock:
                 if not self._still_allowed(job_id, revision, generation):
                     raise _Withdrawn()
+                if not remove_names and self._remove_names(job_id, web=web):
+                    raise RequestError("The name setting changed. Nothing was sent. Try again.", 409)
                 self._card_phase = (job_id, revision, "claude")
             return self.call_claude(command, message, timeout)
         return send
@@ -340,7 +397,7 @@ class Service:
             raise RequestError("nothing was sent: the call or package ended or live help was switched off",
                                409) from None
         except DeidentifyError:
-            raise RequestError("nothing was sent: names could not be taken out reliably", 500) from None
+            raise RequestError("nothing was sent: the text could not be filtered reliably", 500) from None
         except (claude_cli.ClaudeError, cards.CardError) as error:
             raise RequestError(f"no card: {error}", 502) from None
         finally:
@@ -395,13 +452,14 @@ class Service:
         finally:
             self._loading.release()
 
-    def _preload(self) -> None:
+    def _preload(self, remove_names: bool) -> None:
         try:
             claude_cli.resolve_executable(self.config.claude.command[0])
             self._claude_problem = ""
         except claude_cli.ClaudeError:
             self._claude_problem = "Claude is missing. Install Claude Code and sign in."
-        if self.live_help is None or self._names is not None or not self._loading.acquire(False):
+        if (not remove_names or self.live_help is None or self._names is not None
+                or not self._loading.acquire(False)):
             return
         self._names_problem = ""
         try:
@@ -427,25 +485,37 @@ class Service:
     def start_recording(self, state: str, remark: str, summary: bool,
                         chosen: dict[str, str], live_help: str = "off",
                         live_help_note: str = "", sequence: str = "",
-                        *, question: Callable[[], bool] | None = None) -> str:
-        consent = self._confirmation(state, remark, summary)
-        choice = _live_help_choice(live_help)
-        if choice is not LiveHelp.OFF:
-            consent = replace(consent, live_help=choice, live_help_at=consent.at,
-                              live_help_note=clean_remark(live_help_note))
-        if question is None:
-            job = self._recorder().start(consent, chosen, sequence)
-        else:
-            job = self._recorder().start(consent, chosen, sequence, question=question)
+                        *, question: Callable[[], bool] | None = None,
+                        summary_remove_names: bool = True, live_help_remove_names: bool = True,
+                        web_remove_names: bool = True) -> str:
+        with self._cards_lock:
+            override = self.live_help.name_override() if self.live_help else None
+            consent = self._confirmation(state, remark, summary, summary_remove_names, override)
+            choice = _live_help_choice(live_help)
+            if choice is not LiveHelp.OFF:
+                web = web_remove_names is not False or current_privacy(self.config).web_remove_names
+                live = live_help_remove_names is not False or consent.call_remove_names
+                consent = replace(consent, live_help=choice, live_help_at=consent.at,
+                                  live_help_remove_names=live, web_remove_names=web,
+                                  live_help_note=clean_remark(live_help_note))
+            if question is None:
+                job = self._recorder().start(consent, chosen, sequence)
+            else:
+                job = self._recorder().start(consent, chosen, sequence, question=question)
         if consent.live_help_allowed:
-            self._preload()
+            self._preload(consent.live_help_remove_names)
         return job
 
-    def set_live_help(self, job_id: str, choice: str, note: str) -> dict[str, Any]:
+    def set_live_help(self, job_id: str, choice: str, note: str, *,
+                      live_help_remove_names: bool = True, web_remove_names: bool = True) -> dict[str, Any]:
         """One tap during the call: live help for the recording the page shows, with a note."""
         self._require_running(job_id)
         with self._cards_lock:  # a card on its way checks against this before it is sent
-            changed = self.spool.consent.set_live_help(job_id, _live_help_choice(choice), note)
+            choices = self._choices()
+            changed = self.spool.consent.set_live_help(
+                job_id, _live_help_choice(choice), note,
+                remove_names=live_help_remove_names is not False or choices["live_help_remove_names"],
+                web_remove_names=web_remove_names is not False or choices["web_remove_names"])
             self._web_confirm = None
             self.cards.pop(job_id, None)
             # Status rounds to tenths. Round the permission boundary up, including
@@ -456,7 +526,7 @@ class Service:
             if seconds is not None:
                 self._recorder().reset_help(job_id, changed.live_help_allowed, boundary)
         if changed.live_help_allowed:
-            self._preload()
+            self._preload(changed.live_help_remove_names)
         return {"choice": str(changed.live_help), "note": changed.live_help_note}
 
     def running_job(self) -> str | None:
@@ -517,13 +587,13 @@ class Service:
 
     # ----- changing ------------------------------------------------------
     def import_upload(self, stream: BinaryIO, length: int, name: str, state: str, remark: str,
-                      summary: bool, modified_ms: float | None) -> dict[str, Any]:
+                      summary: bool, modified_ms: float | None, *, summary_remove_names: bool = True) -> dict[str, Any]:
         """Store an uploaded recording. ``state`` may be empty: it is then held."""
         suffix = Path(name).suffix.lower()
         if suffix not in AUDIO_EXTENSIONS:
             raise RequestError("this is not a recording the program can read "
                                f"({', '.join(sorted(AUDIO_EXTENSIONS))})", 415)
-        consent = self._confirmation(state, remark, summary) if state else None
+        consent = self._confirmation(state, remark, summary, summary_remove_names) if state else None
         self._check_size(length)
         # The name on disk is ours; the user's file name is only ever displayed.
         target = self.incoming / f"{uuid.uuid4().hex}{suffix}"
@@ -552,11 +622,12 @@ class Service:
         if shutil.disk_usage(self.incoming).free < 2 * length + DISK_RESERVE_BYTES:
             raise RequestError("there is not enough free disk space for this file", 507)
 
-    def confirm(self, job_id: str, state: str, remark: str, summary: bool) -> None:
-        self.spool.confirm_consent(job_id, self._confirmation(state, remark, summary))
+    def confirm(self, job_id: str, state: str, remark: str, summary: bool, *,
+                summary_remove_names: bool = True) -> None:
+        self.spool.confirm_consent(job_id, self._confirmation(state, remark, summary, summary_remove_names))
         self._process_if_allowed(job_id)
 
-    def set_summary(self, job_id: str, allowed: bool) -> dict[str, Any]:
+    def set_summary(self, job_id: str, allowed: bool, *, summary_remove_names: bool = True) -> dict[str, Any]:
         """Switch the summary of one recording on, or off and remove it."""
         if allowed and self.config.summaries_by is None:
             raise RequestError("summaries are switched off in the configuration file", 409)
@@ -567,7 +638,9 @@ class Service:
             if analysis is not None and analysis.status is StageStatus.RUNNING:
                 self.worker.stop_job(job_id)
                 self.pipeline.recover_stages()
-        finished = self.spool.set_summary(job_id, allowed, self.config.summary_recipient)
+        finished = self.spool.set_summary(job_id, allowed, self.config.summary_recipient,
+                                          remove_names=summary_remove_names is not False,
+                                          default=current_privacy(self.config).remove_names)
         self._process_if_allowed(job_id)
         return {"finished": finished}
 
@@ -598,9 +671,11 @@ class Service:
         self.pipeline.retry(job_id, stage)
         self._process_if_allowed(job_id)
 
-    def _confirmation(self, state: str, remark: str, summary: bool) -> Consent:
+    def _confirmation(self, state: str, remark: str, summary: bool, shown: bool = True,
+                      override: bool | None = None) -> Consent:
         try:
-            return confirmed_now(ConsentState(state), remark, summary=summary, config=self.config)
+            return confirmed_now(ConsentState(state), remark, summary=summary, config=self.config,
+                                 call_remove_names=override, summary_remove_names=shown is not False)
         except ValueError:
             raise RequestError("say whether everyone agreed, or only you can be heard") from None
 

@@ -8,18 +8,20 @@ the reading out. This builds on the package (`live-help-package.md`).
 
 In **Settings**, under **Live help**, press **Check live help**. It checks the current
 settings even with the switch off. It looks for Claude without starting it, checks the
-speech model, runs the name model's self test and checks the [source list](live-help-rule.md).
+speech model, runs the name model’s self test when needed and checks the [source list](live-help-rule.md).
 It does not contact Plane or read the contents of your notes.
 
 **Download the name model, 355 MB** gives permission to fetch it from huggingface.co
 (AFL-3.0). You can close the window or cancel in Settings. The program checks all three
-files and tries the model. Ask and Web only use a local copy. It loads in the background
-when you agree to live help. A failure leaves recording alone. A summary or its preview
-can still download the model.
+files and tries the model. Ask and Web only use a local copy. The check lists the default,
+client numbers in file order and Web when they need the model. Ask preloads it on a yes
+if taking names out. Web can load it on demand. A missing model stops only requests
+that need it. Recording continues. A summary or its preview can download the model
+when taking names out.
 
 **Try Claude with an invented sentence** is separate. This sends one invented sentence to
 Anthropic through the Claude program on this computer and counts towards your Claude use.
-Nothing of yours is in it. The program first checks that the filter took the surname out.
+Nothing of yours is in it. The trial follows the default and checks surname removal when it is on.
 The page reports whether Claude answered. It keeps neither the answer nor the check.
 
 A command in the settings file wins. Otherwise the program looks on PATH, skipping the
@@ -27,6 +29,33 @@ current folder and relative entries. If needed it tries npm, the personal instal
 WinGet on Windows, or `~/.local/bin` and `/usr/local/bin` on Linux and macOS. For npm it
 runs the native program directly. If several are found, choose one in Settings and save.
 This changes `[claude] command` for summaries too. Restart to use the choice for live help.
+
+## People’s names
+
+In Settings, **Take names out before text is sent** is on for new and existing users.
+A client’s own choice in [Clients and sources](live-help-rule.md#peoples-names)
+overrides the default for Ask and [summaries](summaries.md#peoples-names).
+Web has its own switch, also on, because search words can reach a search engine.
+Both settings live in config.toml.
+
+```toml
+[privacy]
+remove_names = true
+web_remove_names = true
+```
+
+Finish recording before saving Settings. The installed app restarts on save.
+With `lca serve`, restart it yourself. End the package too before editing the client list.
+
+Every live-help yes records what the page showed for Ask and Web. Ask uses the
+open package’s client or the default. Web ignores the client. A name can stay only
+if the page and the server both allow it. The program checks again just before
+sending. A stricter choice stops an already prepared request. A looser choice
+needs another yes. Old or damaged choices mean take names out.
+
+The words to read aloud change with the choice. When Ask and Web differ, the page
+explains the Web choice separately. The call shows the current choice. **What was
+sent** on each card shows the choice used for that request.
 
 ## The consent choice
 
@@ -97,7 +126,9 @@ leaves the fragment out. It never reaches back past that boundary.
 Your question, the selected text, notes and earlier exchanges go through the filter
 together, once. This keeps the same placeholders across the stretches. Ask adds
 speaker labels, passage numbers, times and gap marks afterwards.
-The filter removes surnames and contact details where it finds them. It can miss some. If it
+The filter always looks for emails, phone numbers, addresses and links. When name
+removal is on, it also filters surnames in all the text, including earlier
+exchanges that kept names. It can miss some. If it
 cannot run reliably, nothing goes. **What was sent** shows the exact filtered message
 passed to Claude. The app uses a pipe and keeps the message in memory only. Claude runs
 with the same isolation as summaries, without tools, settings, plugins or saved history.
@@ -114,11 +145,12 @@ say “no source”. Placeholders are put back only on this computer for display
 ## Web
 
 1. **Web** proposes search words from the other side's last question (or their last 20
-   seconds), on the laptop, without Claude. Names, email addresses, numbers, ticket numbers, and
+   seconds), on the laptop, without Claude. Contact details, numbers, ticket numbers, and
    every word of the package's and the index's titles, places and sources and of the client
-   list are taken out; the page says how many.
+   list are taken out. Web also filters names when its switch is on. The page shows a count.
 2. The words are shown and can be changed. A word the laptop counts as private, typed back by
-   the user, is named, and only a second press sends it.
+   the user, is named, and only a second press sends it. With name removal off,
+   a name alone needs no second press. The other checks still apply.
 3. A separate call gets nothing but `Search words: ...`: no transcript, no passage. Its only tool
    is web search (`--tools WebSearch --allowedTools WebSearch`); page reading stays off.
 4. Up to three results: title, link, date if shown, one line. Plain text; a link opens only when

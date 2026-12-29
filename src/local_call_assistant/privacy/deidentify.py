@@ -326,18 +326,21 @@ class Replacements:
         return LABEL.sub(lambda m: self.originals.get(m.group(), m.group()), text)
 
 
-def deidentify(text: str, find_names: NameFinder) -> tuple[str, Replacements]:
+def deidentify(text: str, find_names: NameFinder | None) -> tuple[str, Replacements]:
     """Clean a transcript, or raise DeidentifyError if something is still found afterwards.
 
+    With no finder, repeat only the contact rules.
     One line per spoken segment. Contact details are looked for across line ends, since
     a pause in the middle of a phone number starts a new segment.
     """
     replacements, people = Replacements(), _People()
     for _ in range(MAX_ROUNDS):
         without = _contacts(text, replacements)
-        # The model may know a name only by what stood beside it: "Correia na Alameda das Flores 12".
-        known = _names_that_stay(without, find_names) if without.text != text else None
-        cleaned = "\n".join(people.shorten(without.text.split("\n"), find_names, replacements, known))
+        cleaned = without.text
+        if find_names is not None:
+            # The model may know a name only by what stood beside it: "Correia na Alameda das Flores 12".
+            known = _names_that_stay(without, find_names) if without.text != text else None
+            cleaned = "\n".join(people.shorten(without.text.split("\n"), find_names, replacements, known))
         if cleaned == text:
             return text, replacements
         text = cleaned
