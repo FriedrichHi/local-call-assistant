@@ -130,3 +130,9 @@ body:has(#recording:not([hidden])) > :is(header, main, #setup-note, #offline, #a
   .bar-actions button { padding-inline: .45rem; }
   .meters meter { width: 2.25rem; }
 }
+
+.context-picker { margin-block: .6rem; }
+.context-picker textarea { box-sizing: border-box; width: 100%; font: inherit; }
+.package .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.package .actions > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.package td strong { overflow-wrap: anywhere; }

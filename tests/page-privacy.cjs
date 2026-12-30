@@ -95,6 +95,7 @@ test("the package box never shows the word null for a line it leaves out", async
     el = (tag, attributes, ...children) => ({
       tag, ...attributes, children, value: "", handlers: {},
       addEventListener(event, handler) { this.handlers[event] = handler; },
+      append(...given) { this.children.push(...given); },
       replaceChildren(...given) { this.children = given; },
       querySelectorAll: () => [],
     });
@@ -107,7 +108,8 @@ test("the package box never shows the word null for a line it leaves out", async
   const client = box.at(-2).children.at(-1);
   client.value = "nordlicht";
   await client.handlers.change();
-  assert.equal(list.children.length, 2); // the source and the button
+  assert.equal(list.children.length, 3); // the source, Pack, and the context picker
+  assert.equal(list.children[2].class, "context-picker");
   assert.ok(list.children.every(Boolean));
 });
 

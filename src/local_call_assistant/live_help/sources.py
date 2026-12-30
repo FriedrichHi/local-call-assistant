@@ -21,6 +21,9 @@ PROJECT = "Use the short Plane project key, like SSG. Never enter an API key her
 NETWORK = "Choose a folder on this computer. Network paths and devices cannot be used."
 LINK = "This path uses a link or another name for a folder. Choose the real folder."
 WIDE = "Choose a smaller folder. A drive, your home folder or a whole cloud folder is too wide."
+RECORDINGS = "Choose a folder separate from the recordings."
+INBOX = "This is inside the inbox for notes. It stays hidden."
+UNREACHABLE = "Cannot find or reach this folder. Check the full path and access."
 EMPTY = rule.parse_rule({})
 
 
@@ -59,6 +62,8 @@ def _validate(data: Row) -> None:
             _text(row["path"], MAX_PATH_CHARS)
             for entry in _rows(row.get("never", []), MAX_EXCLUSIONS):
                 _text(entry, 500)
+        elif row.get("kind") == "file" and keys == {"path"}:
+            _text(row["path"], MAX_PATH_CHARS)
         elif row.get("kind") == "tracker" and keys == {"project"}:
             project = row["project"]
             if not isinstance(project, str) or not rule.PROJECT_PATTERN.fullmatch(project):
@@ -78,7 +83,7 @@ def _wide(path: Path) -> bool:
                 and path.parent.parent.name.casefold() == "proton drive"))
 
 
-def _disk(path: Path) -> None:
+def _disk(path: Path, file: bool = False) -> None:
     try:
         if os.name == "nt":
             import ctypes
@@ -88,16 +93,19 @@ def _disk(path: Path) -> None:
             info = part.lstat()
             if reader.is_link(info):
                 raise Problem(LINK)
-            if not stat.S_ISDIR(info.st_mode):
+            if file and part == path:
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise Problem("Choose a regular file with only one name.")
+            elif not stat.S_ISDIR(info.st_mode):
                 raise Problem("Choose a folder, not a file.")
         reader._same_as_written(str(path))
     except reader.Unsafe:
         raise Problem(LINK) from None
     except OSError:
-        raise Problem("Cannot find or reach this folder. Check the full path and access.") from None
+        raise Problem(UNREACHABLE) from None
 
 
-def folder(config: Config, value: Any) -> None:
+def local_path(config: Config, value: Any, kind: str, *, inspect: bool = True) -> None:
     if not isinstance(value, str) or len(value) > MAX_PATH_CHARS:
         raise Problem(MALFORMED)
     if value.startswith(("//", "\\\\", "/\\", "\\/")):
@@ -111,16 +119,17 @@ def folder(config: Config, value: Any) -> None:
         raise Problem(WIDE)
     root = config.runtime_root.absolute()
     if path.is_relative_to(root) or root.is_relative_to(path):
-        raise Problem("Choose a folder separate from the recordings.")
-    if list_file.location(config).is_relative_to(path):
+        raise Problem(RECORDINGS)
+    target = list_file.location(config)
+    if target.is_relative_to(path) or target.with_name(target.name + ".bak").is_relative_to(path):
         raise Problem("Choose a folder that does not contain the clients and sources file.")
     if config.obsidian.inbox and path.is_relative_to(config.obsidian.inbox.absolute()):
-        raise Problem("This is inside the inbox for notes. It stays hidden.")
+        raise Problem(INBOX)
     parts = rule.native_parts(value)[1:] if rule.WINDOWS else rule.native_parts(value)
     if any(len(part) > 255 or part.count(".") > 20 for part in parts):
         raise Problem("A folder name is too long or has too many dots.")
     try:
-        rule.parse_rule({"sources": [{"kind": "folder", "id": "test", "path": value}]})
+        rule.parse_rule({"sources": [{"kind": kind, "id": "test", "path": value}]})
     except rule.RuleError:
         if any(rule.held_by_name(p) == rule.Held.UNSAFE_PATH for p in parts):
             raise Problem("A folder name is ambiguous or unsafe. Use plain names without ..") from None
@@ -131,7 +140,8 @@ def folder(config: Config, value: Any) -> None:
             raise Problem("A folder name looks like a password or key.")
         raise Problem("A folder name failed the privacy check for " + held.value + ".")
     _text(value, MAX_PATH_CHARS)
-    _disk(path)
+    if inspect:
+        _disk(path, kind == "file")
 
 
 def summary(parsed: rule.Rule) -> list[Row]:
@@ -160,8 +170,8 @@ def summary(parsed: rule.Rule) -> list[Row]:
 
 def prepare(config: Config, body: Row) -> Row | list_file.Change:
     action = body.get("action")
-    if action == "folder" and set(body) == {"action", "path"}:
-        folder(config, body["path"])
+    if action in ("folder", "file") and set(body) == {"action", "path"}:
+        local_path(config, body["path"], action)
         return {}
     opening = body == {"action": "load"}
     if not opening and (action not in ("preview", "save")
@@ -189,9 +199,9 @@ def prepare(config: Config, body: Row) -> Row | list_file.Change:
     wanted = {**before, "clients": body["clients"], "sources": body["sources"]}
     _validate(wanted)
     for index, row in enumerate(wanted["sources"], 1):
-        if row["kind"] == "folder":
+        if row["kind"] in ("folder", "file"):
             try:
-                folder(config, row["path"])
+                local_path(config, row["path"], row["kind"])
             except Problem as error:
                 raise Problem(f"Source {index}. {error}") from None
     data, parsed = list_file.checked(text, before, wanted, inbox.absolute() if inbox else None)

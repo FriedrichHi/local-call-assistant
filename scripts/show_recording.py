@@ -29,8 +29,13 @@ SCRIPT = r"""
   const devices = {microphone: {name:"Studio USB", id:"mic"}, computer:{name:"Cloud headphones", id:"out"}};
   const source = {source:"Notebook", title:"Inselreise", where:"reise.md", passage:1, changed:"2026-12-12"};
   const text = "Die Fotos kommen bis Freitag.";
-  const pack = {generation:1, stage:"searching", client:"mine", problems:[],
-    documents:[{...source, id:"d", chosen:true, passages:1}]};
+  const review = {client:"mine", problems:[], limit:"", held_whole:0, held_passages:0,
+    held_reasons:{}, passage_reasons:{}};
+  const page = {id:"d1", ticket:false, chosen:true, passages:1, held_passages:0, size:text.length,
+    title:source.title, source:source.source, where:source.where, changed:source.changed};
+  let pack = {...review, generation:1, stage:"searching", manual:{}, addition:null, picker:true,
+    send:true, everything:null, documents:[page]};
+  const extra = {...page, source:"source-1", title:"Agenda", where:"agenda.md"};
   const status = {
     job_id:"invented", state:["paused","saving","starting"].includes(scene) ? scene : "recording",
     seconds:732, devices, level:{microphone:.04, computer:.12},
@@ -97,11 +102,33 @@ SCRIPT = r"""
         status.cards=[]; status.help_revision=new Date().toISOString(); status.help_seconds=0;
         publish(); return json(status.live_help);
       case "/api/live-help": return json(pack);
+      case "/api/live-help/context":
+        if (body.action==="pick") return json({token:"selection"});
+        if (body.action==="read") {
+          pack.addition={...review,id:"preview",count:1,keep:false,send:true,documents:[extra]};
+          return json(pack);
+        }
+        if (body.action==="use") {
+          pack.documents.push({...extra,id:"a"+pack.generation+"-d1"});
+          pack.manual[extra.source]=false;
+        } else if (body.action==="remove") {
+          pack.documents=pack.documents.filter(d=>d.source!==body.id);
+          delete pack.manual[body.id];
+          status.cards=[];
+        } else if (body.action==="cancel") {
+          pack.addition=null;
+          return json(pack);
+        } else return json({error:"Unknown choice"},400);
+        pack.generation++;
+        pack.addition=pack.everything=null;
+        publish(); return json(pack);
       case "/api/live-help/everything":
-        pack.everything={stage:"ready",documents:1,passages:1,problems:[]}; return json(pack);
-      case "/api/live-help/search": return json({...body,found:[{...source,document:"d",text}]});
+        pack.everything={stage:"ready",documents:pack.documents.length,passages:pack.documents.length,
+          held_whole:0,held_reasons:{},problems:[],limit:""}; return json(pack);
+      case "/api/live-help/search": return json({...body,found:[{...source,document:"d1",text}]});
       case "/api/live-help/end":
-        Object.assign(pack,{stage:"pick",generation:2,clients:["mine"]}); status.cards=[]; break;
+        pack={stage:"pick",generation:pack.generation+1,clients:["mine"],ended:"The package was ended."};
+        status.cards=[]; publish(); return json(pack);
       case "/api/live-help/web-words": return json({words:"Inselreise"});
       case "/api/live-help/web":
       case "/api/live-help/ask": {

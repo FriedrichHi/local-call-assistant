@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,14 @@ def _folder(source: rule.Source) -> tuple[str, bool]:
     if not near:
         return ("folder in cloud storage or on a network, not opened, because that could "
                 "contact it. Packing a call reads it."), True
+    if source.kind is rule.Kind.FILE:
+        try:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                return "file, available.", True
+        except OSError:
+            return "file, cannot reach it.", False
+        return "file, choose a regular file with only one name.", False
     if _readable(source):
         return "folder, readable.", True
     return "folder, cannot read it. Check the location and access.", False
@@ -113,7 +122,7 @@ def _mistake(error: rule.RuleError) -> str:
         ("'names'", "needs a list of names."),
         ("'never'", "needs a list of subfolders to skip."),
         ("'never_trackers'", "needs a list of Plane projects to skip."),
-        ("source 'kind'", "needs a kind for each source. Use folder or tracker."),
+        ("source 'kind'", "needs a kind for each source. Use folder, file or tracker."),
         ("client 'remove_names'", "needs true or false for remove_names."),
         ("client 'send'", "needs true or false for send."),
         ("every client", "needs a name of at least three letters for each client."),

@@ -1286,7 +1286,7 @@ async function loadPackage() {
   document.body.classList.add("live-help"); // live help is switched on and this is the computer
   byId("package").hidden = false;
   clearTimeout(pack.timer);
-  if (state.everything?.stage === "reading") pack.timer = setTimeout(loadPackage, PACKING_MS);
+  if (state.everything?.stage === "reading" || (state.addition && !state.addition.documents)) pack.timer = setTimeout(loadPackage, PACKING_MS);
   // Recordings are hidden while a package is open: their names can name other clients.
   document.body.classList.toggle("package-on", OPEN_STAGES.includes(state.stage));
   if (OPEN_STAGES.includes(state.stage)) concealOtherClients();
@@ -1316,18 +1316,93 @@ function packageAction(path, body) {
 
 function showPackage(state) {
   const body = byId("package-body");
+  const cancelling = document.activeElement?.id === "cancel-reading";
   byId("package-search").hidden = state.stage !== "searching";
-  if (state.stage !== "searching") clearSearch();
+  if (state.stage !== "searching") { byId("package-found").replaceChildren(); byId("package-words").value = ""; }
   else showEverything(state.everything);
   if (state.stage === "settings") {
     body.replaceChildren(el("p", { class: "error", text: state.problem }));
   } else if (state.stage === "pick") {
     body.replaceChildren(...pickPackage(state));
   } else if (state.stage === "packing") {
-    body.replaceChildren(el("p", { text: `Packing for ${state.client}: ${state.count} pages and tickets so far.` }), endButton());
+    body.replaceChildren(el("p", { role: "status", text: `Packing for ${state.client}: ${state.count} entries checked.` }), endButton("Cancel"));
   } else {
-    body.replaceChildren(...reviewPackage(state));
+    body.replaceChildren(...(state.stage === "searching" ? contextChanges(state) : []), ...reviewPackage(state));
   }
+  if (cancelling) byId("cancel-reading")?.focus({ preventScroll: true });
+}
+
+const contextRoute = "/api/live-help/context";
+function contextAction(state, action, data) {
+  return packageAction(contextRoute, { action, client: state.client, generation: state.generation, ...data })
+    .catch(() => {});
+}
+
+function contextPicker(state, picked = () => []) {
+  const panel = el("div", { class: "context-picker" });
+  const duration = el("select", { "aria-label": "Keep this choice" },
+    el("option", { value: "once", text: "For this call only" }),
+    el("option", { value: "keep", text: state.client === "mine" ? "Keep for my calls" : "Keep for this client" }));
+  const paths = el("textarea", { rows: 2, autocomplete: "off", spellcheck: "false",
+    "aria-label": "Full paths, one per line", placeholder: "Full paths, one per line" });
+  const status = el("p", { role: "status", class: "hint" });
+  async function pick(kind) {
+    const client = state.client, generation = state.generation;
+    const keep = duration.value === "keep", sources = picked();
+    const data = { action: "pick", client, generation, kind };
+    if (!state.picker) data.paths = paths.value.split("\n").filter(Boolean);
+    if (data.paths && !data.paths.length) { paths.focus(); return; }
+    panel.inert = true;
+    try {
+      const answer = await api(contextRoute, data);
+      if (!panel.isConnected || pack.generation !== generation || document.hidden) return;
+      if (!answer.token) { status.textContent = "Nothing chosen."; return; }
+      paths.value = "";
+      if (!state.stage) { pack.asked++; unknownPackage(); }
+      await contextAction(state, "read", { token: answer.token, keep, sources });
+    } catch (error) {
+      status.textContent = error.message;
+    } finally { panel.inert = false; }
+  }
+  const verb = state.stage ? "Add" : "Choose";
+  const button = (kind, label) => el("button", { type: "button", text: verb + label, on: { click: () => pick(kind) } });
+  if (!state.picker) panel.append(paths);
+  panel.append(el("div", { class: "actions" }, duration, button("folder", " folder"), button("file", " files")),
+    el("p", { class: "hint", text: state.send ? "Ask may send allowed passages to Claude." : "Ask can’t send this client’s passages." }),
+    el("p", { class: "hint", text: "Reading cloud-only files downloads them." }), status);
+  return panel;
+}
+
+function contextChanges(state) {
+  const lines = [];
+  const pending = state.addition;
+  if (pending) {
+    if (pack.pending !== pending.id) {
+      pack.pending = pending.id;
+      pack.unticked = new Set();
+    }
+    const actions = el("div", { class: "actions" });
+    if (pending.documents) {
+      lines.push(...reviewPackage(pending, true));
+      actions.append(el("button", { type: "button", class: "primary", text: "Use", disabled: !pending.documents.length,
+        on: { click: () => contextAction(state, "use", { id: pending.id, excluded: [...pack.unticked] }) } }));
+    } else {
+      lines.push(el("p", { role: "status", text: `Reading… ${pending.count} checked.` }));
+    }
+    actions.append(el("button", { type: "button", id: "cancel-reading", text: "Cancel",
+      on: { click: () => contextAction(state, "cancel", { id: pending.id }) } }));
+    lines.push(actions);
+  } else lines.push(contextPicker(state));
+  for (const [id, kept] of Object.entries(state.manual)) {
+    const item = state.documents.find(d => d.source === id);
+    const label = item ? item.where : id;
+    lines.push(el("div", { class: "actions" },
+      el("span", { text: `${id} · ${label} · ${kept ? "Kept" : "This call only"}` }),
+      el("button", { type: "button", class: "quiet", text: "Remove from call", "aria-label": "Remove " + id + " from call",
+        on: { click: () => contextAction(state, "remove", { id }) } }),
+      el("span", { class: "hint", text: "The files stay where they are." })));
+  }
+  return lines;
 }
 
 function pickPackage(state) {
@@ -1343,13 +1418,15 @@ function pickPackage(state) {
     if (!answer || client.value !== answer.client) return;
     list.replaceChildren(...[...answer.sources.map((source) => el("label", { class: "choice" },
       el("input", { type: "checkbox", value: source.id }),
-      el("span", { text: `${source.name} (${source.kind === "tracker" ? "tickets" : "folder"}${source.mine ? ", yours" : ""})` }))),
+      el("span", { text: `${source.name} (${source.kind === "tracker" ? "tickets" : source.kind}${source.mine ? ", yours" : ""}) · ${source.send ? "Ask may send" : "Search only"}` }))),
     answer.sources.length ? null : el("p", { class: "hint", text: "No source belongs to this client yet." }),
     answer.unlabelled ? el("p", { class: "hint", text: `${answer.unlabelled} sources have no client label and stay out until they get one.` }) : null,
     el("button", { type: "button", class: "primary", text: "Pack", on: { click: () => {
       const picked = [...list.querySelectorAll("input:checked")].map((box) => box.value);
       packageAction("/api/live-help/pack", { client: client.value, sources: picked, generation: state.generation }).catch(() => {});
-    } } })].filter(Boolean));
+    } } }),
+    contextPicker({ ...answer, generation: state.generation },
+      () => [...list.querySelectorAll("input:checked")].map(box => box.value))].filter(Boolean));
   });
   return [state.ended ? el("p", { class: "hint", text: state.ended }) : null,
     el("label", { class: "remark" }, el("span", { text: "Who is the call with?" }), client), list].filter(Boolean);
@@ -1357,37 +1434,55 @@ function pickPackage(state) {
 
 const REASONS = (counts) => Object.entries(counts).map(([reason, count]) => `${count} ${reason}`).join(", ");
 
-function reviewPackage(state) {
+function reviewPackage(state, adding = false) {
+  const excluded = adding ? pack.unticked : pack.excluded;
   const searching = state.stage === "searching";
   // While reviewing, the ticks live in this page only and go with Start, so no answer that
   // arrives late can undo one.
-  const isChosen = (d) => (searching ? d.chosen : !pack.excluded.has(d.id));
+  const isChosen = (d) => (searching ? d.chosen : !excluded.has(d.id));
   const counted = el("p", {});
   const count = () => {
     const chosen = state.documents.filter(isChosen).length;
     counted.textContent = `${state.client === "mine" ? "Your own call" : `Call with ${state.client}`}: ${chosen} of ${state.documents.length} pages and tickets ${searching ? "are searchable" : "ticked"}.`;
   };
   count();
-  const lines = [counted];
-  if (state.held_whole) lines.push(el("p", { class: "hint", text: `Held back whole: ${REASONS(state.held_reasons)}.` }));
+  const lines = [];
+  if (state.limit) lines.push(el("p", { role: "status", text: state.limit }));
+  const reasons = REASONS(state.held_reasons)
+    .replaceAll("not a text file", "not a supported format")
+    .replaceAll("looked like a password or key", "look like they contain passwords or keys")
+    .replaceAll("another client's", "mention another client");
+  const unit = state.documents.some(d => d.ticket) ? "pages and tickets" : state.documents.length === 1 ? "file" : "files";
+  if (!searching) lines.push(el("p", { role: "status", text: state.documents.length + " " + unit + " can be used."
+    + (state.held_whole ? " " + state.held_whole + " can’t: " + reasons + "." : "") }));
+  else if (reasons) lines.push(el("p", { class: "hint", text: "Held back — " + reasons }));
+  lines.push(counted);
   if (state.held_passages) lines.push(el("p", { class: "hint", text: `Passages held back inside pages: ${REASONS(state.passage_reasons)}.` }));
   for (const problem of state.problems) lines.push(el("p", { class: "error", text: problem }));
   const rows = state.documents.map((d) => el("tr", {},
     el("td", {}, el("input", { type: "checkbox", value: d.id, checked: isChosen(d), disabled: searching,
       "aria-label": `Use ${d.title}`, on: { change: (event) => {
-        if (event.target.checked) pack.excluded.delete(d.id); else pack.excluded.add(d.id);
+        if (event.target.checked) excluded.delete(d.id); else excluded.add(d.id);
         count();
       } } })),
     el("td", {}, el("strong", { text: d.title }),
       el("span", { class: "meta where", text: `${d.source} · ${d.where}` }),
       el("span", { class: "meta", text: `${d.changed || "no date"} · ${d.passages} passages${d.held_passages ? `, ${d.held_passages} held back` : ""}` }))));
-  const table = el("div", { class: "scroll" }, el("table", { id: "package-documents" },
+  const table = el("div", { class: "scroll" }, el("table", { id: adding ? "addition-documents" : "package-documents" },
     el("thead", {}, el("tr", {}, el("th", { text: "Use" }), el("th", { text: "Page or ticket" }))),
     el("tbody", {}, ...rows)));
   // During the call the search comes first; the list folds away.
   lines.push(searching ? el("details", {}, el("summary", { text: "Show the pages and tickets" }), table) : table);
+  if (adding || (!searching && Object.keys(state.manual || {}).length)) {
+    const keep = state.keep || Object.values(state.manual || {}).some(Boolean);
+    lines.push(el("p", { class: "hint", text: (keep ? "Keep for future calls. " : "For this call only. ")
+      + (state.send ? "Ask may send allowed passages." : "Search only.") }));
+  }
+  if (adding) {
+    return lines;
+  }
   const actions = el("div", { class: "actions" });
-  if (!searching) actions.append(el("button", { type: "button", class: "primary", text: "Start", on: { click: () =>
+  if (!searching) actions.append(el("button", { type: "button", class: "primary", text: "Start", disabled: !state.documents.length, on: { click: () =>
     // The final choice goes with Start, so a late untick cannot be overtaken.
     packageAction("/api/live-help/start", { generation: state.generation, excluded: [...pack.excluded] }).catch(() => {}) } }));
   actions.append(endButton());
@@ -1412,6 +1507,7 @@ function showEverything(everything) {
     const held = everything.held_whole ? ` Held back whole: ${REASONS(everything.held_reasons)}.` : "";
     area.replaceChildren(
       el("p", { class: "hint", text: `Everything: ${everything.documents} pages and tickets, ${everything.passages} passages.${held}` }),
+      ...(everything.limit ? [el("p", { text: everything.limit })] : []),
       ...everything.problems.map((problem) => el("p", { class: "error", text: problem })),
       el("fieldset", {}, el("legend", { text: "Search in" }),
         el("label", { class: "choice" }, el("input", { type: "radio", name: "package-where", value: "package", checked: !wanted, on: { change: chooseWhere } }), el("span", { text: "the package" })),
@@ -1427,8 +1523,8 @@ function chooseWhere(event) {
 
 
 
-function endButton() {
-  return el("button", { type: "button", class: "danger", text: "End and forget the package", on: { click: () => {
+function endButton(text = "End and forget the package") {
+  return el("button", { type: "button", id: text === "Cancel" ? "cancel-reading" : null, class: "danger", text, on: { click: () => {
     clearSearch();
     packageAction("/api/live-help/end", { generation: pack.generation }).catch(() => {});
   } } });

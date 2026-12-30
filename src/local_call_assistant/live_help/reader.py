@@ -17,12 +17,14 @@ from __future__ import annotations
 import csv
 import errno
 import hashlib
+import heapq
 import io
 import os
 import re
 import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from local_call_assistant.live_help.content import (has_no_calls_tag, has_strong_credential,
                                                     held_in_name, held_in_text, private_reason,
@@ -67,6 +69,9 @@ class Reading:
     passages: tuple[str, ...] = ()
     held_back: tuple[HeldBack, ...] = ()
     changed: float | None = None  # a file's last change, as the opened file says; tickets: None
+
+    entry_limit: bool = False
+    byte_limit: bool = False
 
     @property
     def held_whole(self) -> bool:
@@ -129,6 +134,7 @@ class _Folder:
 
     path: str
     fd: int | None = None
+    local_only: bool = False
 
     def close(self) -> None:
         if self.fd is not None:
@@ -161,29 +167,53 @@ def _check_folder(path: str) -> None:
         raise Unsafe(path)
 
 
-def _open_root(source: Source) -> _Folder:
-    _same_as_written(source.path)
+def _local(path: Path) -> None:
+    from local_call_assistant.live_help.checks import network_mount
+    if network_mount(path):
+        raise Unsafe()
+    if WINDOWS:
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) != 3:
+            raise Unsafe()
+
+
+def _open_root(source: Source, *, local_only: bool = False) -> _Folder:
+    if local_only:
+        root = Path(source.path)
+        _local(root)
+        for ancestor in reversed(root.parents):
+            _check_folder(str(ancestor))
     _check_folder(source.path)
+    _same_as_written(source.path)
     if not HANDLES:
-        return _Folder(source.path)
+        return _Folder(source.path, local_only=local_only)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    return _Folder(source.path, os.open(source.path, flags))
+    return _Folder(source.path, os.open(source.path, flags), local_only)
 
 
 def _open_child(parent: _Folder, name: str) -> _Folder:
     path = os.path.join(parent.path, name)
+    if parent.local_only:
+        _local(Path(path))
     if parent.fd is None:
         _check_folder(path)
         _same_as_written(path)
-        return _Folder(path)
+        return _Folder(path, local_only=parent.local_only)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    return _Folder(path, os.open(name, flags, dir_fd=parent.fd))
+    return _Folder(path, os.open(name, flags, dir_fd=parent.fd), parent.local_only)
 
 
-def _list(folder: _Folder) -> list[tuple[str, bool]]:
+def _list(folder: _Folder, remaining: int, cancelled: Callable[[], bool]) -> list[tuple[str, bool]]:
     """The names in a folder, and whether each is a folder (links never count as one)."""
     with os.scandir(folder.fd if folder.fd is not None else folder.path) as listing:
-        return sorted((e.name, e.is_dir(follow_symlinks=False)) for e in listing)
+        def entries() -> Iterator[tuple[str, bool]]:
+            for entry in listing:
+                if cancelled():
+                    return
+                yield entry.name, entry.is_dir(follow_symlinks=False)
+
+        # Keep a bounded, deterministic prefix even in a single enormous directory.
+        return heapq.nsmallest(remaining + 1, entries())
 
 
 def _read_child(parent: _Folder, name: str) -> tuple[bytes | None, float]:
@@ -226,10 +256,19 @@ def read_file(rule: Rule, scope: CallScope, mode: Mode, path: str) -> Reading:
         return _held(where, verdict.held or Held.ERROR)
     folders: list[_Folder] = []
     try:
-        source, rel = containing_sources(rule, path)[0]
+        matches = containing_sources(rule, path)
+        local_only = any(s.kind is Kind.FILE for s, _ in matches)
+        if local_only:
+            _local(Path(path))
+        source, rel = matches[0]
+        if source.kind is Kind.FILE:
+            # There is no folder source. Anchor at the volume root, descend through
+            # checked handles and open just the named leaf. Never enumerate its parent.
+            root, *rel = Path(path).parts
+            source = replace(source, path=root)
         if not rel:
-            return _held(where, Held.UNSAFE_PATH)  # a root is a folder, not a file
-        folders.append(_open_root(source))
+            return _held(where, Held.UNSAFE_PATH)
+        folders.append(_open_root(source, local_only=local_only))
         for name in rel[:-1]:
             folders.append(_open_child(folders[-1], name))
         return _read_in(rule, scope, folders[-1], rel[-1], path)
@@ -283,7 +322,7 @@ def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str
     try:
         data, changed = _read_child(folder, name)
         if data is None:
-            return _held(where, Held.TOO_LARGE)
+            return replace(_held(where, Held.TOO_LARGE), byte_limit=True)
         text = data.decode("utf-8-sig")
     except (Unsafe, OSError) as error:
         return _held(where, _disk_reason(error))
@@ -472,13 +511,17 @@ def _passages(text: str) -> list[str]:
 # ----- whole folders ----------------------------------------------------------------
 
 def walk_source(rule: Rule, scope: CallScope, mode: Mode, source_id: str,
-                cancelled: Callable[[], bool] = lambda: False) -> Iterator[Reading]:
+                cancelled: Callable[[], bool] = lambda: False, *, picked: bool = False) -> Iterator[Reading]:
     """Every file of a folder source that the rule lets through, and why others were not.
 
     A folder that is held back is not even listed, so nothing inside it is read. When
     cancelled() turns true, the walk stops before the next listing or file.
     """
     source = rule.source(source_id) if isinstance(source_id, str) else None
+    if source is not None and source.kind is Kind.FILE:
+        if not cancelled():
+            yield read_file(rule, scope, mode, source.path)
+        return
     if source is None or source.kind is not Kind.FOLDER:
         yield _held(label("outside", str(source_id)), Held.OUTSIDE_SOURCES)
         return
@@ -490,7 +533,7 @@ def walk_source(rule: Rule, scope: CallScope, mode: Mode, source_id: str,
         yield _held(where, verdict.held or Held.ERROR)
         return
     try:
-        root = _open_root(source)
+        root = _open_root(source, local_only=picked)
     except (Unsafe, OSError) as error:
         yield _held(where, _disk_reason(error))
         return
@@ -510,21 +553,25 @@ def _walk(rule: Rule, scope: CallScope, mode: Mode, folder: _Folder,
     if cancelled():
         return
     try:
-        entries = _list(folder)
+        entries = _list(folder, MAX_ENTRIES_PER_SOURCE - counted[0], cancelled)
     except OSError:
         yield _held(_path_label(rule, folder.path), Held.UNREADABLE)
         return
     for name, is_folder in entries:
         if cancelled():
             return
+        if counted[0] > MAX_ENTRIES_PER_SOURCE:
+            return
         counted[0] += 1
         path = os.path.join(folder.path, name)
         if counted[0] > MAX_ENTRIES_PER_SOURCE:
-            yield _held(_path_label(rule, folder.path), Held.TOO_LARGE)
+            yield replace(_held(_path_label(rule, folder.path), Held.TOO_LARGE), entry_limit=True)
             return
         verdict: Verdict = allowed_path(rule, scope, mode, path)
         if not verdict.allowed:
             yield _held(_path_label(rule, path), verdict.held or Held.ERROR)
+        elif is_folder and any(s.kind is Kind.FILE for s, _ in containing_sources(rule, path)):
+            yield _held(_path_label(rule, path), Held.UNSAFE_PATH)
         elif is_folder:
             yield from _walk_child(rule, scope, mode, folder, name, counted, cancelled)
         else:

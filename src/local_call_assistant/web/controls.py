@@ -28,9 +28,9 @@ from typing import TYPE_CHECKING, Any
 from local_call_assistant import call_programs, settings, version
 from local_call_assistant.config import LIVE_HELP_RULE_FILE, Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
-from local_call_assistant.desktop import call_background, download, first_start, folder_picker, shortcuts, updates
+from local_call_assistant.desktop import call_background, download, first_start, shortcuts, updates
 from local_call_assistant.integrations import claude_cli
-from local_call_assistant.live_help import checks, list_file, sources
+from local_call_assistant.live_help import checks, choices, list_file, sources
 from local_call_assistant.web.auth import Gate
 from local_call_assistant.web.service import RequestError, Service
 
@@ -91,7 +91,8 @@ class Controls:
         self.download = download.name_download()
         self.speech = download.SpeechDownload(self._call_work)
         self._checking = False
-        self._picker = threading.Lock()
+        self._selections = choices.Picks()
+        self._list_revision = 0
         self._requests: list[str] = []
         self.updates = updates.Updates(self)
         self._offered: tuple[tuple[str, ...], list[claude_cli.Program]] | None = None
@@ -111,6 +112,8 @@ class Controls:
                 if self.updates.phase == "updating":
                     raise RequestError(updates.UPDATING, 409)
                 self.updates.interrupt(recording=True)
+                self._list_revision += 1
+                self._selections.clear()
                 return start(*args, **kwargs)
 
         return admitted
@@ -514,25 +517,71 @@ class Controls:
                 # Never fall back to a previously configured destination on a parse error.
                 yield load_config(self.service.config.runtime_root)
 
-    def clients_and_sources(self, body: dict[str, Any]) -> dict[str, Any]:
+    def _list_generation(self) -> int:
+        desk = self.service.live_help
+        return self._list_revision + (desk._generation if desk else 0)
+
+    def _select(self, body: dict[str, Any], session: str) -> dict[str, Any]:
+        with self._editing_list() as config:
+            generation = self._list_generation()
+        client, kind = body["client"], body["kind"]
+        if not session or not isinstance(client, str) or not client:
+            raise list_file.Problem("Choose Mine or a client first.")
+        paths = choices.browse(kind)
+        with self._editing_list():
+            if generation != self._list_generation():
+                raise list_file.Problem(choices.EXPIRED)
+        if len(paths) > sources.MAX_ROWS:
+            raise list_file.Problem(sources.MALFORMED)
+        for path in paths:
+            sources.local_path(config, path, kind)
+        with self._editing_list():
+            if generation != self._list_generation():
+                raise list_file.Problem(choices.EXPIRED)
+            tokens = [self._selections.issue(
+                choices.Choice(session, generation, client, kind, (p,))) for p in paths]
+            return {"tokens": tokens, "names": [Path(p).name for p in paths]}
+
+    def _resolve_picks(self, body: dict[str, Any], session: str,
+                       generation: int) -> dict[str, choices.Choice]:
+        picked = {}
+        for row in body.get("sources", []):
+            if isinstance(row, dict) and "token" in row:
+                choice = self._selections.take(row.pop("token"), session, generation, row.get("client"))
+                if row.get("kind") != choice.kind or "path" in row:
+                    raise list_file.Problem(choices.EXPIRED)
+                row["path"] = choice.paths[0]
+                picked[row["id"]] = choice
+        return picked
+
+    def clients_and_sources(self, body: dict[str, Any], session: str = "") -> dict[str, Any]:
         try:
-            if body == {"action": "choose"} and os.name == "nt":
-                return self._choose_folder()
+            if body.get("action") == "choose" and set(body) == {"action", "kind", "client"}:
+                return self._select(body, session)
             with self._editing_list() as config:
+                generation = self._list_generation()
                 if body == {"action": "open"}:
                     return _open_list(config)
             # A slow drive or summary must not hold up recording. Check both guards again
             # before returning anything private or committing a prepared change.
+            picked = self._resolve_picks(body, session, generation)
             result = sources.prepare(config, body)
             with self._editing_list() as now:
                 if (now.live_help.rule_file != config.live_help.rule_file
                         or now.obsidian.inbox != config.obsidian.inbox):
                     raise list_file.Problem(list_file.CHANGED)
+                if picked and generation != self._list_generation():
+                    raise list_file.Problem(choices.EXPIRED)
                 if isinstance(result, dict):
+                    if picked:  # each preview and save needs a distinct token
+                        result["tokens"] = {key: self._selections.issue(pick)
+                                            for key, pick in picked.items()}
                     return result
                 if result.path != list_file.location(now):
                     raise list_file.Problem(list_file.CHANGED)
                 result.publish()
+                self._list_revision += 1
+                self._selections.clear()
                 desk = self.service.live_help
                 if desk:
                     desk.list_changed()
@@ -546,24 +595,6 @@ class Controls:
         except Exception:
             # No exception from the filesystem, parser or child process goes to HTTP or logs.
             raise RequestError("Cannot use the list. Check the settings file and access.", 409) from None
-
-    def _choose_folder(self) -> dict[str, Any]:
-        with self._editing_list():
-            if not self._picker.acquire(blocking=False):
-                raise RequestError("A folder window is already open.", 409)
-        try:
-            # Never keep the recording or package lock while someone browses.
-            path = folder_picker.choose()
-        except subprocess.TimeoutExpired:
-            raise RequestError("The folder window timed out. Try again or type the path.", 409) from None
-        except Exception:
-            raise RequestError("The folder window failed. Type the full path.", 409) from None
-        finally:
-            self._picker.release()
-        with self._editing_list() as config:
-            if path:
-                sources.folder(config, path)
-            return {"path": path}
 
     def open_settings_file(self) -> dict[str, Any]:
         """Show the settings file in the editor every Windows has."""
@@ -802,7 +833,7 @@ def post_sources(handler: Handler) -> None:
         raise
     except (ValueError, RecursionError):
         raise RequestError("The request is malformed.") from None
-    handler._json(_controls(handler).clients_and_sources(body))
+    handler._json(_controls(handler).clients_and_sources(body, handler._session_id()))
 
 
 def post_check(handler: Handler, action: str) -> None:

@@ -119,34 +119,55 @@ function editSources(ask, saved) {
   function addSource(item) {
     const row = node("fieldset");
     const folder = item.kind === "folder";
-    row.append(node("legend", (folder ? "Folder" : "Plane project") + " · " + item.id));
-    const input = field(row, folder ? "Full folder path" : "Project key, for example SSG",
-      (folder ? item.path : item.project) || "");
-    let never;
-    if (folder) {
+    const local = folder || item.kind === "file";
+    const type = folder ? "folder" : "file";
+    row.append(node("legend", (local ? (folder ? "Folder" : "File") : "Plane project") + " · " + item.id));
+    const input = field(row, local ? "Full " + type + " path" : "Project key, for example SSG",
+      (local ? item.path : item.project) || "");
+    const owner = node("select");
+    let never, token = item.token;
+    if (local) {
       const status = node("p", "", "soft");
       status.setAttribute("role", "status");
       let asked = 0;
-      input.addEventListener("input", () => { asked++; status.textContent = ""; });
+      function reset() {
+        token = null;
+        input.placeholder = "";
+        status.textContent = "";
+        asked++;
+      }
+      function selected(value, name) {
+        token = value;
+        input.value = "";
+        input.placeholder = name;
+        status.textContent = "Chosen: " + name + ". Review before saving.";
+      }
+      if (token) selected(token, item.name);
+      input.addEventListener("input", reset);
+      owner.addEventListener("change", reset);
       async function check(choose) {
         const mine = ++asked;
-        status.textContent = choose ? "Choose a folder in the window." : "Checking…";
-        const reply = choose ? await request("choose") : await request("folder", { path: input.value });
+        status.textContent = choose ? "Choose in the window." : "Checking…";
+        const reply = choose ? await request("choose", { kind: type, client: owner.value })
+          : await request(type, { path: input.value });
         if (mine !== asked || !dialog.open || !safe() || !row.isConnected) return;
         const { answer } = reply;
         status.classList.toggle("error", reply.status !== 200);
-        if (reply.status !== 200) { status.textContent = answer.error || "Could not check the folder."; return; }
+        if (reply.status !== 200) { status.textContent = answer.error || "Could not check the path."; return; }
         if (choose) {
-          if (!answer.path) { status.textContent = "No folder chosen."; return; }
-          input.value = answer.path;
+          if (!answer.tokens.length) { status.textContent = "Nothing chosen."; return; }
+          selected(answer.tokens[0], answer.names[0]);
+          for (let i = 1; i < answer.tokens.length; i++) {
+            addSource({ id: identifier("source-"), kind: type, client: owner.value,
+              token: answer.tokens[i], name: answer.names[i] });
+          }
           changed();
-        }
-        status.textContent = "The folder passed the check. Nothing inside was read.";
+        } else status.textContent = "The path passed the check. No content was read.";
       }
-      input.addEventListener("change", () => check(false));
-      if (file.picker) button(row, "Choose folder", () => check(true));
+      input.addEventListener("change", () => { if (input.value) check(false); });
+      if (file.picker) button(row, folder ? "Choose folder" : "Choose files", () => check(true));
       row.append(status);
-      never = field(row, "Subfolders never to read, one per line, like notes/old", (item.never || []).join("\n"), "lines");
+      if (folder) never = field(row, "Subfolders never to read, one per line, like notes/old", (item.never || []).join("\n"), "lines");
     } else {
       row.append(node("p", "Set the project ID in config.toml under live_help.plane_projects. Keep the API key in the environment variable PLANE_API_KEY, or the one named by plane_key_env. This page never contacts Plane.", "soft"));
       const warn = node("p", "", "error");
@@ -159,16 +180,15 @@ function editSources(ask, saved) {
         warn.textContent = invalid ? "Use only the short project key. Never enter an API key here." : "";
       });
     }
-    const owner = node("select");
     const label = node("label", "Who is this for?", "remark");
     label.append(owner);
     row.append(label);
-    const source = { id: item.id, owner, input, read() {
+    const source = { id: item.id, owner, input, renew(value) { token = value; }, read() {
       const result = { id: item.id, kind: item.kind };
       if (owner.value) result.client = owner.value;
-      if (folder) {
-        result.path = input.value;
-        if (never.value || "never" in item) result.never = lines(never);
+      if (local) {
+        if (token) result.token = token; else result.path = input.value;
+        if (folder && (never.value || "never" in item)) result.never = lines(never);
       } else result.project = input.value;
       return result;
     } };
@@ -176,8 +196,9 @@ function editSources(ask, saved) {
       sources.splice(sources.indexOf(source), 1);
       row.remove();
       changed();
-      get(folder ? "add-folder" : "add-project").focus();
+      get(local ? "add-" + type : "add-project").focus();
     }).className = "quiet";
+    if (local) row.append(node("span", "The files stay where they are.", "soft"));
     sources.push(source);
     get("list-sources").append(row);
     options();
@@ -206,6 +227,11 @@ function editSources(ask, saved) {
     const { status, answer } = await request("preview", data);
     if (mine !== revision || !dialog.open || !safe()) return;
     if (status !== 200) { fail(answer); return; }
+    for (const entry of data.sources) {
+      if (!entry.token) continue;
+      entry.token = answer.tokens[entry.id];
+      sources.find(s => s.id === entry.id).renew(entry.token);
+    }
     reviewed = data;
     show(answer);
   }
@@ -263,7 +289,7 @@ function editSources(ask, saved) {
     on(area, "input", changed);
     on(area, "change", changed);
     click("add-client", () => { changed(); addClient().focus(); });
-    for (const [id, kind] of [["add-folder", "folder"], ["add-project", "tracker"]]) {
+    for (const [id, kind] of [["add-folder", "folder"], ["add-file", "file"], ["add-project", "tracker"]]) {
       click(id, () => { changed(); addSource({ id: identifier("source-"), kind }).focus(); });
     }
     click("list-preview", preview);

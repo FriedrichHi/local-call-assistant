@@ -2,7 +2,13 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0, now as beta 4)
+## Unreleased (0.2.0, now as beta 5)
+
+- **Folders and files (0.2.0b5)**. Choose a folder or individual files in
+  Clients and sources or in the call package. Review before Start or Use.
+  Keep a choice for the client or use it for this call only. Remove it
+  during the call to clear the old search results and follow-ups. The files
+  stay where they are. Beta 4 and older refuse a list containing a file source.
 
 - **Names (0.2.0b4)**. A client’s own choice overrides the default in
   Settings for Ask and summaries, including retries. Web has its own switch.

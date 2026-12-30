@@ -224,8 +224,11 @@ def test_the_packer_checks_a_ticket_source_again_before_asking_the_tracker(setup
 def test_the_package_has_limits(setup, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(packing, "MAX_DOCUMENTS", 3)
     made = _package(setup)
-    assert len(made.documents) == 3
-    assert made.review()["held_reasons"][Held.TOO_LARGE.value] == 16
+    # The third file is held. The next usable page still fits.
+    assert [d.where for d in made.documents] == [
+        "people/lena.md", "project/decisions.md", "project/hosting.md"]
+    assert made.review()["held_reasons"] == {Held.CREDENTIALS.value: 1}
+    assert "Only the first 3 usable files were taken in." in made.review()["limit"]
 
 
 # ----- choosing and searching ---------------------------------------------------------

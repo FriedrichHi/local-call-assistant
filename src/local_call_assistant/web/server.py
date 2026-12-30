@@ -12,6 +12,7 @@ remarks travel in headers.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -246,6 +247,11 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return morsel.value if morsel else None
 
+    def _session_id(self) -> str:
+        # Keep a binding to the validated session without retaining its cookie.
+        cookie = self._cookie()
+        return hashlib.sha256(cookie.encode()).hexdigest() if cookie else ""
+
     # ----- routes: signing in and the files of the page ---------------------
     def get_sign_in(self) -> None:
         self._static("sign-in.html")
@@ -436,6 +442,11 @@ class Handler(BaseHTTPRequestHandler):
         self._live_help_on()
         self._json(live_help(self.server.service, "sources", _text(self._body(), "client")))
 
+    def post_context(self) -> None:
+        self._live_help_on()
+        service = self.server.service
+        self._json(live_help(service, "context", service.config, self._session_id(), self._body()))
+
     def post_live_help_pack(self) -> None:
         self._live_help_on()
         body = self._body()
@@ -454,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
         if "excluded" not in body:  # the final choice must be said, never assumed
             raise RequestError("the request is malformed")
         self._json(live_help(self.server.service, "start", _number(body, "generation"),
-                             _texts(body, "excluded")))
+                             _texts(body, "excluded"), self._session_id()))
 
     def post_live_help_search(self) -> None:
         self._live_help_on()
@@ -682,6 +693,7 @@ ROUTES = (
     # The package holds the user's own pages and a client's: only on the computer itself.
     _route("GET", "/api/live-help", Handler.get_live_help, local=True),
     _route("POST", "/api/live-help/sources", Handler.post_live_help_sources, local=True),
+    _route("POST", "/api/live-help/context", Handler.post_context, local=True),
     _route("POST", "/api/live-help/pack", Handler.post_live_help_pack, local=True),
     _route("POST", "/api/live-help/choose", Handler.post_live_help_choose, local=True),
     _route("POST", "/api/live-help/start", Handler.post_live_help_start, local=True),
