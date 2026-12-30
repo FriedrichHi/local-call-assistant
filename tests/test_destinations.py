@@ -5,6 +5,7 @@ import pytest
 
 from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, ClaudeConfig, HermesConfig, HomeserverConfig
+from local_call_assistant.consent import ConsentError, LiveHelp
 from local_call_assistant.integrations import homeserver
 from local_call_assistant.models import StageStatus
 from local_call_assistant.web.service import Service
@@ -98,3 +99,99 @@ def test_worker_hold_is_visible_to_the_page_running_old_settings(spool, recorded
     worker.process(recorded.job_id)
     assert page.job(recorded.job_id)["held_destination"] == "transcription"
     assert not spool.load(recorded.job_id).stage("transcription").attempts
+
+
+def _window_yes(spool, recorded, tmp_path):
+    """A recording after a yes in the small window: a notes folder is set up, not allowed yet."""
+    from local_call_assistant.web.worker import Worker
+
+    cfg = Config(spool.root, claude=ClaudeConfig(enabled=True))
+    cfg = replace(cfg, obsidian=replace(cfg.obsidian, inbox=tmp_path / "drafts"),
+                  homeserver=HomeserverConfig(True, "second"))
+    service = Service(cfg, build_pipeline(cfg), Worker(spool.root))
+    consent = service._confirmation("everyone-agreed", "asked at the start", False)
+    spool.confirm_consent(recorded.job_id, replace(consent, audio_destination="", note_destination=""))
+    return service
+
+
+def test_confirming_destinations_keeps_the_summary_and_live_help(spool, recorded, tmp_path):
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    service.set_summary(job, True)
+    spool.consent.set_live_help(job, LiveHelp.ASKED, "by email", remove_names=False)
+    summary = spool.root / "analysis" / f"{job}.json"
+    summary.parent.mkdir(exist_ok=True)
+    summary.write_text("{}", encoding="utf-8")
+    before = spool.consent.get(job)
+    assert before.needs_confirmation(service.config, "transcription")
+    assert before.needs_confirmation(service.config, "note")
+
+    service.confirm_destinations(job, "everyone-agreed", "", service.job(job)["destinations"])
+
+    after = spool.consent.get(job)
+    assert after == replace(before, at=after.at, audio_destination=service.config.audio_destination,
+                            note_destination=service.config.note_destination)
+    assert after.summary and after.live_help_allowed and summary.exists()
+    assert build_pipeline(service.config).held_destination(recorded) is None
+
+
+def test_destinations_need_a_standing_confirmation_and_an_answer(spool, recorded, tmp_path):
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    with pytest.raises(ValueError):
+        service.confirm_destinations(job, "", "", service.job(job)["destinations"])
+    assert spool.consent.get(job).audio_destination == ""
+    spool.consent.withdraw(job)
+    with pytest.raises(ConsentError):
+        service.confirm_destinations(job, "only-me", "", service.job(job)["destinations"])
+    assert not spool.consent.is_confirmed(job)
+
+
+@pytest.mark.parametrize("change", ["computer", "folder"])
+@pytest.mark.parametrize("only", [True, False])
+def test_an_open_page_cannot_allow_destinations_it_did_not_show(spool, recorded, tmp_path, change, only):
+    from types import SimpleNamespace
+    from local_call_assistant.web.server import Handler
+    from local_call_assistant.web.service import RequestError
+
+    before, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    shown = before.job(job)["destinations"]
+    changed = (replace(before.config, homeserver=HomeserverConfig(True, "another")) if change == "computer"
+               else replace(before.config, obsidian=replace(before.config.obsidian, inbox=tmp_path / "other")))
+    after = Service(changed, build_pipeline(changed), before.worker)
+
+    def post(destinations):
+        body = {"state": "only-me", "destinations": destinations, **({"destinations_only": True} if only else {})}
+        Handler.post_consent(SimpleNamespace(_body=lambda: body, _json=lambda data: None,
+                                             server=SimpleNamespace(service=after)), job)
+
+    kept = spool.consent.get(job)
+    with pytest.raises(RequestError, match="check it again"):
+        post(shown)
+    with pytest.raises(RequestError, match="check it again"):
+        post("")  # a page from before this check
+    assert spool.consent.get(job) == kept
+    post(after.job(job)["destinations"])
+    assert not spool.consent.get(job).needs_confirmation(changed, "transcription")
+    assert not spool.consent.get(job).needs_confirmation(changed, "note")
+
+
+def test_confirming_destinations_needs_to_say_which(spool, recorded, tmp_path):
+    from local_call_assistant.web.service import RequestError
+
+    service = _window_yes(spool, recorded, tmp_path)
+    with pytest.raises(RequestError):
+        service.confirm_destinations(recorded.job_id, "only-me", "", "")
+
+
+@pytest.mark.parametrize("only", [True, False])
+def test_the_answer_that_is_saved_is_the_one_checked(spool, recorded, tmp_path, monkeypatch, only):
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    shown, folder = service.job(job)["destinations"], service.config.note_destination
+    # The folder's link changes right after the first look: what was checked is what is saved.
+    folders = iter([folder])
+    monkeypatch.setattr(Config, "note_destination",
+                        property(lambda config: next(folders, str(tmp_path / "elsewhere"))))
+    if only:
+        service.confirm_destinations(job, "only-me", "", shown)
+    else:
+        service.confirm(job, "only-me", "", False, shown=shown)
+    assert spool.consent.get(job).note_destination == folder

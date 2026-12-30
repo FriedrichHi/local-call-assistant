@@ -317,3 +317,24 @@ test("a yes sends the versions on screen and the two model errors stay separate"
   assert.ok(find("web-start").disabled);
   assert.ok(!find("live-help-ask").disabled);
 });
+
+for (const [held, confirmed, only] of [["note", true, true], ["transcription", true, true],
+  ["analysis", true, false], [null, false, false]]) {
+  test(`confirming with ${held || "no answer yet"} held ${only ? "leaves" : "asks about"} the summary`, async () => {
+    const {run} = page();
+    const [asked, sent] = await run(`(async () => {
+      let asked, sent, click;
+      el = () => ({ addEventListener: (event, handler) => { click = handler; } });
+      consentQuestion = (...given) => { asked = given; return { node: null, answer: () => "only-me",
+        remark: () => "", summary: () => false, remove: true }; };
+      api = async (path, body) => { sent = body; };
+      confirmCard({ job_id: "j", confirmed: ${confirmed}, destinations: "shown", held_destination: ${JSON.stringify(held)} }, work => work);
+      await click();
+      return [asked[4], sent];
+    })()`);
+    assert.equal(asked, !only);
+    assert.equal(sent.destinations, "shown");
+    assert.equal(sent.destinations_only, only ? true : undefined);
+    assert.equal("summary" in sent, !only);
+  });
+}

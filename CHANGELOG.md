@@ -4,6 +4,12 @@ There are no releases yet.
 
 ## Unreleased (0.2.0, now as beta 7)
 
+- **A yes in the small window stays on this computer**. The window at the
+  start of a call doesn't name a second computer or a notes folder, so a yes
+  there no longer allows them. Confirm them on the recording's page. If it
+  asks only about these two, the summary and live help stay as they are. If
+  either destination changed since the page showed them, your yes doesn't
+  count and you are asked to look again.
 - **Less work in the background (0.2.0b7)**. The page reads each recording's
   record once per refresh and stops asking about updates while they are off.
   The program reserves less memory while it waits.

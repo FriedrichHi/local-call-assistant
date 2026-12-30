@@ -327,8 +327,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_consent(self, job_id: str) -> None:
         body = self._body()
+        if _flag(body, "destinations_only"):
+            self.server.service.confirm_destinations(job_id, _text(body, "state"), _text(body, "remark"),
+                                                     _text(body, "destinations"))
+            self._json({})
+            return
         self.server.service.confirm(job_id, _text(body, "state"), _text(body, "remark"),
-                                    _flag(body, "summary"),
+                                    _flag(body, "summary"), shown=_text(body, "destinations"),
                                     summary_remove_names=body.get("summary_remove_names") is not False)
         self._json({})
 

@@ -35,6 +35,15 @@ starts recording and opens the page. There is no second step. Live help and
 the optional summary start off. Windows can take a moment to confirm the
 program is still on the microphone. No audio stream opens before your yes.
 
+A yes in this window covers the recording on this computer. If you set up a
+second computer for transcription or a notes folder, nothing goes there yet.
+The recording's page names the second computer, says if a transcript goes to
+your notes folder, and asks you to confirm. On the recording computer,
+Settings shows which folder. If the page asks only about these two, the
+summary and live help keep their answers. If the service for summaries is
+also waiting, the page asks about the recording and the summary again, and
+live help goes back to off.
+
 Choose **Not this call**, close the question or wait a minute to skip it.
 Stopping by hand also skips the rest of that call. A program has to release
 the microphone for 20 uninterrupted seconds before it can ask again. Two

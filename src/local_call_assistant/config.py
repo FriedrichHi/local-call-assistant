@@ -182,6 +182,11 @@ class Config:
         return "Hermes" if self.hermes.enabled else None
 
 
+def destinations_id(audio: str, note: str) -> str:
+    """Lets a yes on the page name what it was given for, without the folder's path."""
+    return hashlib.sha256(f"{audio}\0{note}".encode()).hexdigest()
+
+
 def _require_bool(section: dict[str, Any], name: str) -> None:
     # Fail closed: "false" (a string) must not count as enabled.
     if "enabled" in section and not isinstance(section["enabled"], bool):
