@@ -108,7 +108,8 @@ class Service:
     def jobs(self) -> dict[str, Any]:
         working_on, waiting = self.worker.busy_with()
         damaged: list[str] = []
-        jobs = [self._summary(m, working_on, waiting) for m in self.spool.iter_manifests(damaged=damaged)]
+        jobs = [self._summary(m, working_on, waiting, self.spool.consent.get(m.job_id))
+                for m in self.spool.iter_manifests(damaged=damaged)]
         jobs.sort(key=lambda job: job["started_at"], reverse=True)
         return {"remove_names": current_privacy(self.config).remove_names,
                 "jobs": jobs, "damaged": damaged,
@@ -122,14 +123,15 @@ class Service:
         manifest = self.spool.load(job_id)
         working_on, waiting = self.worker.busy_with()
         consent = self.spool.consent.get(job_id)
-        result = self._summary(manifest, working_on, waiting)
+        result = self._summary(manifest, working_on, waiting, consent)
         result["remark"] = consent.remark if consent else ""
         result["consent_at"] = consent.at if consent else None
         result["messages"] = manifest.notes
         result["summaries_by"] = self.config.summary_destination or None
         result["audio_destination"] = self.config.audio_destination
         result["writes_notes"] = bool(self.config.obsidian.inbox)
-        result["destinations"] = destinations_id(self.config.audio_destination, self.config.note_destination)
+        result["destinations"] = destinations_id(job_id, result["audio_destination"], self.config.note_destination,
+                                                 self.config.summary_recipient, consent)
         provider = manifest.stage("analysis").outputs.get("provider")
         result["summary_provider"] = {"claude-cli": "Claude", "hermes": "Hermes"}.get(provider)
         default = current_privacy(self.config).remove_names
@@ -176,8 +178,7 @@ class Service:
         return path
 
     def _summary(self, manifest: Manifest, working_on: str | None,
-                 waiting: list[str]) -> dict[str, Any]:
-        consent = self.spool.consent.get(manifest.job_id)
+                 waiting: list[str], consent: Consent | None) -> dict[str, Any]:
         activity = ("working" if manifest.job_id == working_on
                     else "waiting" if manifest.job_id in waiting else None)
         stages = {}
@@ -338,12 +339,14 @@ class Service:
             raise RequestError("no proposal: the text could not be filtered reliably", 500) from None
         if revision != self.live_help_allowed(job_id):
             raise RequestError("live help changed", 409)
-        return {"words": words, "removed": removed}
+        return {"words": words, "removed": removed, "revision": revision}
 
-    def live_help_web(self, job_id: str, words: str, confirm: str = "") -> dict[str, Any]:
+    def live_help_web(self, job_id: str, words: str, confirm: str = "", expected: str = "") -> dict[str, Any]:
         """A web search with exactly the words the user confirmed. A private word needs a second
         press, which must carry the one-use confirmation for exactly these words."""
         revision = self.live_help_allowed(job_id)
+        if not expected or revision != expected:
+            raise RequestError("Live help changed. Check the answer for this call.", 409)
         finder = self._name_finder() if self._remove_names(job_id, web=True) else None
         remove = finder is not None
         normalized = " ".join(words.split())
@@ -366,7 +369,8 @@ class Service:
         command = self._claude(cards.WEB_PROMPT, WEB_TOOL)
         send = self._guarded(job_id, revision, command, settings.web_timeout_seconds,
                              remove_names=remove, web=True)
-        return self._card(job_id, revision, lambda: cards.web_card(normalized, send, remove_names=remove))
+        return self._card(job_id, revision, lambda: cards.web_card(
+            normalized, send, remove_names=remove, private_confirmed=bool(flagged)))
 
     def _claude(self, prompt: str, tool: str | None = None) -> list[str]:
         """How Claude is called for a card. Without the program, the page says so."""
@@ -640,29 +644,38 @@ class Service:
     def confirm(self, job_id: str, state: str, remark: str, summary: bool, *,
                 summary_remove_names: bool = True, shown: str = "") -> None:
         answer = self._confirmation(state, remark, summary, summary_remove_names)
-        _require_shown(answer, shown)
-        self.spool.confirm_consent(job_id, answer)
+        check = _require_shown(job_id, shown, answer.audio_destination, answer.note_destination,
+                               answer.summary_destination if answer.summary else self.config.summary_recipient)
+        self.spool.confirm_consent(job_id, answer, check=check)
         self._process_if_allowed(job_id)
 
     def confirm_destinations(self, job_id: str, state: str, remark: str, shown: str) -> None:
         answer = self._confirmation(state, remark, False)
-        _require_shown(answer, shown)
+        check = _require_shown(job_id, shown, answer.audio_destination, answer.note_destination,
+                               self.config.summary_recipient)
         self.spool.load(job_id)
-        self.spool.consent.confirm_destinations(job_id, answer)
+        self.spool.consent.confirm_destinations(job_id, answer, check=check)
         self._process_if_allowed(job_id)
 
-    def set_summary(self, job_id: str, allowed: bool, *, summary_remove_names: bool = True) -> dict[str, Any]:
+    def set_summary(self, job_id: str, allowed: bool, *, shown: str = "",
+                    summary_remove_names: bool = True) -> dict[str, Any]:
         """Switch the summary of one recording on, or off and remove it."""
-        if allowed and self.config.summaries_by is None:
-            raise RequestError("summaries are switched off in the configuration file", 409)
-        if not allowed:
+        recipient = self.config.summary_recipient
+        check = None
+        if allowed:
+            check = _require_shown(job_id, shown, self.config.audio_destination,
+                                   self.config.note_destination, recipient)
+            if not recipient:
+                check(self.spool.consent.get(job_id))
+                raise RequestError("summaries are switched off in the configuration file", 409)
+        else:
             self.spool.load(job_id)
             self.spool.consent.set_summary(job_id, False)  # the mark first, then stop the work
             analysis = self.spool.load(job_id).stages.get("analysis")
             if analysis is not None and analysis.status is StageStatus.RUNNING:
                 self.worker.stop_job(job_id)
                 self.pipeline.recover_stages()
-        finished = self.spool.set_summary(job_id, allowed, self.config.summary_recipient,
+        finished = self.spool.set_summary(job_id, allowed, recipient, check=check,
                                           remove_names=summary_remove_names is not False,
                                           default=current_privacy(self.config).remove_names)
         self._process_if_allowed(job_id)
@@ -719,16 +732,14 @@ class _Withdrawn(Exception):
     """The call ended or live help changed before anything was sent."""
 
 
-def _require_shown(answer: Consent, shown: str) -> None:
-    """The settings can change while a page stays open. Its yes is for what it showed.
-
-    Checks the answer that is about to be saved. Only an answer without any destination
-    needs no name for them.
-    """
-    if not shown and answer.audio_destination == "local" and not answer.note_destination:
-        return
-    if shown != destinations_id(answer.audio_destination, answer.note_destination):
-        raise RequestError("Where this recording goes has changed. Reload this page and check it again.", 409)
+def _require_shown(job_id: str, shown: str, audio: str, note: str,
+                   summary: str) -> Callable[[Consent | None], None]:
+    """Bind the settings being saved now to the answer read under the consent lock."""
+    def check(current: Consent | None) -> None:
+        if shown != destinations_id(job_id, audio, note, summary, current):
+            raise RequestError("The previous answer or a destination has changed. "
+                               "Please check it again.", 409)
+    return check
 
 
 def _live_help_choice(value: str) -> LiveHelp:

@@ -350,7 +350,7 @@ def test_an_upload_without_consent_is_held_until_confirmed(page: Page) -> None:
     assert job["stages"]["transcription"]["status"] == "pending"
     for state in ("", "withdrawn", "deleted", "yes"):
         page.json("POST", f"/api/jobs/{job_id}/consent", {"state": state}, expect=400)
-    page.json("POST", f"/api/jobs/{job_id}/consent", {"state": "only-me"})
+    page.json("POST", f"/api/jobs/{job_id}/consent", {"state": "only-me", "destinations": job["destinations"]})
     page.wait_for(job_id, lambda j: j["segments"])
 
 
@@ -429,7 +429,7 @@ def test_withdraw_and_delete_stop_running_work_and_its_children(page: Page, acti
     assert job["stages"]["transcription"]["status"] == "pending"
     # The same worker carries on with the next confirmed job.
     (page.root / "slow").unlink()
-    page.json("POST", f"/api/jobs/{job_id}/consent", {"state": "everyone-agreed"})
+    page.json("POST", f"/api/jobs/{job_id}/consent", {"state": "everyone-agreed", "destinations": job["destinations"]})
     page.wait_for(job_id, lambda j: j["segments"])
 
 
@@ -507,7 +507,8 @@ def test_the_page_shows_what_was_sent_and_takes_a_summary_back(page: Page) -> No
     job = page.json("GET", f"/api/jobs/{job_id}")
     assert (job["analysis"], job["sent"], job["summary_allowed"]) == (None, None, False)
     assert job["confirmed"] and job["segments"]
-    assert page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": True})["finished"] is True
+    approval = {"allowed": True, "destinations": job["destinations"]}
+    assert page.json("POST", f"/api/jobs/{job_id}/summary", approval)["finished"] is True
     page.wait_for(job_id, lambda j: j["analysis"])
 
 
@@ -523,8 +524,10 @@ def test_a_confirmation_later_carries_the_answer_about_the_summary(page: Page) -
     _switch_on_claude(page, "ok")
     for number, summary in enumerate((True, False)):
         job_id = page.upload(data=bytes([number]) * 99, consent="", **{"X-Summary": "yes"})["job_id"]
-        page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": True}, expect=409)
-        page.json("POST", f"/api/jobs/{job_id}/consent", {"state": "only-me", "summary": summary})
+        shown = page.json("GET", f"/api/jobs/{job_id}")["destinations"]
+        page.json("POST", f"/api/jobs/{job_id}/summary", {"allowed": True, "destinations": shown}, expect=409)
+        page.json("POST", f"/api/jobs/{job_id}/consent", {"state": "only-me", "summary": summary,
+                                                         "destinations": shown})
         job = page.wait_for(job_id, lambda j: j["stages"]["note"]["status"] == "skipped")
         assert bool(job["analysis"]) is summary
 
@@ -563,7 +566,8 @@ def test_parts_of_the_audio_for_the_player(page: Page) -> None:
     job = page.upload(consent="")["job_id"]
     path = f"/api/jobs/{job}/audio"
     assert page.call("GET", path)[0] == 409
-    page.json("POST", f"/api/jobs/{job}/consent", {"state": "only-me"})
+    shown = page.json("GET", f"/api/jobs/{job}")["destinations"]
+    page.json("POST", f"/api/jobs/{job}/consent", {"state": "only-me", "destinations": shown})
     size = len(AUDIO)
     for asked, start, end in (("bytes=0-9", 0, 9), ("bytes=100-", 100, size - 1),
                               ("bytes=-5", size - 5, size - 1), (f"bytes=5-{size * 2}", 5, size - 1)):

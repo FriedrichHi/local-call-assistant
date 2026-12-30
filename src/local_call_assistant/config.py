@@ -15,10 +15,13 @@ import sys
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from local_call_assistant import call_programs
+
+if TYPE_CHECKING:
+    from local_call_assistant.consent import Consent
 
 APP_DIR_NAME = "local-call-assistant"
 CONFIG_FILE_NAME = "config.toml"
@@ -182,9 +185,10 @@ class Config:
         return "Hermes" if self.hermes.enabled else None
 
 
-def destinations_id(audio: str, note: str) -> str:
+def destinations_id(job_id: str, audio: str, note: str, summary: str, consent: Consent | None) -> str:
     """Lets a yes on the page name what it was given for, without the folder's path."""
-    return hashlib.sha256(f"{audio}\0{note}".encode()).hexdigest()
+    fields = (job_id, audio, note, summary, consent.state if consent else "", consent.at if consent else "")
+    return hashlib.sha256("\0".join(fields).encode()).hexdigest()
 
 
 def _require_bool(section: dict[str, Any], name: str) -> None:

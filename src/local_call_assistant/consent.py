@@ -96,7 +96,7 @@ class Consent:
         return self.confirmed and self.live_help in LIVE_HELP_ON
 
     def to_dict(self) -> dict[str, Any]:
-        return {"state": str(self.state), "at": self.at, "remark": self.remark,
+        return {"destinations_checked": True, "state": str(self.state), "at": self.at, "remark": self.remark,
                 "audio_sha256": list(self.audio_sha256), "summary": self.summary,
                 "live_help": str(self.live_help), "live_help_note": self.live_help_note,
                 "live_help_at": self.live_help_at, "audio_destination": self.audio_destination,
@@ -110,6 +110,8 @@ class Consent:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Consent:
+        # Earlier small-window recordings saved configured destinations without asking.
+        checked = data.get("destinations_checked") is True
         return cls(state=ConsentState(data["state"]), at=str(data["at"]),
                    remark=str(data.get("remark", "")),
                    audio_sha256=tuple(str(s) for s in data.get("audio_sha256", [])),
@@ -117,9 +119,9 @@ class Consent:
                    live_help=_live_help(data.get("live_help")),
                    live_help_note=str(data.get("live_help_note", "")),
                    live_help_at=str(data.get("live_help_at", "")),
-                   audio_destination=data.get("audio_destination", ""),
+                   audio_destination=data.get("audio_destination", "") if checked else "",
                    summary_destination=data.get("summary_destination", ""),
-                   note_destination=data.get("note_destination", ""),
+                   note_destination=data.get("note_destination", "") if checked else "",
                    call_remove_names=data.get("call_remove_names") is not False,
                    call_follows_default=data.get("call_follows_default") is not False,
                    summary_remove_names=data.get("summary_remove_names") is not False,

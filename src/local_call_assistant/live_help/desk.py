@@ -102,6 +102,8 @@ class Desk:
         self._package: Package | None = None
         self._index: Index | None = None
         self._everything: _Everything | None = None
+        # A harmless addition replaces the search index but keeps follow-up history.
+        self._ticked_paths: set[str] = set()
         self._rule_used: Rule | None = None  # the rule the package was made with
         self._cancel_timer: Callable[[], None] = _nothing
         self._built_at = 0.0
@@ -426,23 +428,40 @@ class Desk:
         self._swap(generation, made, rule, removed=source_id)
         return self.state()
 
+    def _restricts_sending(self, rule: Rule) -> bool:
+        """Check both the package and earlier Search everything results under the card lock."""
+        previous = self._rule_used
+        if not previous:
+            return False
+        restricted = tuple(s for s in rule.sources if s not in previous.sources and not may_send(rule, s))
+        if not restricted:
+            return False
+        changed = replace(rule, sources=restricted)
+        everything = self._everything.package if self._everything else None
+        return (any(containing_sources(changed, path) for path in self._ticked_paths)
+                or any(d.path and containing_sources(changed, d.path) and _sendable(previous, d)
+                       for package in (self._package, everything) if package for d in package.chosen()))
+
     def _swap(self, generation: int, made: Package, rule: Rule,
               job: _Packing | None = None, removed: str = "") -> None:
         index = made.start(job.stop.is_set if job else lambda: False)
         try:
             with self._lock:
                 self._current(generation)
+                restricted = False
                 if job:
                     if self._addition is not job:
                         raise DeskError(CHANGED)
+                    restricted = self._restricts_sending(rule)
                     self._publish(job)
                 if removed:
                     self._manual.pop(removed)
                 self._clear_indexes()
                 self._generation += 1
                 self._package, self._index, self._rule_used = made, index, rule
-                if removed:
-                    self.on_drop()  # removal invalidates cards and their follow-up history
+                if removed or restricted:
+                    self._ticked_paths.clear()
+                    self.on_drop()
                 self._schedule_end()
         except BaseException:
             index.close()
@@ -458,6 +477,8 @@ class Desk:
                     return False
                 if not self._rule_used or not _sendable(self._rule_used, d):
                     return False
+                if everything and d.path and everything.document(d.id) is d:
+                    self._ticked_paths.add(d.path)
             return True
 
     def _begin(self, rule: Rule, client: str) -> None:
@@ -700,6 +721,7 @@ class Desk:
         """Forget the package and its index, and stop its packing. Called with the lock held."""
         self._clear_indexes()
         self._manual.clear()
+        self._ticked_paths.clear()
         self._initial = self._stored = None
         self._cancel_timer()
         self._cancel_timer = _nothing

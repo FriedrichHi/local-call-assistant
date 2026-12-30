@@ -44,6 +44,10 @@ summary and live help keep their answers. If the service for summaries is
 also waiting, the page asks about the recording and the summary again, and
 live help goes back to off.
 
+Recordings saved before beta 8 may list destinations you were never asked
+about. Unfinished work for a second computer or notes folder waits for one
+confirmation on the recording's page. Local transcription can still run.
+
 Choose **Not this call**, close the question or wait a minute to skip it.
 Stopping by hand also skips the rest of that call. A program has to release
 the microphone for 20 uninterrupted seconds before it can ask again. Two
@@ -278,7 +282,9 @@ recording open. Otherwise it stops and saves. In a pause that minute doesn't run
   minute, the recording is stopped and saved. The page cannot tell whether you are
   looking at it: stop the recording when the conversation is over.
 - **Pause** leaves that time out of the file. Use it when someone joins, until you
-  have asked them.
+  have asked them. After **Continue**, wait a fifth of a second before
+  speaking. Both sides leave out that extra time to allow for sound that
+  reaches the recorder late. This applies to the live text too.
 - **All sound counts**: music or a notification is recorded too.
 - A Bluetooth microphone can be 0.1 to 0.2 seconds behind the other side. After the
   computer was busy for more than two seconds, one side can be late for a while too;

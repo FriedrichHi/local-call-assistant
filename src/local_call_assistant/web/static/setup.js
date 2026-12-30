@@ -277,6 +277,7 @@
       el("dt", { text: "Starts by itself" }), el("dd", { text: state.ends_with_window !== false
         ? "Nothing. The program runs while its window is open, and ends when its work is done."
         : "Nothing. Started this way, the program runs until you choose Quit." }),
+      el("dt", { text: "Opens in" }), el("dd", { text: "A Microsoft Edge window without tabs (or Chrome), and only when you open the program or answer its question. If you sign in to Windows with a Microsoft account, your browser extensions can read this page." }),
       el("dt", { text: "Leaves this computer" }), el("dd", { text: "Nothing from your calls, unless summaries, live help, a second computer, the page on your phone, or notes in a synced folder are switched on. This setup switches none of them on. Settings lets you choose whether to take names out." + connection }));
     show(2, "Summary",
       el("p", { class: "soft", text: "Nothing is downloaded before you choose the button below." }),

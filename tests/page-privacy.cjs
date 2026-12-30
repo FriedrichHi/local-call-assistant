@@ -338,3 +338,67 @@ for (const [held, confirmed, only] of [["note", true, true], ["transcription", t
     assert.equal("summary" in sent, !only);
   });
 }
+
+test("the open live choices show the submitted modes and warn before loosening", async () => {
+  const {find,run} = soundPage();
+  for (const id of ["live-strict", "live-keep", "live-web-words"]) find(id).children = [];
+  run(`const modes = {summary_remove_names:true, live_help_remove_names:false, web_remove_names:true};
+       showRecording({...active, live_help:{choice:"off"}, name_choices:modes})`);
+  const proposal = find("help-proposed");
+  assert.match(proposal.textContent, /Ask.*sent as they are.*Web.*taken out/);
+  assert.doesNotMatch(proposal.textContent, /currently/);
+  run(`showRecording({...recording.status, live_help:{choice:"asked"}, help_revision:"yes",
+      remove_names:true, web_remove_names:true})`);
+  find("help-change").handlers.click();
+  assert.match(proposal.textContent, /currently/);
+  find("call-script").open = true;
+  run('showRecording({...recording.status, name_choices:{...modes, live_help_remove_names:true}})');
+  assert.match(proposal.textContent, /Ask.*sent as they are.*Web.*taken out/);
+  await run('chooseLiveHelp("already")');
+  assert.equal(run("posts[0].live_help_remove_names"), false);
+  assert.equal(run("posts[0].web_remove_names"), true);
+});
+
+test("both Web presses carry the revision from the proposal and label the exception", async () => {
+  const {find, run} = soundPage();
+  run(`showRecording({...active, live_help:{choice:"asked"}, help_revision:"a"});
+       api = async (path, body) => path.endsWith("web-words") ? {words:"Mira", revision:"b"}
+         : (posts.push(body), {private:["Mira"], confirm:"token"})`);
+  await find("web-start").handlers.click();
+  for (const confirm of ["", "token"]) {
+    await find("web-form").handlers.submit({preventDefault(){}});
+    assert.equal(run("posts.at(-1).revision"), "b");
+    assert.equal(run("posts.at(-1).confirm"), confirm);
+  }
+  const web = run(`el=(tag,attrs,...children)=>({tag,...attrs,children});
+    cardNode({kind:"web", results:[], remove_names:true, private_confirmed:true})`);
+  assert.equal(web.children[1].children[1].text, "Private words sent as confirmed");
+});
+
+test("a refused summary refreshes even an unfinished answer", async () => {
+  const {run} = page();
+  await run(`
+    const location = {hash:"#j"};
+    document.body.matches = () => false;
+    document.body.classList.toggle = () => {};
+    byId("detail").querySelector = () => true;
+    const job = {job_id:"j", confirmed:true, summaries_by:"Claude", destinations:"old",
+      stages:{note:{status:"pending"}, analysis:{status:"pending"}, transcription:{status:"pending"}}, segments:[], messages:[]};
+    let sent, approve;
+    el = (tag,attrs) => {
+      if (attrs?.text === "Let Claude write a summary") approve = attrs.on.click;
+      return {};
+    };
+    job.started_at = "2026-01-01";
+    api = async (path, body) => {
+      if (!body) return {...job, destinations:"new"};
+      sent = body.destinations;
+      readAnswer(409, {error:"Check again"});
+    };
+    shown = "jold";
+    showDetail(job);
+    approve()
+  `);
+  assert.equal(run("sent"), "old");
+  assert.match(run("shown"), /"new"/);
+});

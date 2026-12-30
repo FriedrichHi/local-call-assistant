@@ -2,7 +2,22 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0, now as beta 7)
+## Unreleased (0.2.0b8)
+
+- **Older recordings**. Before sending audio to a second computer or writing
+  a transcript to a notes folder, the program asks once about unfinished
+  work. The recording's page checks that the destinations, summary service
+  and previous answer still match what you saw. If any changed, it shows
+  them again so you can decide.
+- **Pause**. Continue leaves out sound still waiting from the pause, even
+  after a device change. Allow a fifth of a second before speaking again.
+- **What opens**. Setup, the page and the README say that the program's page
+  opens in an Edge window, and that Edge can sign in there and bring your
+  extensions.
+- **Live help**. The yes buttons show what happens to names. Web needs
+  fresh search words after a change of consent and tells you when it sent
+  private words you confirmed. Adding a folder clears earlier cards if it
+  makes a page unavailable for sending.
 
 - **A yes in the small window stays on this computer**. The window at the
   start of a call doesn't name a second computer or a notes folder, so a yes

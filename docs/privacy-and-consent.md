@@ -69,6 +69,15 @@ Missing or different destinations hold the affected work. Restart after changing
 then confirm again on the recording page or with `lca consent`. A transfer already
 under way cannot be recalled.
 
+Before beta 8 the program could save a second computer or notes folder
+without asking. Older recordings need a fresh yes for unfinished work at
+either destination. Your other answers stay in place.
+
+On a recording's page, a yes also depends on the previous answer and the
+summary service you saw. If either changed, the page shows the current
+details and asks you to check again. You can always switch a summary off,
+withdraw consent or delete the recording.
+
 The answer, its time and the remark are kept in `consent/<job>.json` in the
 runtime folder, and shown in the draft note. If that file is missing or cannot be
 read, consent counts as not confirmed.

@@ -17,7 +17,8 @@ OPEN_SECONDS = 10.0
 # From then on, how long a microphone may take to send anything.
 SAMPLE_SECONDS = 3.0
 # A None payload marks a change of device on this side.
-Piece = tuple[str, int, int, bytes | None, float]
+# Keep callback time separate from receipt time (used to detect sleep).
+Piece = tuple[str, int, int, bytes | None, float, float]
 
 
 @dataclass
@@ -77,7 +78,9 @@ class Devices:
         self.selected = dict(self.initial.selected)
 
     def _deliver(self, side: str, rate: int, channels: int, data: bytes,
-                 source: Source | None = None) -> None:
+                 stamp: float | None = None, source: Source | None = None) -> None:
+        if stamp is None:
+            stamp = self.clock()
         if not data:
             return
         with self._delivery:
@@ -85,7 +88,7 @@ class Devices:
             if source and source.first is None:
                 source.first = now
             if not self._stopped and self.current.get(side) is source:
-                self.audio.put((side, rate, channels, data, now))
+                self.audio.put((side, rate, channels, data, stamp, now))
 
     def change(self, side: str, device_id: str) -> None:
         self._cancel(side)
@@ -96,9 +99,10 @@ class Devices:
         threading.Thread(target=self._open, args=(side, source), daemon=True).start()
 
     def _open(self, side: str, source: Source) -> None:
-        def deliver(which: str, rate: int, channels: int, data: bytes) -> None:
+        def deliver(which: str, rate: int, channels: int, data: bytes,
+                    stamp: float | None = None) -> None:
             if which == side:
-                self._deliver(side, rate, channels, data, source)
+                self._deliver(side, rate, channels, data, stamp, source)
 
         if source.cancel.is_set():
             return
@@ -164,7 +168,8 @@ class Devices:
         self.lost.discard(side)
         with self._delivery:
             self.current[side] = source
-            self.audio.put((side, 0, 0, None, self.clock()))
+            now = self.clock()
+            self.audio.put((side, 0, 0, None, now, now))
         if previous:
             self.previous_overflows += previous.opened.overflows()
             previous.cancel.set()

@@ -7,14 +7,16 @@ the same for all of them (see recording/recorder.py).
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event
 from typing import Protocol
 
-# side ("microphone" or "computer"), sample rate, channels, 16-bit PCM.
-# Called on the sound system's own thread: it must return at once.
-OnAudio = Callable[[str, int, int, bytes], None]
+
+class OnAudio(Protocol):
+    """16-bit PCM. A helper includes the perf_counter time of the sound callback."""
+
+    def __call__(self, side: str, rate: int, channels: int, data: bytes,
+                 stamp: float | None = None, /) -> None: ...
 
 
 class CaptureError(RuntimeError):

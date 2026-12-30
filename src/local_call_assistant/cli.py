@@ -269,8 +269,12 @@ def _why_held(spool: RecordingSpool, job_id: str) -> str:
 
 
 def cmd_retry(config: Config, args: argparse.Namespace) -> int:
-    build_pipeline(config).retry(args.job, args.stage)
-    print(f"{args.job}: {args.stage} reset to pending; run 'lca process {args.job}'")
+    pipeline = build_pipeline(config)
+    manifest = pipeline.retry(args.job, args.stage)
+    if held := pipeline.held_destination(manifest):
+        print(f"{args.job} held for {held}. Check the destinations and confirm on the recording's page.")
+    else:
+        print(f"{args.job}: {args.stage} reset to pending; run 'lca process {args.job}'")
     return 0
 
 

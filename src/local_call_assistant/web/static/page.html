@@ -136,6 +136,7 @@
     <button type="button" data-choice="off" hidden>Off</button>
     <div id="help-choices">
       <details class="ask" id="call-script"><summary>Read aloud for live help</summary><div id="call-words"></div></details>
+      <span id="help-proposed"></span>
       <button type="button" data-choice="asked">Everyone agreed just now</button>
       <button type="button" data-choice="already">I already have everyone's consent</button>
       <input id="live-help-note" type="text" maxlength="200" autocomplete="off"
@@ -234,6 +235,7 @@
     <p>GitHub: if you allow the daily look for new versions, or press Check for updates, the program asks GitHub for the newest version's description. Get the update downloads the installer from there. GitHub sees your internet address. Nothing from your calls and no number of yours is sent.</p>
     <p>The installer still lacks Authenticode. It is separate from the update signature. Even with it, Windows may show a warning.</p>
     <p><strong>Microsoft</strong> The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too.</p>
+    <p><strong>Edge</strong> Started from its icon on Windows, this page opens in a Microsoft Edge window without tabs (or Chrome). If you sign in to Windows with a Microsoft account, Edge can sign in there too. Then your browser extensions can read this page, and its addresses can go to your synced history. They contain a random recording number, never a name or text.</p>
     <p><strong>Optional scripts</strong> Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models.</p>
   </details>
 

@@ -2,7 +2,7 @@
 
 Frames are a tag, a big-endian byte count and that many bytes. One JSON
 request, then stdin stays open solely as a lifeline. Replies are a list, or
-a format followed by interleaved little-endian s16 and active heartbeats.
+a format followed by timestamped interleaved little-endian s16 and active heartbeats.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from local_call_assistant.capture import CaptureError, Device, OnAudio
 COMMAND = (sys.executable, "-B", "-m", "local_call_assistant.capture.side_process")
 HEADER = struct.Struct("!cI")
 COUNT = struct.Struct("!I")
+STAMP = struct.Struct("!d")
 MAX_BYTES = 512 * 1024
 HEARTBEAT = 0.25
 TIMEOUT = 3.0
@@ -183,12 +184,16 @@ class SideCapture:
                     self._overflows, = COUNT.unpack(data)
                     child.active = now
                     continue
+                stamp, = STAMP.unpack_from(data)
+                if not 0 < stamp <= time.perf_counter():
+                    break
+                data = data[STAMP.size:]
                 frames, extra = divmod(len(data), channels * 2)
                 until = max(until, now - TIMEOUT) + frames / (rate * MAX_SPEED)
                 if extra or not rate // 1000 <= frames <= rate // 4 or until > now + 1:
                     break
                 child.samples = now
-                on_audio(self.side, rate, channels, data)
+                on_audio(self.side, rate, channels, data, stamp)
         except (EOFError, OSError, ValueError, struct.error):
             pass  # a broken stream is a lost side
         finally:
@@ -238,7 +243,8 @@ def _serve() -> None:
         nonlocal dropped
         try:
             if pcm:
-                audio.put_nowait(pcm)
+                # Stamp before either the queue or the pipe can hold up delivery.
+                audio.put_nowait(STAMP.pack(time.perf_counter()) + pcm)
         except queue.Full:
             dropped += 1
 

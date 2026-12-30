@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -15,6 +15,7 @@ from local_call_assistant.models import JOB_ID, utc_now
 from local_call_assistant.storage.atomic import atomic_write_text, read_shared_text
 from local_call_assistant.storage.filelock import JobLock, acquire_within
 
+ConsentCheck = Callable[[Consent | None], None]
 LOCK_WAIT_SECONDS = 5.0
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ class ConsentStore:
         return [p.stem for p in sorted(self.directory.glob("*.json")) if JOB_ID.fullmatch(p.stem)]
 
     def confirm(self, job_id: str, consent: Consent, *,
-                replacing: Consent | None = None) -> None:
+                replacing: Consent | None = None, check: ConsentCheck | None = None) -> None:
         """Record a confirmation.
 
         A withdrawal is replaced only if it is ``replacing``, the one the caller has
@@ -62,6 +63,8 @@ class ConsentStore:
             raise ConsentError(f"{consent.state} is not a confirmation")
         with self.locked(job_id):
             current = self.get(job_id)
+            if check:
+                check(current)
             if current is not None and current.state is ConsentState.DELETED:
                 raise ConsentError(f"job {job_id} was deleted")
             if (current is not None and current.state is ConsentState.WITHDRAWN
@@ -71,7 +74,7 @@ class ConsentStore:
                 consent = replace(consent, call_remove_names=True, summary_remove_names=True)
             self._write(job_id, consent)
 
-    def confirm_destinations(self, job_id: str, answer: Consent) -> None:
+    def confirm_destinations(self, job_id: str, answer: Consent, *, check: ConsentCheck) -> None:
         """Allow the second computer and the notes folder for a confirmed recording.
 
         The summary, live help and the choices about names keep their own answers.
@@ -80,6 +83,7 @@ class ConsentStore:
             raise ConsentError(f"{answer.state} is not a confirmation")
         with self.locked(job_id):
             current = self.get(job_id)
+            check(current)
             if current is None or not current.confirmed:
                 raise ConsentError("consent is not confirmed")
             self._write(job_id, replace(current, state=answer.state, at=answer.at,
@@ -110,10 +114,13 @@ class ConsentStore:
                 self._write(job_id, changed)
 
     def set_summary(self, job_id: str, allowed: bool, destination: str = "", *,
-                    remove_names: bool = True, default: bool = True) -> None:
+                    remove_names: bool = True, default: bool = True,
+                    check: ConsentCheck | None = None) -> None:
         """Change only whether this recording may be summarised."""
         with self.locked(job_id):
             current = self.get(job_id)
+            if check:
+                check(current)
             if current is None or not current.confirmed:
                 raise ConsentError("consent is not confirmed")
             remove = not allowed or remove_names is not False or current.call_filter(default)

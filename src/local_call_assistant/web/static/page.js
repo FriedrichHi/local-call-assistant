@@ -649,10 +649,12 @@ function showLiveHelpChoice(answer) {
   const at = recording.status.help_revision;
   const line = `Live help ${LIVE_HELP_NAMES[choice]}${at && choice !== "off" ? " at " + localTime(at) : ""}`;
   const status = recording.status;
-  const labels = choice === "off" ? liveLabels(displayed.live_help_remove_names, displayed.web_remove_names)
-    : liveLabels(status.remove_names, status.web_remove_names);
+  const {live_help_remove_names: ask, web_remove_names: web} = displayed;
+  const looser = choice !== "off" && ((status.remove_names && !ask) || (status.web_remove_names && !web));
+  setText("help-proposed", "If you say yes · " + liveLabels(ask, web) +
+    (looser ? ". This would send names that are currently taken out." : ""));
   setText("live-help-now", line + (answer?.note ? ` (${answer.note})` : ""));
-  setText("live-help-names", labels);
+  setText("live-help-names", choice === "off" ? "" : liveLabels(status.remove_names, status.web_remove_names));
   byId("help-change").hidden = !at;
   byId("help-choices").hidden = Boolean(at) && !cardsView.edit;
   byId("help-change").setAttribute("aria-expanded", String(!byId("help-choices").hidden));
@@ -701,6 +703,7 @@ function resetCards(job) {
   question.value = "";
   cardsView.shown = "";
   cardsView.confirm = null;
+  cardsView.webRevision = "";
   byId("web-form").hidden = true;
   byId("web-words").value = "";
   byId("live-help-note").value = "";
@@ -711,6 +714,7 @@ function resetCards(job) {
 function clearWeb() {
   cardsView.revision += 1;
   cardsView.confirm = null;
+  cardsView.webRevision = "";
   byId("web-form").hidden = true;
   byId("web-words").value = "";
   byId("cards-message").textContent = "";
@@ -848,7 +852,8 @@ function cardNode(card) {
     return el("div", { class: "card-item" },
       el("p", { class: "meta", text: `${time}Web: ${card.words} · ${card.seconds} s` }),
       el("details", {}, el("summary", { text: "What was sent" }),
-        el("p", { text: namesLabel(card.remove_names) }), el("pre", { class: "sent", text: card.sent })),
+        el("p", { text: card.private_confirmed ? "Private words sent as confirmed" : namesLabel(card.remove_names) }),
+        el("pre", { class: "sent", text: card.sent })),
       ...(card.results.length ? card.results.map((r) => el("p", {},
         el("strong", { text: r.title || r.url }), el("br"),
         el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url }),
@@ -901,6 +906,7 @@ byId("web-start").addEventListener("click", async () => {
   try {
     const proposal = await api("/api/live-help/web-words", { job_id: job });
     if (revision !== cardsView.revision || job !== cardsView.job || (recording.status.live_help?.choice || "off") === "off") return;
+    cardsView.webRevision = proposal.revision;
     byId("web-words").value = proposal.words;
     byId("web-form").hidden = false;
     cardsView.confirm = null;
@@ -916,7 +922,7 @@ byId("web-form").addEventListener("submit", async (event) => {
   const words = byId("web-words").value;
   const confirm = cardsView.confirm?.words === words ? cardsView.confirm.token : "";
   cardsView.confirm = null;
-  const answer = await cardAction("/api/live-help/web", { words, confirm });
+  const answer = await cardAction("/api/live-help/web", { words, confirm, revision: cardsView.webRevision });
   if (!answer) return;
   if (answer.private) {
     if (byId("web-words").value !== words) return; // edited meanwhile: no confirmation
@@ -1054,10 +1060,17 @@ function showList(data) {
 const STAGE_NAMES = { transcription: "Transcription", analysis: "Summary", note: "Draft note" };
 
 function showDetail(job) {
-  const message = el("p", { class: "message error", role: "alert" });
+  const message = el("p", { id: "detail-error", class: "message error", role: "alert" });
   const act = (work) => async () => {
     message.textContent = "";
-    try { await work(); await refresh(true); } catch (error) { message.textContent = error.message; }
+    try { await work(); await refresh(true); } catch (error) {
+      if (error.status === 409 && location.hash === "#" + job.job_id) {
+        shown = ""; // discard the unfinished answer even if the next refresh is offline
+        await refresh(true);
+        const current = byId("detail-error");
+        if (current && location.hash === "#" + job.job_id) current.textContent = error.message;
+      } else message.textContent = error.message;
+    }
   };
   byId("detail").replaceChildren(...[
     el("p", {}, el("a", { href: "#", text: "← All recordings" })),
@@ -1127,7 +1140,9 @@ function summaryCard(job, act) {
   const change = (allowed) => act(async () => {
     if (!allowed && job.sent !== null
       && !confirm(`Remove the summary? The text that ${by} already got cannot be taken back.`)) return;
-    tellResult(await api(`/api/jobs/${job.job_id}/summary`, { allowed, summary_remove_names: job.remove_names !== false }));
+    tellResult(await api(`/api/jobs/${job.job_id}/summary`, {
+      allowed, destinations: job.destinations, summary_remove_names: job.remove_names !== false,
+    }));
   });
   return el("section", { class: "card" },
     el("p", { class: "hint", text: on

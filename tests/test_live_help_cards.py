@@ -330,6 +330,10 @@ def test_no_live_text_no_card(service) -> None:
 
 # ----- the web search -------------------------------------------------------------------
 
+def _web(s, words, confirm=""):
+    return s.live_help_web(JOB, words, confirm, expected=s.live_help_allowed(JOB))
+
+
 def test_web_words_come_from_the_last_question_without_private_words(service) -> None:
     s = service.service
     s.set_live_help(JOB, "asked", "")
@@ -355,7 +359,7 @@ def test_the_web_call_has_only_web_search_and_only_the_words(service) -> None:
         {"title": "Double opt-in", "url": "https://example.org/doi", "date": "2026", "line": "How."},
         {"title": "bad", "url": "javascript:alert(1)", "line": "x"},
         {"title": "also bad", "url": "https://x.org/\"onmouseover"}]})
-    card = s.live_help_web(JOB, "Double Opt-in Newsletter")
+    card = _web(s, "Double Opt-in Newsletter")
     (command, message), = service.sent
     assert command[command.index("--tools") + 1] == "WebSearch"
     assert command[command.index("--allowedTools") + 1] == "WebSearch"
@@ -367,23 +371,24 @@ def test_a_private_word_typed_back_needs_a_second_press_for_exactly_those_words(
     s = service.service
     s.set_live_help(JOB, "asked", "")
     s.answer = json.dumps({"results": []})
-    first = s.live_help_web(JOB, "Kellerhof Karten")
+    first = _web(s, "Kellerhof Karten")
     assert first["private"] == ["Kellerhof"] and service.sent == []
-    other = s.live_help_web(JOB, "Kellerhof Karten Preise", first["confirm"])  # edited words
+    other = _web(s, "Kellerhof Karten Preise", first["confirm"])  # edited words
     assert "private" in other and service.sent == []
-    assert "private" in s.live_help_web(JOB, "Kellerhof Karten", first["confirm"])  # used up
-    token = s.live_help_web(JOB, "Kellerhof Karten")["confirm"]
-    s.live_help_web(JOB, "Kellerhof  Karten", token)  # the same words, spaces aside
+    assert "private" in _web(s, "Kellerhof Karten", first["confirm"])  # used up
+    token = _web(s, "Kellerhof Karten")["confirm"]
+    card = _web(s, "Kellerhof  Karten", token)  # the same words, spaces aside
+    assert card["private_confirmed"]
     assert service.sent[0][1] == "Search words: Kellerhof Karten"
-    assert "private" in s.live_help_web(JOB, "Kellerhof Karten", token)  # one use only
+    assert "private" in _web(s, "Kellerhof Karten", token)  # one use only
 
 
 def test_a_confirmation_does_not_survive_a_change_of_the_answer(service) -> None:
     s = service.service
     s.set_live_help(JOB, "asked", "")
-    token = s.live_help_web(JOB, "Kellerhof")["confirm"]
+    token = _web(s, "Kellerhof")["confirm"]
     s.set_live_help(JOB, "already", "")
-    assert "private" in s.live_help_web(JOB, "Kellerhof", token)
+    assert "private" in _web(s, "Kellerhof", token)
     assert service.sent == []
 
 
@@ -503,7 +508,7 @@ def test_without_readable_settings_there_is_no_web_search(service) -> None:
     s.set_live_help(JOB, "asked", "")
     (service.tmp / "live-help.toml").write_text("not toml [", encoding="utf-8")
     with pytest.raises(RequestError, match="no web search"):
-        s.live_help_web(JOB, "Wetter")
+        _web(s, "Wetter")
     with pytest.raises(RequestError, match="no web search"):
         s.live_help_web_words(JOB)
     assert service.sent == []
@@ -603,7 +608,7 @@ def test_without_the_claude_program_the_page_says_so_and_nothing_is_sent(
     monkeypatch.setattr(claude_cli, "resolve_executable", missing)
     s = service.service
     s.set_live_help(JOB, "asked", "")
-    for ask in (lambda: s.live_help_ask(JOB, None, []), lambda: s.live_help_web(JOB, "heat pump")):
+    for ask in (lambda: s.live_help_ask(JOB, None, []), lambda: _web(s, "heat pump")):
         with pytest.raises(RequestError, match="claude command was not found") as error:
             ask()
         assert error.value.status == 502
@@ -643,7 +648,7 @@ def test_name_model_preloads_offline_and_failure_does_not_stop_recording(service
     monkeypatch.setattr(s, "_allowed_lines", lambda *args: pytest.fail("read speech"))
     monkeypatch.setattr(s, "_private_words", lambda: pytest.fail("read package"))
     for request in (lambda: s.live_help_ask(JOB, None, []),
-                    lambda: s.live_help_web_words(JOB), lambda: s.live_help_web(JOB, "solar")):
+                    lambda: s.live_help_web_words(JOB), lambda: _web(s, "solar")):
         with pytest.raises(RequestError, match="nothing was sent: the model that finds names"):
             request()
     assert service.sent == []
@@ -1107,7 +1112,7 @@ def test_tightening_after_cleaning_stops_the_send(service, monkeypatch, web):
     monkeypatch.setattr(cards, "deidentify", change)
     with pytest.raises(RequestError, match="name setting changed"):
         if web:
-            s.live_help_web(JOB, "Mira Vellum")
+            _web(s, "Mira Vellum")
         else:
             s.live_help_ask(JOB, None, [])
     assert not service.sent
@@ -1165,7 +1170,7 @@ def test_strict_package_during_call_tightens_live_and_later_summary(service):
     s.spool.finalize(job)
     service.recorder.status = lambda: {"state": "idle"}
     s.config = replace(s.config, claude=replace(s.config.claude, enabled=True))
-    s.set_summary(job, True, summary_remove_names=False)
+    s.set_summary(job, True, shown=s.job(job)["destinations"], summary_remove_names=False)
     stored = s.spool.consent.get(job)
     assert stored.summary and stored.summary_remove_names and stored.call_remove_names
     assert "nordlicht" not in str(stored.to_dict())
@@ -1191,12 +1196,12 @@ def test_no_finder_or_preload_and_contacts_still_filtered(service, monkeypatch):
         assert "Mira Vellum" in cleaned
         assert not any(word in cleaned for word in ("example.org", "5551234", "Cedar", "https"))
     s.answer = '{"results":[]}'
-    web = s.live_help_web(JOB, proposal)
+    web = _web(s, proposal)
     assert not web["remove_names"] and web["sent"] == "Search words: " + proposal
     assert web["sent"] == service.sent[-1][1]
     for private in ("mira@example.org", "0171 5551234", "42 Cedar Street",
                     "https://example.org/help", "55", "Kellerhof"):
-        assert s.live_help_web(JOB, private)["confirm"]
+        assert _web(s, private)["confirm"]
     assert len(service.sent) == 2
 
 
@@ -1218,7 +1223,7 @@ def test_missing_model_only_blocks_the_side_that_needs_it(service, monkeypatch, 
         return s.live_help_ask(JOB, None, [])
 
     def web():
-        return s.live_help_web(JOB, "Mira Vellum")
+        return _web(s, "Mira Vellum")
 
     with pytest.raises(RequestError, match="download it"):
         (ask if ask_strict else web)()
@@ -1270,7 +1275,7 @@ def test_strict_web_flags_a_typed_full_name_even_without_a_placeholder(service):
     _privacy(s, web=True)
     s._names = names_of("Mira Vellum")
     _yes(s)
-    assert s.live_help_web(JOB, "Mira Vellum")["confirm"]
+    assert _web(s, "Mira Vellum")["confirm"]
     assert not service.sent
 
 
@@ -1330,3 +1335,78 @@ def test_guard_checks_membership_even_with_current_generation(service, monkeypat
     with pytest.raises(RequestError, match="nothing was sent"):
         s.live_help_ask(JOB, g, [], "Fotos")
     assert not service.sent
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_web_requires_the_proposal_revision_on_both_presses(service, private):
+    from local_call_assistant.web.server import Handler
+
+    s = service.service
+    s.set_live_help(JOB, "asked", "")
+    handler = object.__new__(Handler)
+    handler.server = SimpleNamespace(service=s)
+    body = {"job_id": JOB}
+    handler._body = lambda: body
+    results = []
+    handler._json = results.append
+    handler.post_live_help_web_words()
+    revision = results.pop()["revision"]
+    assert revision == s.live_help_allowed(JOB)
+    body.update(words="Kellerhof" if private else "Weather")
+    if private:
+        body["revision"] = revision
+        handler.post_live_help_web()
+        body["confirm"] = results.pop()["confirm"]
+        del body["revision"]
+    with pytest.raises(RequestError) as missing:
+        handler.post_live_help_web()
+    assert missing.value.status == 409
+    body["revision"] = revision
+    s.set_live_help(JOB, "off", "")
+    s.set_live_help(JOB, "asked", "")
+    with pytest.raises(RequestError) as stale:
+        handler.post_live_help_web()
+    assert stale.value.status == 409 and not service.sent
+
+
+@pytest.mark.parametrize("ticked", [False, True])
+def test_added_search_only_folder_drops_previous_answers(service, monkeypatch, ticked):
+    from local_call_assistant.live_help import choices
+
+    s = service.service
+    path = service.tmp / "live-help.toml"
+    path.write_text(path.read_text().replace("send = true", "send = false"))
+    folder = service.tmp / "own" / "nested"
+    folder.mkdir()
+    (folder / "plan.md").write_text("Sunflower bluebells")
+    s.set_live_help(JOB, "asked", "")
+    g = _start_package(service, ["pkg"] if ticked else ["own-notes"])
+    passages = []
+    if ticked:
+        s.live_help.everything(g)
+        found = s.live_help.search(g, "Sunflower", everything=True)["found"][0]
+        passages.append((found["document"], found["passage"]))
+    card = s.live_help_ask(JOB, g, passages, "Sunflower")
+    assert "bluebells" in card["sent"]
+    (folder / "new.md").write_text("New page")
+
+    def action(name, **data):
+        return s.live_help.context(s.config, "local", dict(action=name, generation=g,
+                                                          client="nordlicht", **data))
+
+    def add(selected):
+        monkeypatch.setattr(choices, "browse", lambda kind: [str(selected)])
+        picked = action("pick", kind="folder")
+        preview = action("read", **picked, sources=[], keep=False)["addition"]
+        return action("use", id=preview["id"], excluded=[])["generation"]
+
+    other = service.tmp / "unrelated"
+    other.mkdir()
+    (other / "other.md").write_text("Other notes")
+    g = add(other)
+    assert card in s.recorder_status()["cards"]
+    g = add(folder)
+    assert not s.recorder_status()["cards"]
+    with pytest.raises(RequestError, match="no longer available"):
+        s.live_help_ask(JOB, g, [], "More?", follow=card["id"])
+    assert len(service.sent) == 1
