@@ -1,0 +1,70 @@
+name: Something is broken
+description: A fault you can describe step by step.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Please don't add real recordings, transcripts, names of people or companies, or log
+        files. If the fault needs an example, invent one.
+        Could call content or a key get out, or did something record without a yes? Then please use the
+        [private report](https://github.com/FriedrichHi/local-call-assistant/security/advisories/new) instead.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do, step by step?
+      placeholder: |
+        1. Opened ...
+        2. Pressed ...
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: The exact words of a message help most. Please take out names and folder names.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system and its version
+      description: "On Windows: press the Windows key, type winver and press Enter."
+      placeholder: "for example: Windows 11 25H2, Ubuntu 24.04"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Local Call Assistant
+      description: "In the program under Settings, Version and updates. Or the commit, if you got it with git."
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once
+        - I haven't tried again
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details from the setup
+      description: |
+        Only if the setup showed an error with "Details for a report" and a Copy button. That text holds the step, the kind of
+        error and versions, nothing from a call. Please don't paste anything from a log file: it can contain folder names,
+        and those often contain your name.
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send
+      options:
+        - label: Nothing here comes from a real call, and there are no names, transcripts, recordings or log files in it.
+          required: true
