@@ -1,5 +1,6 @@
 """Small, invented documents. Cross the real pipe and the real privacy boundary."""
 
+import importlib.util
 import io
 import json
 import sys
@@ -195,7 +196,9 @@ def test_without_library(tmp_path, monkeypatch):
 
 def test_unsupported_and_damaged(tmp_path):
     for suffix in documents.FORMATS:
-        held(read(tmp_path, suffix, b"damaged"), Held.UNREADABLE)
+        no_pdf = suffix == ".pdf" and importlib.util.find_spec("pypdf") is None
+        held(read(tmp_path, suffix, b"damaged"),
+             documents.Reason.NO_PDF if no_pdf else Held.UNREADABLE)
     for suffix, reason in [(".doc", documents.Reason.WORD), (".xls", documents.Reason.EXCEL),
                            (".pptx", documents.Reason.SLIDES)]:
         held(read(tmp_path, suffix, b"text"), reason)
