@@ -20,7 +20,7 @@ MIC, OUT = "microphone", "computer"
 
 
 def until(check):
-    end = time.monotonic() + 2
+    end = time.monotonic() + 20  # GitHub's Windows machine can take seconds to save
     while not check():
         assert time.monotonic() < end
         time.sleep(0.005)
