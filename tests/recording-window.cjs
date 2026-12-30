@@ -189,7 +189,8 @@ test("recording screen, with the offline recorder", async t => {
     assert.ok(await page.locator("#live").isHidden());
     await cards.first().locator("summary").click();
     if (width === 390) {
-      assert.ok((await page.locator("#live-help-choice").boundingBox()).height < 60);
+      // Two lines at most, also with the names label.
+      assert.ok((await page.locator("#live-help-choice").boundingBox()).height < 66);
     }
     assert.equal(await cards.first().locator(".sent").textContent(),
       await page.evaluate(()=>recording.status.cards[0].sent));
