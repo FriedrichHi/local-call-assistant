@@ -2,7 +2,10 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0, now as beta 5)
+## Unreleased (0.2.0, now as beta 6)
+
+- **Windows updates (0.2.0b6)**. Setup checks and keeps unchanged NVIDIA
+  parts when you still use the graphics card. That saves a 629 MB download.
 
 - **Documents (0.2.0b5)**. Add Word documents, Excel workbooks and PDFs
   with text to a call. Review counts unreadable PDF pages and formula cells

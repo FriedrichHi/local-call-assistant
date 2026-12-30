@@ -18,6 +18,7 @@ from local_call_assistant.storage.atomic import atomic_write_text
 from local_call_assistant.version import VERSION, in_words
 
 if TYPE_CHECKING:
+    from local_call_assistant.desktop.first_start import FirstStart
     from local_call_assistant.web.controls import Controls
 
 RELEASES = f"https://github.com/{manifest.REPOSITORY}/releases"
@@ -82,12 +83,14 @@ def result(note: Path) -> str:
         return UNKNOWN
 
 
-def parts_size(record: dict[str, Any], offer: dict[str, Any]) -> int:
+def parts_size(record: dict[str, Any], offer: dict[str, Any], setup: FirstStart | None = None) -> int:
     gpu = record.get("gpu_requirements_sha256")
-    if (record.get("requirements_sha256") != offer["requirements_sha256"]
-            or gpu is not None and gpu != offer["gpu_requirements_sha256"]):
-        return offer["parts_megabytes"] + (offer["gpu_megabytes"] if gpu is not None else 0)
-    return 0
+    changed = gpu is not None and gpu != offer["gpu_requirements_sha256"]
+    if not changed and record.get("requirements_sha256") == offer["requirements_sha256"]:
+        return 0
+    if changed or (gpu is not None and setup is not None and not setup.gpu_here(record, fresh=True)):
+        return offer["parts_megabytes"] + offer["gpu_megabytes"]
+    return offer["parts_megabytes"]
 
 
 class Updates:
@@ -298,7 +301,7 @@ class Updates:
             raise Refused("The release does not match the previous check.")
         available = new > manifest.number(VERSION, stable=False)
         setup = self.controls.setup
-        parts = parts_size(setup.record(), offer) if available and setup else 0
+        parts = parts_size(setup.record(), offer, setup) if available and setup else 0
         self.save(highest=offer["version"], digest=digest,
                   later=self.data["later"] if automatic else "",
                   result="available" if available else "current")
@@ -336,7 +339,7 @@ class Updates:
                 raise
             if path.parent != self._directory():
                 raise Refused(STALE)
-            if c.setup and parts_size(c.setup.record(), self.offer) != self.parts:
+            if c.setup and parts_size(c.setup.record(), self.offer, c.setup) != self.parts:
                 raise Refused(STALE)
             c.admit_update(final=True)
             self._handover(path, stack)

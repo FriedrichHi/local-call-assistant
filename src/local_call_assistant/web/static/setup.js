@@ -263,6 +263,9 @@
       list.append(el("dt", { text: row.what }),
         el("dd", { text: size(row.megabytes) + " from " + row.from + ". License: " + row.license + "." }));
     }
+    if (choice.card && state.card && plan().parts && !plan().gpu) {
+      list.append(el("dt", { text: "Graphics card parts" }), el("dd", { text: "Kept from before, no download." }));
+    }
     if (!plan().model) list.append(el("dt", { text: "Speech model " + chosen.name }), el("dd", { text: "Already on this computer." }));
     const room = state.free_megabytes == null ? "" : " Free on this disk: " + size(state.free_megabytes) + ".";
     list.append(

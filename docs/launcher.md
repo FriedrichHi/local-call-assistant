@@ -224,6 +224,12 @@ parts are needed, the program asks to download them when it opens. You cannot
 record until setup finishes. The download stays under
 `%LOCALAPPDATA%\LocalCallAssistant-Updates`, outside the program and recordings.
 
+If you choose the graphics card again and its parts have not changed,
+setup checks them and keeps them. For example, with the speech model already
+on your computer, updating from beta 3 or 4 to beta 6 downloads 92 MB of
+speech and recording parts. If the check fails, setup shows the extra 629 MB
+and asks again before downloading the graphics card parts.
+
 If the program does not open, start the installer again. Recordings and settings
 are kept elsewhere. You can get the installer from the
 [release page](https://github.com/FriedrichHi/local-call-assistant/releases/latest).

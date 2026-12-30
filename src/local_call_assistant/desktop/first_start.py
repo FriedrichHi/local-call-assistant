@@ -14,6 +14,8 @@ is not touched, except for a settings file when there is none yet (desktop/prepa
 from __future__ import annotations
 
 import builtins
+import csv
+import errno
 import hashlib
 import importlib
 import json
@@ -34,7 +36,7 @@ from typing import Any
 
 from local_call_assistant import settings
 from local_call_assistant.config import Config, config_path, load_config
-from local_call_assistant.desktop import installed
+from local_call_assistant.desktop import gpu_parts, installed
 from local_call_assistant.desktop.prepare import NOT_HERE
 from local_call_assistant.storage.atomic import atomic_write_text
 
@@ -269,6 +271,7 @@ class FirstStart:
         self._find_card = find_card
         self._card: dict[str, Any] | None = None
         self._card_known = False
+        self._cannot_keep_gpu = False
         self._lock = threading.RLock()
         self._steps: list[Step] = []
         self._problem: Problem | None = None
@@ -279,6 +282,14 @@ class FirstStart:
         self._choice: Choice | None = None  # what was confirmed for the last run
         self._confirmed: Plan | None = None  # and what that yes allowed to download
         self._run_number = 0  # which run a window means when it says stop or again
+        # A crash between the two renames in _swap_in leaves the whole old set here.
+        old = self.parts.with_name(PARTS_FOLDER + OLD)
+        if not self.parts.exists() and old.is_dir():
+            try:
+                gpu_parts.ordinary(old, folder=True)
+                os.replace(old, self.parts)
+            except (OSError, ValueError):
+                logger.warning("the previous parts could not be put back")
         # Decided once, when the program starts: while this is set, nothing is loaded
         # from "parts" and no recording is sent to be transcribed.
         self.held = self.reason() is not None
@@ -346,7 +357,7 @@ class FirstStart:
             record = self.record()
             reason = self.reason(record)
             fresh = reason in (MISSING, OUTDATED)
-            gpu_here = self._gpu_here(record) and not fresh  # new parts bring them again
+            gpu_here = self.gpu_here(record, fresh)
             return {
                 "run": self._run_number,
                 "needed": reason is not None, "reason": reason,
@@ -378,9 +389,19 @@ class FirstStart:
                 "result": self._result,
             }
 
-    def _gpu_here(self, record: dict[str, Any]) -> bool:
+    def gpu_here(self, record: dict[str, Any], fresh: bool) -> bool:
         wanted = sha256_of(self._requirements[GPU])
-        return wanted is not None and record.get("gpu_requirements_sha256") == wanted
+        if wanted is None or record.get("gpu_requirements_sha256") != wanted:
+            return False
+        if not fresh:
+            return True
+        if self._cannot_keep_gpu:
+            return False
+        try:
+            gpu_parts.files(self.parts, self._requirements[GPU])
+        except (OSError, ValueError, csv.Error):
+            return False
+        return True
 
     @staticmethod
     def _plan(model: settings.Model, graphics_card: bool, fresh: bool, gpu_here: bool,
@@ -405,8 +426,8 @@ class FirstStart:
         here = settings.model_is_here(choice.model)
         if not here and choice.model not in settings.DOWNLOADABLE:
             raise SetupError(more_than_shown())
-        return self._plan(model, choice.graphics_card, fresh,
-                          self._gpu_here(record) and not fresh, here)
+        gpu_here = choice.graphics_card and self.gpu_here(record, fresh)
+        return self._plan(model, choice.graphics_card, fresh, gpu_here, here)
 
     # ----- starting and stopping ---------------------------------------------------------
     def begin(self, model: str, graphics_card: bool, megabytes: int | None = None) -> int:
@@ -518,30 +539,75 @@ class FirstStart:
         fresh = plan.parts
         target = self.parts.with_name(PARTS_FOLDER + PART) if fresh else self.parts
         if fresh:
-            self._say(PARTS, RUNNING, f"Downloading and installing, {PARTS_MEGABYTES} MB from "
-                      f"{PARTS_FROM}. This can take a few minutes.")
             shutil.rmtree(target, ignore_errors=True)  # what a run before left half done
-            self._install(PARTS, target)
-            record = {"version": RECORD_VERSION,
-                      "requirements_sha256": sha256_of(self._requirements[PARTS])}
-        self._say(PARTS, DONE, "Installed" if fresh else "Already on this computer")
-        if choice.graphics_card:
-            if plan.gpu:
-                self._say(GPU, RUNNING, f"Downloading and installing, {GPU_MEGABYTES} MB from "
-                          f"{PARTS_FROM}. This is the longest step.")
-                self._install(GPU, target)
-                record["gpu_requirements_sha256"] = sha256_of(self._requirements[GPU])
-                self._say(GPU, DONE, "Installed")
+            target.mkdir()  # never install over anything left behind, including a hard link
+            previous = record
+            record = {"version": RECORD_VERSION}
+            if choice.graphics_card and not plan.gpu:
+                self._keep_gpu(target, previous)
+                record["gpu_requirements_sha256"] = previous["gpu_requirements_sha256"]
             else:
-                self._say(GPU, DONE, "Already on this computer")
+                self._ordinary_parts(target)
+            record["requirements_sha256"] = sha256_of(self._requirements[PARTS])
+        else:
+            self._say(PARTS, DONE, "Already on this computer")
+        if plan.gpu:
+            self._say(GPU, RUNNING, f"Downloading and installing, {GPU_MEGABYTES} MB from "
+                      f"{PARTS_FROM}. This is the longest step.")
+            self._install(GPU, target)
+            record["gpu_requirements_sha256"] = sha256_of(self._requirements[GPU])
+            self._say(GPU, DONE, "Installed")
+        elif choice.graphics_card:
+            self._say(GPU, DONE, "Kept from before" if fresh else "Already on this computer")
         if fresh or plan.gpu:
             # New parts count as set up only after the last step (_finish). Parts that
             # worked before keep saying so: a later step that fails takes nothing away.
             atomic_write_text(target / RECORD_FILE, json.dumps(record, indent=2))
         if fresh:
             self._try_imports(target)
-            self._swap_in(target)
+            with self._lock:
+                self._check_stop()
+                self._swap_in(target)
         shutil.rmtree(self.folder / CACHE_FOLDER, ignore_errors=True)
+
+    def _ordinary_parts(self, target: Path) -> None:
+        self._say(PARTS, RUNNING, f"Downloading and installing, {PARTS_MEGABYTES} MB from "
+                  f"{PARTS_FROM}. This can take a few minutes.")
+        self._install(PARTS, target)
+        self._say(PARTS, DONE, "Installed")
+
+    def _check_stop(self) -> None:
+        if self._stopping:
+            raise _Stopped
+
+    def _copy_room(self, size: int) -> None:
+        needed = PARTS_DISK_MEGABYTES + (size + 2**20 - 1) // 2**20
+        free = _free_megabytes(self.folder)
+        if free is None or free < needed:
+            raise SetupError(problem_for(DISK, GPU, needed, report(DISK, GPU)))
+
+    def _keep_gpu(self, target: Path, record: dict[str, Any]) -> None:
+        self._say(GPU, RUNNING, "Checking the graphics card parts from before.")
+        # Keep the links out of uv's way so a clash cannot change the old files.
+        with tempfile.TemporaryDirectory(dir=target) as folder:
+            staging = Path(folder)
+            try:
+                if not self.gpu_here(record, fresh=False):
+                    raise ValueError
+                listed = gpu_parts.keep(self.parts, self._requirements[GPU], staging,
+                                        self._copy_room, self._check_stop)
+                self._check_stop()
+                if Path(RECORD_FILE) in listed:
+                    raise ValueError
+                self._say(GPU, WAITING, "Checked")
+                self._ordinary_parts(target)
+                self._say(GPU, RUNNING, "Keeping the checked files.")
+                gpu_parts.put_in_place(staging, target, listed)
+            except (OSError, ValueError, csv.Error) as error:
+                if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                    raise SetupError(problem_for(DISK, GPU)) from None
+                self._cannot_keep_gpu = True
+                raise SetupError(more_than_shown("The old parts are still in place.")) from None
 
     def _install(self, step: str, target: Path) -> None:
         code, lines = self._tool(
@@ -564,12 +630,13 @@ class FirstStart:
         """Put the new parts in the place of the old ones, which go only after that."""
         old = self.parts.with_name(PARTS_FOLDER + OLD)
         try:
-            shutil.rmtree(old, ignore_errors=True)
             if self.parts.exists():
+                shutil.rmtree(old, ignore_errors=True)
                 os.replace(self.parts, old)
             os.replace(target, self.parts)
         except OSError as error:
             if old.exists() and not self.parts.exists():
+                gpu_parts.ordinary(old, folder=True)
                 os.replace(old, self.parts)  # the old ones are whole; back they go
             raise SetupError(problem_for(
                 IN_USE, PARTS, detail=report(IN_USE, PARTS, error=type(error).__name__))) from None
