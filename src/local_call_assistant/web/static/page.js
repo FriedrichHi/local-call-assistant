@@ -576,7 +576,11 @@ function showList(data) {
       el("span", { class: "meta", text: `${when(job)} · ` }),
       stateLine(job)))));
   byId("empty").hidden = data.jobs.length > 0;
-  const notices = [`Final transcription is ${data.transcription_enabled ? "on" : "off"}. Live draft text is ${data.live_enabled ? "on" : "off"}.`];
+  // Not a mistake, so it is said quietly, with the way to the switch (controls.js).
+  byId("stored-only").hidden = data.transcription_enabled;
+  // Which switches are on is no mistake either: said in the same quiet way, not in the banner.
+  byId("switch-state").textContent = `Final transcription is ${data.transcription_enabled ? "on" : "off"}. Live draft text is ${data.live_enabled ? "on" : "off"}.`;
+  const notices = [];
   if (data.damaged.length) {
     notices.push(`${data.damaged.length} recording(s) have a damaged record. "lca status" names them.`);
   }

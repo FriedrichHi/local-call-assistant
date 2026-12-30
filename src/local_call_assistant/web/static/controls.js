@@ -74,6 +74,7 @@
   // ----- settings -------------------------------------------------------------------
 
   let known = null;
+  let asked = 0; // counts the questions for the settings file; a save makes older answers void
   const claudeNote = byId("set-summaries-note").textContent; // the text of the page itself
 
   function say(text, isError = false) {
@@ -87,6 +88,8 @@
     transcription: "set-transcription", model: "set-model", language: "set-language",
     device: "set-device", summaries: "set-summaries", inbox: "set-inbox",
   };
+  /** The only settings the first start chooses (desktop/first_start.py, chosen). */
+  const FROM_SETUP = ["transcription", "model"];
   /** What the user changed in the open form and has not saved. Only that is kept when
    *  the file changes meanwhile, and only that is sent: a choice nobody touched must
    *  never go back into the file as if it had been asked for. */
@@ -111,7 +114,11 @@
     // What is on this computer says nothing when another computer writes the transcripts.
     const where = (model) => (data.transcription_elsewhere ? ""
       : (model.here ? " (on this computer)" : " (" + size(model.megabytes) + " to download)"));
-    const models = data.models.map((model) => new Option(model.name + ": " + model.about + where(model), model.name));
+    // The model the setup chose is where this person starts, so the list names that one.
+    const chosen = data.from_setup || {};
+    const usual = (name) => ("model" in chosen ? (chosen.model === name ? " (from the setup)" : "")
+      : (data.defaults && data.defaults.model === name ? " (default)" : ""));
+    const models = data.models.map((model) => new Option(model.name + usual(model.name) + ": " + model.about + where(model), model.name));
     if (!data.models.some((model) => model.name === values.model)) {
       models.push(new Option(values.model + " (from the settings file)", values.model));
     }
@@ -123,6 +130,13 @@
     }
     language.value = values.language;
     byId("set-device").value = values.device;
+    // A list names its default itself, so nothing at its side has to.
+    for (const name of ["language", "device"]) {
+      for (const option of byId(fields[name]).options) {
+        option.dataset.label = option.dataset.label || option.text;
+        option.text = option.dataset.label + (data.defaults && option.value === data.defaults[name] ? " (default)" : "");
+      }
+    }
     byId("set-summaries").checked = values.summaries;
     notes(data);
     byId("set-inbox").value = values.inbox;
@@ -138,6 +152,84 @@
       if (!touched.has("set-icon-start")) byId("set-icon-start").checked = data.shortcuts.start_menu;
     }
     noteModel();
+    marks();
+    byId("set-parts").hidden = !data.setup;
+    const box = window.callAssistant && window.callAssistant.where; // setup.js draws it
+    byId("settings-where").replaceChildren(...(box && data.where ? [box(data.where, data.ends_with_window)] : []));
+  }
+
+  /** Where a setting starts for this person: what the setup chose on this computer, for
+   *  the two settings it chooses, and else the program's own default. Whatever sends
+   *  something out or lets somebody in always starts at the program's default. */
+  function startOf(name) {
+    const chosen = known.from_setup || {};
+    return FROM_SETUP.includes(name) && name in chosen
+      ? { value: chosen[name], setup: true } : { value: known.defaults[name], setup: false };
+  }
+
+  /** A value of a setting, in the words the form uses for it. */
+  function wordsFor(name, value) {
+    const field = byId(fields[name]);
+    if (field.type === "checkbox") return value ? "on" : "off";
+    if (field.tagName !== "SELECT") return value || "empty";
+    if (name === "model") return value;
+    const option = [...field.options].find((one) => one.value === value);
+    return option ? option.dataset.label || option.text : value;
+  }
+
+  /** Under each setting, quietly: that it was changed, where it started (startOf), and
+   *  the way back. A list marks its default itself. Taking a suggestion is not a warning. */
+  function marks() {
+    // For the button that leaves this window without saving (setup.js): is there
+    // anything that Save would send?
+    const icons = known && known.shortcuts && (byId("set-icon-desktop").checked !== known.shortcuts.desktop
+      || byId("set-icon-start").checked !== known.shortcuts.start_menu);
+    byId("settings").dataset.unsaved = Object.keys(chosenValues()).length || icons ? "1" : "";
+    if (!known || !known.defaults) return;
+    for (const name of Object.keys(fields)) {
+      const field = byId(fields[name]);
+      const start = startOf(name);
+      const same = valueOf(name) === start.value;
+      const line = byId("default-" + name);
+      const now = [same, field.disabled, start.setup, start.value].join("/");
+      if (line.dataset.now === now) continue; // read out, so only written when it turns over
+      line.dataset.now = now;
+      // The words are read out when they change; the first ones are just there.
+      let small = line.querySelector("small");
+      if (!small) {
+        small = document.createElement("small");
+        small.setAttribute("role", "status");
+        line.append(small);
+      }
+      for (const old of line.querySelectorAll("button")) old.remove();
+      if (same) {
+        small.textContent = start.setup ? "Chosen in the setup."
+          : (field.tagName === "SELECT" ? "" : "This is the default.");
+        continue;
+      }
+      const changed = document.createElement("b");
+      changed.textContent = "Changed.";
+      small.replaceChildren(changed, (start.setup ? " In the setup: " : " Default: ") + wordsFor(name, start.value) + ".");
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "mild";
+      back.textContent = start.setup ? "Use that again" : "Use the default";
+      back.setAttribute("aria-label", (start.setup ? "Use what the setup chose for: " : "Use the default for: ")
+        + byId("label-" + name).textContent);
+      back.addEventListener("click", () => { backToStart(name); });
+      if (!field.disabled) line.append(back);
+    }
+  }
+
+  function backToStart(name) {
+    const field = byId(fields[name]);
+    const value = startOf(name).value;
+    if (field.type === "checkbox") field.checked = value;
+    else field.value = value;
+    touched.add(name);
+    if (name === "model") noteModel();
+    marks();
+    field.focus(); // the button that was pressed is gone now
   }
 
   /** What the settings file says about where things go. It can change in an editor
@@ -145,7 +237,7 @@
   function notes(data) {
     byId("set-transcription-where").textContent = data.transcription_elsewhere
       ? "Transcripts are written on your other computer, as the settings file says under [homeserver]: the sound of a recording is sent there. It uses the model and the language chosen here, and its processor."
-      : "On this computer. The sound of a recording does not leave it.";
+      : "On this computer, unless you set up a second one.";
     byId("set-device").disabled = Boolean(data.transcription_elsewhere);
     byId("set-summaries").disabled = Boolean(data.other_summaries);
     byId("set-summaries-note").textContent = data.other_summaries
@@ -157,25 +249,32 @@
    *  changed here and has not saved stays as it is. */
   async function refreshNotes() {
     if (!known || !byId("settings").open) return;
+    asked += 1;
+    const mine = asked;
     const { status, answer } = await ask("/api/app/settings");
+    // An answer from before a save, or from before a newer question, shows an old file.
+    if (mine !== asked) return;
     if (status === 200 && byId("settings").open) fill(answer, true);
   }
 
   function noteModel() {
     const chosen = known && known.models.find((model) => model.name === byId("set-model").value);
     byId("set-model-note").textContent = chosen && !chosen.here && !known.transcription_elsewhere
-      ? "This model is not on this computer yet. It is downloaded from huggingface.co (" + size(chosen.megabytes)
-        + ") the first time a recording is transcribed."
+      ? "This model is not on this computer yet. The next transcript with it downloads " + size(chosen.megabytes)
+        + " from huggingface.co, without asking again."
       : "";
   }
 
   async function openSettings() {
     say("");
+    asked += 1;
+    const mine = asked;
     const { status, answer } = await ask("/api/app/settings");
+    if (mine !== asked) return; // asked again meanwhile: that answer shows the window
     if (status !== 200) { alert(answer.error || "The settings cannot be shown right now."); return; }
     if (document.body.matches(".package-on, .package-unknown")) return;
     fill(answer);
-    byId("settings").showModal();
+    if (!byId("settings").open) byId("settings").showModal();
   }
 
   /** What is sent: the choices the user changed, never one that is switched off. */
@@ -200,10 +299,17 @@
         touched.delete("set-icon-start");
         byId("set-icon-desktop").checked = known.shortcuts.desktop;
         byId("set-icon-start").checked = known.shortcuts.start_menu;
+        marks(); // the boxes show what is there again: nothing of them waits to be saved
       }
       return false;
     }
     known.shortcuts = answer.shortcuts;
+    // An answer that was asked for before this shows the icons as they were: it is dropped.
+    asked += 1;
+    // What was saved waits no longer; a box that was changed meanwhile still does.
+    if (byId("set-icon-desktop").checked === wanted.desktop) touched.delete("set-icon-desktop");
+    if (byId("set-icon-start").checked === wanted.start_menu) touched.delete("set-icon-start");
+    marks(); // now, because saving the settings can still fail
     return true;
   }
 
@@ -214,12 +320,20 @@
     try {
       if (!await saveIcons()) return;
       const before = (await ask("/api/app")).answer.started;
-      const { status, answer } = await ask("/api/app/settings", { values: chosenValues(), anyway });
+      const sent = chosenValues();
+      const { status, answer } = await ask("/api/app/settings", { values: sent, anyway });
       if (status === 409 && answer.reason === "working") {
         if (confirm(answer.error + "\n\nSave anyway?")) { button.disabled = false; await save(true); }
         return;
       }
       if (status !== 200) { say(answer.error || "That did not work.", true); return; }
+      // What was saved waits no longer. What was changed while the answer came still does.
+      // An answer that was asked for before the save shows the file as it was: it is dropped.
+      asked += 1;
+      for (const name of Object.keys(sent)) {
+        if (chosenValues()[name] === sent[name]) touched.delete(name);
+      }
+      marks();
       if (answer.restart === "now") {
         say("Saved. One moment, the program starts again with the new settings.");
         if (await backAgain(before)) {
@@ -232,6 +346,8 @@
         say("Saved. Stop the program and start it again to use the new settings.");
         return;
       }
+      // Something was changed while the answer came: the window stays, and says so.
+      if (byId("settings").dataset.unsaved === "1") { say("Saved. What you changed meanwhile is not saved yet."); return; }
       byId("settings").close();
     } finally {
       button.disabled = false;
@@ -263,24 +379,33 @@
     if (status !== 200) return; // another device, or a version of the program without this
     byId("app-settings").hidden = false;
     byId("app-quit").hidden = false;
+    byId("stored-only-settings").hidden = false; // the way to the switch, where there is one
     byId("app-notice").textContent = answer.notice;
     byId("app-notice").hidden = !answer.notice;
     byId("settings-closing").textContent = answer.ends_with_window
-      ? "Closing this window ends the program, once nothing is being recorded or written. Quit does the same at once."
+      ? "Closing the program's window ends the program once nothing is being recorded or written. Quit asks before it stops and saves a recording or interrupts other work."
       : "The program keeps running when this window is closed. Quit ends it.";
   }
 
   byId("app-quit").addEventListener("click", () => { quit(); });
   byId("app-settings").addEventListener("click", () => { openSettings(); });
+  byId("stored-only-settings").addEventListener("click", () => { openSettings(); });
   byId("settings-form").addEventListener("submit", (event) => { event.preventDefault(); save(); });
   byId("settings-cancel").addEventListener("click", () => byId("settings").close());
   byId("settings-open-file").addEventListener("click", () => { openFile(); });
   byId("set-model").addEventListener("change", noteModel);
   for (const [name, id] of Object.entries(fields)) {
-    for (const kind of ["input", "change"]) byId(id).addEventListener(kind, () => { touched.add(name); });
+    for (const kind of ["input", "change"]) byId(id).addEventListener(kind, () => { touched.add(name); marks(); });
+  }
+  for (const button of document.querySelectorAll("#settings button.info")) {
+    button.addEventListener("click", () => {
+      const more = byId(button.getAttribute("aria-controls"));
+      more.hidden = !more.hidden;
+      button.setAttribute("aria-expanded", String(!more.hidden));
+    });
   }
   for (const id of ["set-icon-desktop", "set-icon-start"]) {
-    byId(id).addEventListener("change", () => { touched.add(id); });
+    byId(id).addEventListener("change", () => { touched.add(id); marks(); });
   }
   window.addEventListener("focus", () => { refreshNotes(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshNotes(); });

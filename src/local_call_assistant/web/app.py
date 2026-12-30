@@ -13,6 +13,7 @@ from types import FrameType
 
 from local_call_assistant.capture import CaptureError, system_backend
 from local_call_assistant.config import Config
+from local_call_assistant.desktop import first_start, installed
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.auth import Gate, load_or_create_key
@@ -23,6 +24,7 @@ from local_call_assistant.web.worker import Worker
 
 PAGE_LOCK_NAME = "page.lock"
 ALREADY_RUNNING = 2
+BEING_MAINTAINED = 6
 # Windows reports a port that it keeps for something else as "access denied".
 PORT_TAKEN = frozenset({errno.EADDRINUSE, errno.EACCES, getattr(errno, "WSAEACCES", errno.EACCES)})
 # Starting again in place: how long the port of the round before may take to become
@@ -49,12 +51,20 @@ class Desktop:
 def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
           desktop: Desktop | None = None) -> int:
     """Run the page until it is interrupted. Only one per runtime folder."""
+    if installed.being_maintained():
+        # Whoever starts it: no page comes up while the installer replaces the program.
+        print("the program is being installed, updated or removed right now; start it "
+              "again when that is finished", file=sys.stderr)
+        return BEING_MAINTAINED
     lock = JobLock(pipeline.spool.locks / PAGE_LOCK_NAME)
     if not lock.acquire():
         print("the page is already running for this folder", file=sys.stderr)
         return ALREADY_RUNNING
     worker = Worker(config.runtime_root)
     service = Service(config, pipeline, worker)
+    # The installed program before its speech parts are there (desktop/first_start.py):
+    # the page asks first, and until then nothing is recorded or transcribed.
+    setup = first_start.FirstStart.here(config)
     # A service manager stops programs with SIGTERM. Treated like Ctrl+C, so that
     # the work in progress is ended too and not left running on its own.
     signal.signal(signal.SIGTERM, _interrupt)
@@ -65,9 +75,13 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
             open_url = webbrowser.open if desktop is None else desktop.open_url
             server.controls = controls = Controls(server, service, gate,
                                                   desktop=desktop is not None,
-                                                  notice=_port_notice(config, port))
+                                                  notice=_port_notice(config, port),
+                                                  setup=setup)
             service.prepare()
-            _add_recorder(service, lambda: _open_page(gate, port, open_url))
+            if setup is not None and setup.held:
+                service.no_recorder_reason = first_start.NOT_SET_UP
+            else:
+                _add_recorder(service, lambda: _open_page(gate, port, open_url))
             worker.start()
             _announce(config, port)
             if desktop is not None:
@@ -95,6 +109,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
     finally:
         if service.live_help is not None:
             service.live_help.dispose("The page closed.")
+        if setup is not None:
+            setup.stop()  # a download in progress ends with the program
         if service.recorder is not None:
             service.recorder.close()
         worker.close()

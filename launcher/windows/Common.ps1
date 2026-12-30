@@ -13,6 +13,7 @@ $script:QuitEnded = 0
 $script:QuitRecording = 3
 $script:QuitWorking = 4
 $script:QuitNoAnswer = 5
+$script:QuitEnding = 9
 # How long to wait for it to have ended, once it was asked to.
 $script:StopSeconds = 10
 # Icons that were wanted but exist already and belong to something else (Set-AppShortcuts).
@@ -549,6 +550,7 @@ function Stop-App([string]$For) {
     # is never cut off: then this says so and returns false, and nothing is changed.
     # True only once no Call Assistant from this folder is running any more.
     $p = Get-Paths
+    $ending = $false
     if (Test-Path -LiteralPath $p.Python) {
         $arguments = @('-m', $script:AppModule, '--quit')
         $folder = Get-HomeFolder
@@ -572,6 +574,8 @@ function Stop-App([string]$For) {
             Show-Note ("Call Assistant is running but does not answer.`n`nClose its window, wait a moment, then $For.") 'Warning'
             return $false
         }
+        # It said yes and needs longer: it closes by itself, so nobody is told to close it.
+        $ending = ($done.Code -eq $script:QuitEnding)
     }
     # Whatever the answer was (its settings file may be broken, its Python gone): only
     # the fact that it no longer runs counts.
@@ -580,6 +584,10 @@ function Stop-App([string]$For) {
         if (-not (Test-AppRunning)) { return $true }
         Start-Sleep -Milliseconds 500
     } while ((Get-Date) -lt $until)
+    if ($ending) {
+        Show-Note ("Call Assistant was asked to close and is still finishing something.`n`nWait a minute, then $For.") 'Warning'
+        return $false
+    }
     Show-Note ("Call Assistant is still running and could not be closed from here.`n`nClose it with Quit on its page, then $For.") 'Warning'
     return $false
 }
