@@ -5,6 +5,7 @@ import json
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ from local_call_assistant.call_programs import Choices, Rule
 from local_call_assistant.capture import session_watch
 from local_call_assistant.capture.session_watch import Sample
 from local_call_assistant.capture.side_process import _send
-from local_call_assistant.config import Config, load_config
+from local_call_assistant.config import Config, HomeserverConfig, ObsidianConfig, load_config
 from local_call_assistant.desktop import call_background, recording_notice
 from local_call_assistant.recording.call_end import CallEnd
 from local_call_assistant.recording.call_start import CallStart
@@ -191,6 +192,28 @@ def test_reconnect_close_manual_stop_and_tokens():
     start = CallStart(Choices("ask", "auto", {}))
     for at in range(80):
         assert not start.observe(sample(at), at < 20)
+
+
+@pytest.mark.parametrize("answer", list(recording_notice.YES))
+@pytest.mark.parametrize("remote", [False, True])
+def test_window_answer_allows_only_what_the_window_named(tmp_path, answer, remote):
+    config = Config(tmp_path, call_start="ask")
+    if remote:
+        config = replace(config, homeserver=HomeserverConfig(enabled=True, host="invented-host"),
+                         obsidian=ObsidianConfig(inbox=tmp_path / "notes"))
+    service = Service(config, SimpleNamespace(spool=None), None)
+    given = []
+    service.recorder = SimpleNamespace(
+        start=lambda consent, chosen, sequence, **more: given.append(consent) or "job")
+
+    service.start_recording(answer, "", False, {}, question=lambda: True)
+    service.start_recording(answer, "", False, {})
+    window, page = given
+
+    assert window.confirmed and window.state.value == answer
+    for stage in ("transcription", "note"):
+        assert window.needs_confirmation(config, stage) is remote
+        assert not page.needs_confirmation(config, stage)
 
 
 @pytest.mark.parametrize("answer", ["everyone-agreed", "only-me", "no", "ended", "busy", "dead", "running", "lost", "failed"])

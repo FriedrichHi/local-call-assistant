@@ -165,7 +165,7 @@ function liveHelpChoice(prefix) {
 
 // ----- the consent question, always without a ticked answer --------------------
 
-function consentQuestion(prefix, question, onAnswer, remove = defaultRemove) {
+function consentQuestion(prefix, question, onAnswer, remove = defaultRemove, withSummary = true) {
   const remark = el("input", {
     type: "text", id: `${prefix}-remark`, maxlength: 200, autocomplete: "off",
     placeholder: "for example: asked at the start, Anna and Ben",
@@ -173,7 +173,7 @@ function consentQuestion(prefix, question, onAnswer, remove = defaultRemove) {
   const choice = (value, text) => el("label", { class: "choice" },
     el("input", { type: "radio", name: `${prefix}-consent`, value, on: { change: onAnswer } }),
     el("span", { text }));
-  const summary = summaryChoice(remove);
+  const summary = withSummary ? summaryChoice(remove) : { node: null, answer: () => false };
   // Live help belongs to a call being recorded here, never to an uploaded file.
   const liveHelp = prefix === "record" ? liveHelpChoice(prefix) : { node: null, answer: () => "off", note: () => "" };
   const node = el("div", {},
@@ -1074,10 +1074,13 @@ function showDetail(job) {
 function confirmCard(job, act) {
   if (job.consent === "deleted") return null;
   const button = el("button", { class: "primary", type: "button", disabled: true, text: "Confirm" });
+  // Only the second computer or the notes folder is open: the summary and live help keep their answers.
+  const onlyDestinations = Boolean(job.confirmed) && job.held_destination !== "analysis";
   const question = consentQuestion("confirm", "Did everyone agree to this recording?",
-    () => { button.disabled = false; }, job.remove_names !== false);
+    () => { button.disabled = false; }, job.remove_names !== false, !onlyDestinations);
   button.addEventListener("click", act(() => api(`/api/jobs/${job.job_id}/consent`,
-    { state: question.answer(), remark: question.remark(), summary: question.summary(), summary_remove_names: question.remove })));
+    { state: question.answer(), remark: question.remark(), destinations: job.destinations, ...(onlyDestinations ? { destinations_only: true }
+      : { summary: question.summary(), summary_remove_names: question.remove }) })));
   return el("div", { class: "card" }, question.node,
     el("p", { class: "hint", text: "If settings changed, restart first. Check the destinations before confirming. The recording stays here while you decide." }), button);
 }

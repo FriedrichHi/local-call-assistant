@@ -71,6 +71,22 @@ class ConsentStore:
                 consent = replace(consent, call_remove_names=True, summary_remove_names=True)
             self._write(job_id, consent)
 
+    def confirm_destinations(self, job_id: str, answer: Consent) -> None:
+        """Allow the second computer and the notes folder for a confirmed recording.
+
+        The summary, live help and the choices about names keep their own answers.
+        """
+        if not answer.confirmed:
+            raise ConsentError(f"{answer.state} is not a confirmation")
+        with self.locked(job_id):
+            current = self.get(job_id)
+            if current is None or not current.confirmed:
+                raise ConsentError("consent is not confirmed")
+            self._write(job_id, replace(current, state=answer.state, at=answer.at,
+                                        remark=answer.remark or current.remark,
+                                        audio_destination=answer.audio_destination,
+                                        note_destination=answer.note_destination))
+
     def withdraw(self, job_id: str, remark: str = "") -> None:
         with self.locked(job_id):
             current = self.get(job_id)

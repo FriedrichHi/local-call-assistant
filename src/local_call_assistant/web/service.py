@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
-from local_call_assistant.config import Config, current_privacy
+from local_call_assistant.config import Config, current_privacy, destinations_id
 from local_call_assistant.consent import (Consent, ConsentState, LiveHelp, clean_remark,
                                           confirmed_now)
 from local_call_assistant.integrations.analysis import sent_path
@@ -129,6 +129,7 @@ class Service:
         result["summaries_by"] = self.config.summary_destination or None
         result["audio_destination"] = self.config.audio_destination
         result["writes_notes"] = bool(self.config.obsidian.inbox)
+        result["destinations"] = destinations_id(self.config.audio_destination, self.config.note_destination)
         provider = manifest.stage("analysis").outputs.get("provider")
         result["summary_provider"] = {"claude-cli": "Claude", "hermes": "Hermes"}.get(provider)
         default = current_privacy(self.config).remove_names
@@ -501,6 +502,10 @@ class Service:
         with self._cards_lock:
             override = self.live_help.name_override() if self.live_help else None
             consent = self._confirmation(state, remark, summary, summary_remove_names, override)
+            if question is not None:
+                # The small window names no second computer and no notes folder, so a yes
+                # there allows neither. That work is held until the page has asked.
+                consent = replace(consent, audio_destination="", note_destination="")
             choice = _live_help_choice(live_help)
             if choice is not LiveHelp.OFF:
                 web = web_remove_names is not False or current_privacy(self.config).web_remove_names
@@ -633,8 +638,17 @@ class Service:
             raise RequestError("there is not enough free disk space for this file", 507)
 
     def confirm(self, job_id: str, state: str, remark: str, summary: bool, *,
-                summary_remove_names: bool = True) -> None:
-        self.spool.confirm_consent(job_id, self._confirmation(state, remark, summary, summary_remove_names))
+                summary_remove_names: bool = True, shown: str = "") -> None:
+        answer = self._confirmation(state, remark, summary, summary_remove_names)
+        _require_shown(answer, shown)
+        self.spool.confirm_consent(job_id, answer)
+        self._process_if_allowed(job_id)
+
+    def confirm_destinations(self, job_id: str, state: str, remark: str, shown: str) -> None:
+        answer = self._confirmation(state, remark, False)
+        _require_shown(answer, shown)
+        self.spool.load(job_id)
+        self.spool.consent.confirm_destinations(job_id, answer)
         self._process_if_allowed(job_id)
 
     def set_summary(self, job_id: str, allowed: bool, *, summary_remove_names: bool = True) -> dict[str, Any]:
@@ -703,6 +717,18 @@ class Service:
 
 class _Withdrawn(Exception):
     """The call ended or live help changed before anything was sent."""
+
+
+def _require_shown(answer: Consent, shown: str) -> None:
+    """The settings can change while a page stays open. Its yes is for what it showed.
+
+    Checks the answer that is about to be saved. Only an answer without any destination
+    needs no name for them.
+    """
+    if not shown and answer.audio_destination == "local" and not answer.note_destination:
+        return
+    if shown != destinations_id(answer.audio_destination, answer.note_destination):
+        raise RequestError("Where this recording goes has changed. Reload this page and check it again.", 409)
 
 
 def _live_help_choice(value: str) -> LiveHelp:
