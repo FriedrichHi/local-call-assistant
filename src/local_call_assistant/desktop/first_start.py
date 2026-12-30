@@ -49,7 +49,7 @@ REQUIREMENTS, GPU_REQUIREMENTS = "requirements.txt", "requirements-gpu.txt"
 # Megabytes to download and on the disk, as launcher/windows/Parts.psd1 has them
 # (tests/test_first_start.py checks that they agree).
 PARTS_MEGABYTES, PARTS_DISK_MEGABYTES = 92, 330
-GPU_MEGABYTES, GPU_DISK_MEGABYTES = 629, 1100
+GPU_MEGABYTES, GPU_DISK_MEGABYTES = 553, 772
 PARTS_FROM, MODEL_FROM = "pypi.org", "huggingface.co/Systran"
 PARTS_LICENSE = "MIT, BSD and Apache-2.0; FFmpeg inside PyAV: LGPL and GPL"
 GPU_LICENSE = "NVIDIA, not open source"
@@ -389,12 +389,14 @@ class FirstStart:
                 "result": self._result,
             }
 
-    def gpu_here(self, record: dict[str, Any], fresh: bool) -> bool:
+    def gpu_here(self, record: dict[str, Any], fresh: bool, *, offered: str | None = None) -> bool:
         wanted = sha256_of(self._requirements[GPU])
-        if wanted is None or record.get("gpu_requirements_sha256") != wanted:
+        previous = record.get("gpu_requirements_sha256")
+        if not previous or not wanted or (offered and offered != wanted):
             return False
         if not fresh:
-            return True
+            return previous == wanted
+        # Older lists also included nvrtc. Check just the pins we need now.
         if self._cannot_keep_gpu:
             return False
         try:
@@ -541,11 +543,9 @@ class FirstStart:
         if fresh:
             shutil.rmtree(target, ignore_errors=True)  # what a run before left half done
             target.mkdir()  # never install over anything left behind, including a hard link
-            previous = record
             record = {"version": RECORD_VERSION}
             if choice.graphics_card and not plan.gpu:
-                self._keep_gpu(target, previous)
-                record["gpu_requirements_sha256"] = previous["gpu_requirements_sha256"]
+                self._keep_gpu(target)
             else:
                 self._ordinary_parts(target)
             record["requirements_sha256"] = sha256_of(self._requirements[PARTS])
@@ -555,11 +555,12 @@ class FirstStart:
             self._say(GPU, RUNNING, f"Downloading and installing, {GPU_MEGABYTES} MB from "
                       f"{PARTS_FROM}. This is the longest step.")
             self._install(GPU, target)
-            record["gpu_requirements_sha256"] = sha256_of(self._requirements[GPU])
             self._say(GPU, DONE, "Installed")
         elif choice.graphics_card:
             self._say(GPU, DONE, "Kept from before" if fresh else "Already on this computer")
         if fresh or plan.gpu:
+            if choice.graphics_card:
+                record["gpu_requirements_sha256"] = sha256_of(self._requirements[GPU])
             # New parts count as set up only after the last step (_finish). Parts that
             # worked before keep saying so: a later step that fails takes nothing away.
             atomic_write_text(target / RECORD_FILE, json.dumps(record, indent=2))
@@ -586,14 +587,12 @@ class FirstStart:
         if free is None or free < needed:
             raise SetupError(problem_for(DISK, GPU, needed, report(DISK, GPU)))
 
-    def _keep_gpu(self, target: Path, record: dict[str, Any]) -> None:
+    def _keep_gpu(self, target: Path) -> None:
         self._say(GPU, RUNNING, "Checking the graphics card parts from before.")
         # Keep the links out of uv's way so a clash cannot change the old files.
         with tempfile.TemporaryDirectory(dir=target) as folder:
             staging = Path(folder)
             try:
-                if not self.gpu_here(record, fresh=False):
-                    raise ValueError
                 listed = gpu_parts.keep(self.parts, self._requirements[GPU], staging,
                                         self._copy_room, self._check_stop)
                 self._check_stop()
@@ -612,7 +611,8 @@ class FirstStart:
     def _install(self, step: str, target: Path) -> None:
         code, lines = self._tool(
             [*self._uv, "pip", "install", "--python", self._python[0], "--target", str(target),
-             "--require-hashes", "--only-binary", ":all:", "-r", str(self._requirements[step])],
+             "--require-hashes", "--only-binary", ":all:", *(["--no-deps"] if step == GPU else []),
+             "-r", str(self._requirements[step])],
             {"UV_CACHE_DIR": str(self.folder / CACHE_FOLDER), "UV_NO_PROGRESS": "1",
              "UV_NO_CONFIG": "1", "UV_PYTHON_DOWNLOADS": "never"})
         if code != 0:

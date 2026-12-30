@@ -12,6 +12,8 @@ import stat
 from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 
+from local_call_assistant.transcription import CUBLAS_DLL, CUBLAS_DISTRIBUTION
+
 
 def ordinary(path: Path, *, folder: bool = False) -> int:
     info = path.lstat()
@@ -72,6 +74,11 @@ def files(parts: Path, requirements: Path) -> dict[Path, tuple[int, str]]:
                 raise ValueError
         if record not in found:
             raise ValueError
+        # A truncated RECORD must not silently leave out either library.
+        if pin[1] == CUBLAS_DISTRIBUTION:
+            dll = Path(CUBLAS_DLL)
+            if dll not in found or dll.with_name("cublasLt64_12.dll") not in found:
+                raise ValueError
     if not found:
         raise ValueError
     return found

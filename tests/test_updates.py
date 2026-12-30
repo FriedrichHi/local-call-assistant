@@ -29,7 +29,7 @@ OFFER = dict(format=1, program=m.APP_ID, version="9.9.9", windows_version="9.9.9
              commit="a" * 40, file=m.filename("9.9.9"), size=len(BODY),
              sha256=hashlib.sha256(BODY).hexdigest(), changes=["<em>Launch</em>"],
              requirements_sha256="b" * 64, gpu_requirements_sha256="c" * 64,
-             parts_megabytes=92, gpu_megabytes=629)
+             parts_megabytes=92, gpu_megabytes=553)
 
 
 def test_known_answers_and_missing_library(monkeypatch):
@@ -266,11 +266,11 @@ def test_parts_and_acknowledgement(manager):
     a = manager
     assert u.parts_size(OFFER, OFFER) == 0
     assert u.parts_size(dict(requirements_sha256="old"), OFFER) == 92
-    assert u.parts_size(OFFER | dict(gpu_requirements_sha256="old"), OFFER) == 721
+    assert u.parts_size(OFFER | dict(gpu_requirements_sha256="old"), OFFER) == 645
     a.controls.setup = Mock(held=False)
     a.controls.setup.record.return_value = OFFER | dict(requirements_sha256="old")
     a.controls.setup.gpu_here.return_value = False
-    assert u.parts_size(a.controls.setup.record(), OFFER, a.controls.setup) == 721
+    assert u.parts_size(a.controls.setup.record(), OFFER, a.controls.setup) == 645
     a.controls.setup.gpu_here.return_value = True
     ticket = ready(a)
     assert a.parts == 92

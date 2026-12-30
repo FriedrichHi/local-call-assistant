@@ -1,8 +1,9 @@
 """The page in a window of its own.
 
 Edge (or Chrome) can show one page without tabs and address bar. It gets a browser
-profile of its own in the runtime folder, so no browser extension reads the page and
-nothing else in the browser is touched. Without either browser the page opens as a tab
+profile of its own in the runtime folder. That is not a wall: where Windows is signed in
+with a Microsoft account, Edge signs this profile in too, and brings the user's extensions
+and history sync with it. Without either browser the page opens as a tab
 in the default browser.
 
 That profile is also how the window is found again: the browser that runs with it keeps
