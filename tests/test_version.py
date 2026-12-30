@@ -14,7 +14,7 @@ def test_the_program_and_the_package_have_the_same_version() -> None:
 
 
 @pytest.mark.parametrize(("number", "words"), [
-    ("0.2.0b1", "0.2.0 beta 1"), ("0.2.0a12", "0.2.0 alpha 12"),
+    ("0.2.0b8", "0.2.0 beta 8"), ("0.2.0a12", "0.2.0 alpha 12"),
     ("0.2.0rc2", "0.2.0 release candidate 2"), ("0.2.0", "0.2.0"), ("odd", "odd"),
 ])
 def test_a_test_version_says_that_it_is_one(number: str, words: str) -> None:

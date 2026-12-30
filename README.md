@@ -76,7 +76,13 @@ No command line needed. Download the project (the green Code button on GitHub, t
 Download ZIP, and unpack it) and double-click `Call Assistant.cmd` in its folder. It asks
 before it downloads anything, sets itself up with its own Python, switches transcription
 on, and puts a Call Assistant icon on the desktop and in the Start menu. No administrator
-rights are needed. See [start with a click](docs/launcher.md), also for updating and
+rights are needed.
+
+For now its page opens in a Microsoft Edge window without tabs (or Chrome). If you sign in
+to Windows with a Microsoft account, Edge can sign in there too, and your browser extensions
+can then read the page. A window of the program's own is being prepared.
+
+See [start with a click](docs/launcher.md), also for updating and
 removing it.
 
 ### With commands

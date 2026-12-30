@@ -42,7 +42,7 @@ else:
     if mode == "bad":
         _send(out, b"A", b"x"*999)
     if mode == "audio":
-        _send(out, b"A", b"x"*7680)
+        _send(out, b"A", struct.pack("!d", time.perf_counter() - 3) + b"x"*7680)
     if mode in ("audio", "idle"):
         while True:
             _send(out, b"H", COUNT.pack(3))
@@ -81,7 +81,9 @@ def test_listing_format_heartbeat_and_stop(fake, mode):
     try:
         time.sleep(1)
         assert capture.overflows() == 3 and not capture.lost()
-        assert heard == ([("computer", 48000, 2, b"x"*7680)] if mode == "audio" else [])
+        assert [piece[:4] for piece in heard] == ([("computer", 48000, 2, b"x"*7680)] if mode == "audio" else [])
+        if heard:
+            assert heard[0][4] <= time.perf_counter() - 3
         cancel.set()
         capture.child.process.wait(2)
     finally:
@@ -114,6 +116,7 @@ class StandIn:
     def __init__(self, chosen, deliver, only):
         self.selected = {only: Device(chosen[only], "Mint", True)}
         self.formats = {only: (44100, 6)}
+        deliver(only, 44100, 6, b"x"*1200)
     def overflows(self):
         return 0
     def lost(self):
@@ -129,6 +132,9 @@ _serve()
             _, data = child._read(process.stdout, (b"F",))
             assert json.loads(data)[1:] == [44100, 6]
             child._read(process.stdout, (b"H",))
+            _, block = child._read(process.stdout, (b"A",))
+            assert 0 < child.STAMP.unpack_from(block)[0] <= time.perf_counter()
+            assert block[child.STAMP.size:] == b"x"*1200
             process.stdin.close()
             assert process.wait(2) == 0
             assert process.stderr.read() == b""

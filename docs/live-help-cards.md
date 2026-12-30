@@ -54,8 +54,10 @@ sending. A stricter choice stops an already prepared request. A looser choice
 needs another yes. Old or damaged choices mean take names out.
 
 The words to read aloud change with the choice. When Ask and Web differ, the page
-explains the Web choice separately. The call shows the current choice. **What was
-sent** on each card shows the choice used for that request.
+explains the Web choice separately. The call shows the current choice.
+The yes buttons show what a new yes would allow, with a warning if it would
+leave in names that are currently taken out. **What was sent** on each card
+shows the choice used for that request.
 
 ## The consent choice
 
@@ -151,6 +153,8 @@ say “no source”. Placeholders are put back only on this computer for display
 2. The words are shown and can be changed. A word the laptop counts as private, typed back by
    the user, is named, and only a second press sends it. With name removal off,
    a name alone needs no second press. The other checks still apply.
+   The card says when you sent private words. If the live-help answer
+   changes before either press, start again with **Web**.
 3. A separate call gets nothing but `Search words: ...`: no transcript, no passage. Its only tool
    is web search (`--tools WebSearch --allowedTools WebSearch`); page reading stays off.
 4. Up to three results: title, link, date if shown, one line. Plain text; a link opens only when
@@ -167,7 +171,8 @@ say “no source”. Placeholders are put back only on this computer for display
 - An answer that comes back after the recording stopped, or after the yes changed, is thrown
   away.
 - A page in a folder inside another (a client's folder inside your own notes) may be sent only
-  if every source it lies in allows it.
+  if every source it lies in allows it. Adding a source clears cards and
+  follow-ups if a page you could send before becomes search-only.
 - The private-word confirmation holds for exactly the words it was given for, once, for this
   recording and this yes.
 - Unreadable live-help settings stop the web search: without the client list it cannot tell

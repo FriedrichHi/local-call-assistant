@@ -7,7 +7,7 @@ from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, ClaudeConfig, HermesConfig, HomeserverConfig
 from local_call_assistant.consent import ConsentError, LiveHelp
 from local_call_assistant.integrations import homeserver
-from local_call_assistant.models import StageStatus
+from local_call_assistant.models import Attempt, StageStatus
 from local_call_assistant.web.service import Service
 
 
@@ -116,7 +116,7 @@ def _window_yes(spool, recorded, tmp_path):
 
 def test_confirming_destinations_keeps_the_summary_and_live_help(spool, recorded, tmp_path):
     service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
-    service.set_summary(job, True)
+    service.set_summary(job, True, shown=service.job(job)["destinations"])
     spool.consent.set_live_help(job, LiveHelp.ASKED, "by email", remove_names=False)
     summary = spool.root / "analysis" / f"{job}.json"
     summary.parent.mkdir(exist_ok=True)
@@ -195,3 +195,101 @@ def test_the_answer_that_is_saved_is_the_one_checked(spool, recorded, tmp_path, 
     else:
         service.confirm(job, "only-me", "", False, shown=shown)
     assert spool.consent.get(job).note_destination == folder
+
+
+@pytest.mark.parametrize("stage", ["transcription", "note"])
+def test_unmarked_record_holds_on_start_process_and_retry(spool, recorded, tmp_path, monkeypatch, capsys, stage):
+    import json
+    from argparse import Namespace
+    from local_call_assistant import cli
+
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    cfg = service.config
+    old = replace(service._confirmation("only-me", "", True), live_help=LiveHelp.ASKED,
+                  live_help_remove_names=False, web_remove_names=False)
+    data = old.to_dict()
+    data.pop("destinations_checked", None)
+    spool.consent.path(job).write_text(json.dumps(data))
+    assert spool.consent.get(job) == replace(old, audio_destination="", note_destination="")
+    if stage == "note":
+        recorded.stage("transcription").status = recorded.stage("analysis").status = StageStatus.DONE
+        recorded.stage("transcription").outputs["transcript_json"] = "transcript.json"
+    recorded.stage(stage).status = StageStatus.RUNNING
+    recorded.stage(stage).attempts.append(Attempt(started_at=old.at))
+    spool.save(recorded)
+    sent = []
+    pipeline = service.pipeline
+    pipeline.handlers = {name: lambda ctx: sent.append(ctx.stage) or {} for name in pipeline.handlers}
+    monkeypatch.setattr(cli, "build_pipeline", lambda config: pipeline)
+    monkeypatch.setattr(service.worker, "add", pipeline.process)
+    service.prepare()
+    assert service.job(job)["held_destination"] == stage
+    recovered = spool.load(job)
+    assert recovered.stage(stage).attempts[-1].outcome == "interrupted" and not sent
+    cli.cmd_retry(cfg, Namespace(job=job, stage=stage))
+    assert f"held for {stage}" in capsys.readouterr().out
+    spool.save(recovered)
+    service.retry(job, stage)
+    cli.cmd_process(cfg, Namespace(jobs=[job]))
+    assert f"held for {stage}" in capsys.readouterr().out
+    assert service.jobs()["jobs"][0]["held_destination"] == stage and not sent
+    service.confirm_destinations(job, "only-me", "", service.job(job)["destinations"])
+    assert sent == (["note"] if stage == "note" else ["transcription", "analysis", "note"])
+    assert spool.consent.get(job) == replace(old, at=spool.consent.get(job).at)
+
+
+@pytest.mark.parametrize("action", ["confirm", "destinations", "summary"])
+@pytest.mark.parametrize("changed", ["missing", "recipient", "time", "withdrawn", "race"])
+def test_approval_is_for_the_record_and_service_shown(spool, recorded, monkeypatch, action, changed):
+    from contextlib import contextmanager
+    from local_call_assistant.web.worker import Worker
+    from local_call_assistant.web.service import RequestError
+
+    cfg = Config(spool.root, claude=ClaudeConfig(enabled=True))
+    service, job = Service(cfg, build_pipeline(cfg), Worker(spool.root)), recorded.job_id
+    shown = "" if changed == "missing" else service.job(job)["destinations"]
+    if changed == "recipient":
+        service.config = replace(cfg, claude=replace(cfg.claude, command=("another",)))
+    elif changed == "time":
+        spool.confirm_consent(job, replace(spool.consent.get(job), at="2026-01-01T10:00:00+00:00"))
+    elif changed == "withdrawn":
+        spool.consent.withdraw(job)
+    elif changed == "race":
+        store = service.spool.consent
+        lock = store.locked
+
+        @contextmanager
+        def withdraw_first(key):
+            spool.consent.withdraw(key)
+            with lock(key):
+                yield
+
+        monkeypatch.setattr(store, "locked", withdraw_first)
+    before = spool.consent.get(job)
+    with pytest.raises(RequestError, match="check it again") as error:
+        if action == "confirm":
+            service.confirm(job, "only-me", "", True, shown=shown)
+        elif action == "destinations":
+            service.confirm_destinations(job, "only-me", "", shown)
+        else:
+            service.set_summary(job, True, shown=shown)
+    assert error.value.status == 409
+    if changed == "race":
+        assert not spool.consent.is_confirmed(job)
+    else:
+        assert spool.consent.get(job) == before
+
+
+def test_absent_record_cannot_replace_a_later_withdrawal(spool, recorded, tmp_path):
+    from local_call_assistant.web.service import RequestError
+
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    spool.consent.path(job).unlink()
+    shown = service.job(job)["destinations"]
+    service.confirm(job, "only-me", "", False, shown=shown)
+    spool.consent.withdraw(job)
+    with pytest.raises(RequestError, match="check it again"):
+        service.confirm(job, "only-me", "", False, shown=shown)
+    assert not spool.consent.is_confirmed(job)
+    service.confirm(job, "only-me", "", False, shown=service.job(job)["destinations"])
+    assert spool.consent.is_confirmed(job)

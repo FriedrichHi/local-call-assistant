@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 
 CHANNELS = 2
 TICK_SECONDS = 0.1
+# A Bluetooth driver can deliver a block up to 200 ms late even before our callback.
+RESUME_MARGIN_SECONDS = 0.2
 REOPEN_PAGE_SECONDS = 5.0
 ALONE_SECONDS = 30.0
 # The page answers every few seconds. One that has not for this long is frozen.
@@ -84,6 +86,7 @@ class _Running:
     trimmed: bool = False
     automatic: str = ""
     paused_at: float | None = None
+    resume_after: float = 0.0
     not_recorded: float = 0.0  # seconds of pause and sleep, left out of the file
     written: int = 0
     low_space: bool = False
@@ -217,11 +220,15 @@ class Recorder:
                 return
             now = self._clock()
             self._drop_waiting(running)
-            running.not_recorded += now - running.paused_at
+            boundary = self._recorded_time(running, running.paused_at)
+            running.resume_after = now + RESUME_MARGIN_SECONDS
+            running.not_recorded = running.resume_after - boundary
             if running.lost_since is not None:  # the minute goes on where the pause stopped it
                 running.lost_since += now - running.paused_at
             running.paused_at, running.last_tick = None, now
-            running.timeline = Timeline(self._recorded_time(running, now))
+            running.timeline = Timeline(boundary)
+            for side in Timeline.SIDES:
+                running.timeline.change(side, boundary)  # preserve even short gaps at the cut
             running.heard_at = dict.fromkeys(Timeline.SIDES, now)
             running.session.resume()
             self._reset_end(running, now)
@@ -308,13 +315,13 @@ class Recorder:
             now = self._clock()
             state = ("saving" if running.stop_reason is not None
                      else "paused" if running.paused_at is not None else "recording")
+            until = now if running.paused_at is None else running.paused_at
             return {
                 "notice": (running.end.notice.status(now) if running.end.notice and
                            running.stop_reason is None else None),
                 "low_space": running.low_space,
                 "state": state, "sequence": self._sequence, "job_id": running.job_id, "message": self._message,
-                "seconds": round((now if running.paused_at is None else running.paused_at) - running.started
-                                 - running.not_recorded, 1),
+                "seconds": round(self._recorded_time(running, until) - running.started, 1),
                 "level": {side: round(level, 4) for side, level in running.level.items()},
                 "silent": [side for side in Timeline.SIDES if side not in running.devices.lost
                            and state == "recording"
@@ -518,7 +525,7 @@ class Recorder:
 
     def _place(self, running: _Running, pieces: list[Piece]) -> None:
         loudest = dict.fromkeys(Timeline.SIDES, 0.0)
-        for side, rate, channels, data, arrived in pieces:
+        for side, rate, channels, data, stamp, arrived in pieces:
             if data is None:
                 running.timeline.change(side, self._recorded_time(running, arrived))
                 running.converters = {key: value for key, value in running.converters.items()
@@ -526,11 +533,18 @@ class Recorder:
                 running.heard_at[side] = arrived
                 running.level[side] = loudest[side] = 0.0
                 continue
+            if running.resume_after:
+                # A block ends no later than its callback. Cut before the resampler
+                # so its filter cannot carry paused samples into later sound.
+                keep = math.floor((stamp - running.resume_after) * rate)
+                if keep <= 0:
+                    continue
+                data = data[-keep * channels * 2:]
             key = (side, rate, channels)
             if key not in running.converters:
                 running.converters[key] = ToMono(rate, channels)
             samples = running.converters[key].convert(data)
-            running.timeline.add(side, samples, self._recorded_time(running, arrived))
+            running.timeline.add(side, samples, self._recorded_time(running, stamp))
             if len(samples):
                 loudest[side] = max(loudest[side], float(np.abs(samples.astype(np.int32)).max()) / 2**15)
                 if loudest[side] > SILENT_LEVEL:
@@ -562,7 +576,7 @@ class Recorder:
         data = running.timeline.finish(self._recorded_time(running, fell_asleep))
         self._keep(running, data)
         running.converters.clear()
-        running.not_recorded += woke_up - fell_asleep
+        running.not_recorded += woke_up - max(fell_asleep, running.resume_after)
         running.timeline = Timeline(self._recorded_time(running, woke_up))
         running.heard_at = dict.fromkeys(Timeline.SIDES, woke_up)
         self._place(running, pieces[at:])
@@ -654,7 +668,7 @@ class Recorder:
     @staticmethod
     def _recorded_time(running: _Running, moment: float) -> float:
         """The clock without pauses and sleep."""
-        return moment - running.not_recorded
+        return max(moment, running.resume_after) - running.not_recorded
 
 
 def _drop_live(running: _Running) -> None:

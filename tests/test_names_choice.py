@@ -132,10 +132,10 @@ def test_summary_contacts_no_finder_true_prompt_and_past_mode(tmp_path, monkeypa
 def test_later_confirmation_and_switch_use_displayed_choice(tmp_path, shown):
     s = _service(tmp_path)
     job = _upload(s, state="")
-    s.confirm(job, "only-me", "", True, summary_remove_names=shown)
+    s.confirm(job, "only-me", "", True, shown=s.job(job)["destinations"], summary_remove_names=shown)
     assert s.spool.consent.get(job).summary_remove_names is shown
     s.set_summary(job, False)
-    s.set_summary(job, True, summary_remove_names=not shown)
+    s.set_summary(job, True, shown=s.job(job)["destinations"], summary_remove_names=not shown)
     assert s.spool.consent.get(job).summary_remove_names is not shown
 
 
@@ -293,7 +293,7 @@ def test_summary_enabled_later_and_preview_keep_client_names(tmp_path, monkeypat
         assert main([*args, "summary", job, "--on"]) == 0
         assert "Names: sent as they are" in capsys.readouterr().out
     else:
-        s.set_summary(job, True, summary_remove_names=False)
+        s.set_summary(job, True, shown=s.job(job)["destinations"], summary_remove_names=False)
     assert not s.spool.consent.get(job).summary_remove_names
     assert main([*args, "preview", job]) == 0
     preview = capsys.readouterr()

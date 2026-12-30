@@ -339,8 +339,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_summary(self, job_id: str) -> None:
         body = self._body()
+        allowed = _flag(body, "allowed")
         self._json(self.server.service.set_summary(
-            job_id, _flag(body, "allowed"), summary_remove_names=body.get("summary_remove_names") is not False))
+            job_id, allowed, shown=_text(body, "destinations") if allowed else "",
+            summary_remove_names=body.get("summary_remove_names") is not False))
 
     def post_withdraw(self, job_id: str) -> None:
         self._json(self.server.service.withdraw(job_id, _text(self._body(), "remark")))
@@ -499,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
         self._live_help_on()
         body = self._body()
         self._json(self.server.service.live_help_web(_text(body, "job_id"), _text(body, "words"),
-                                                     _text(body, "confirm")))
+                                                     _text(body, "confirm"), _text(body, "revision")))
 
     def post_live_help_everything(self) -> None:
         self._live_help_on()

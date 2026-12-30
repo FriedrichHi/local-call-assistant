@@ -105,6 +105,7 @@ class Card:
     limited_from: float | None = None
     coverage: str = ""
     remove_names: bool = True
+    private_confirmed: bool = False
     history: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def shown(self) -> dict[str, Any]:
@@ -112,7 +113,7 @@ class Card:
                 "results": list(self.results), "seconds": round(self.seconds, 1),
                 "held": self.held, "words": self.words, "sent": self.sent,
                 "limited_from": self.limited_from, "coverage": self.coverage,
-                "remove_names": self.remove_names}
+                "remove_names": self.remove_names, "private_confirmed": self.private_confirmed}
 
 
 # ----- Ask -----------------------------------------------------------------------------
@@ -321,14 +322,15 @@ def private_in(words: str, names: NameFinder | None, private: PrivateWords) -> l
 
 
 def web_card(words: str, call: Call, clock: Callable[[], float] = time.monotonic, *,
-             remove_names: bool = True) -> Card:
+             remove_names: bool = True, private_confirmed: bool = False) -> Card:
     words = " ".join(words.split())
     if not words or len(words) > MAX_WEB_CHARS:
         raise CardError("give one to a dozen search words")
     started = clock()
     answer = call(f"Search words: {words}")
     return Card("web", results=tuple(parse_results(answer)), seconds=clock() - started,
-                words=words, sent=f"Search words: {words}", remove_names=remove_names)
+                words=words, sent=f"Search words: {words}", remove_names=remove_names,
+                private_confirmed=private_confirmed)
 
 
 def parse_results(answer: str) -> list[dict[str, str]]:

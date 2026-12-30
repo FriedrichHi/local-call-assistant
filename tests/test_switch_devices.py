@@ -420,3 +420,50 @@ def test_a_pause_stops_the_minute_but_does_not_give_a_new_one(call):
     until(lambda: call.rec._running.last_tick == call.now)
     call.now += 7
     until(lambda: call.saved)
+
+
+@pytest.mark.parametrize("change", [False, True])
+def test_continue_discards_crossing_and_delayed_sound_on_both_sides(call, change):
+    call.now += 0.1
+    call.initial.send(MIC, 1000)
+    call.rec.pause()
+    call.now += 1
+    mic = call.use("replacement") if change else call.initial
+    with call.rec._lock:
+        call.rec.resume()
+        resumed = call.now
+        for elapsed in (0.01, 0.18):
+            call.now = resumed + elapsed
+            mic.send(MIC, -30000)
+            call.initial.send(OUT, -30000)
+        # 100 ms of sound, the first half still inside the driver allowance.
+        call.now = resumed + 0.25
+        for side, stream in [(MIC, mic), (OUT, call.initial)]:
+            data = np.repeat([-30000, 2000], RATE // 20).astype("<i2")
+            stream.deliver(side, RATE, 1, data.tobytes())
+        call.now += 0.1
+        mic.send(MIC, 3000)
+        call.initial.send(OUT, 3000)
+    audio = call.finish()  # also checks byte-for-byte equality with live input
+    assert audio.min() >= 0
+    assert abs(len(audio) - RATE // 4) <= 1
+    assert np.all(audio[round(.12 * RATE)] == 2000)
+    assert np.all(audio[round(.22 * RATE)] == 3000)
+
+
+def test_late_helper_audio_after_a_second_pause(call):
+    call.rec.pause()
+    new = call.use("replacement")
+    call.rec.resume()
+    call.now += 0.05
+    call.rec.pause()
+    stamp = call.now
+    call.now += 1
+    call.rec.resume()
+    call.now += 0.4
+    new.deliver(MIC, RATE, 1, np.full(RATE // 10, -30000, "<i2").tobytes(), stamp)
+    new.send(MIC, 2000)
+    audio = call.finish()
+    assert len(audio) == RATE // 5
+    assert not audio[:RATE // 10].any()
+    assert np.all(audio[-100:, 0] == 2000)

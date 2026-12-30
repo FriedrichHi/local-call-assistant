@@ -37,7 +37,7 @@ from local_call_assistant.models import (
 )
 from local_call_assistant.storage.atomic import atomic_write_text, fsync_directory, read_shared_text
 from local_call_assistant.storage.cleanup import adopt_stray_audio, apply_marks, is_clean
-from local_call_assistant.storage.consent_store import LOCK_WAIT_SECONDS, ConsentStore
+from local_call_assistant.storage.consent_store import LOCK_WAIT_SECONDS, ConsentCheck, ConsentStore
 from local_call_assistant.storage.filelock import JobLock, acquire_within
 
 SAMPLE_WIDTH_BYTES = 2
@@ -155,15 +155,17 @@ class RecordingSpool:
             lock.release()
 
     # ----- consent -----------------------------------------------------
-    def confirm_consent(self, job_id: str, consent: Consent) -> None:
+    def confirm_consent(self, job_id: str, consent: Consent, *, check: ConsentCheck | None = None) -> None:
         """Record a fresh confirmation for a finished or imported recording."""
         self.load(job_id)
         previous = self.consent.get(job_id)
         if previous is None or previous.state is not ConsentState.WITHDRAWN:
-            self.consent.confirm(job_id, consent)
+            self.consent.confirm(job_id, consent, check=check)
             if not consent.summary:
                 self._clean_up(job_id)
             return
+        if check:
+            check(previous)  # refuse a stale page before starting cleanup
         # After a withdrawal: only once nothing works on the job any more and
         # its results are gone. Otherwise a worker that is still running could
         # see the new consent and keep a result from before the withdrawal.
@@ -176,7 +178,7 @@ class RecordingSpool:
             except OSError:
                 raise ConsentError(f"clean-up after the withdrawal of job {job_id} is not "
                                    "finished; close the file if it is open elsewhere") from None
-            self.consent.confirm(job_id, consent, replacing=previous)
+            self.consent.confirm(job_id, consent, replacing=previous, check=check)
         finally:
             lock.release()
 
@@ -191,13 +193,15 @@ class RecordingSpool:
         return self._clean_up(job_id)
 
     def set_summary(self, job_id: str, allowed: bool, destination: str = "", *,
-                    remove_names: bool = True, default: bool = True) -> bool:
+                    remove_names: bool = True, default: bool = True,
+                    check: ConsentCheck | None = None) -> bool:
         """Allow or forbid a summary of one recording.
 
         Returns whether nothing of a forbidden one is left and none is being written.
         """
         self._require_job(job_id)
-        self.consent.set_summary(job_id, allowed, destination, remove_names=remove_names, default=default)
+        self.consent.set_summary(job_id, allowed, destination, remove_names=remove_names,
+                                 default=default, check=check)
         if allowed:
             self._summary_again(job_id)
             return True
