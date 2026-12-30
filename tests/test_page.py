@@ -711,6 +711,33 @@ def test_starting_clears_cut_off_uploads_and_continues_waiting_work(
     assert added == []
 
 
+def test_jobs_reads_each_manifest_once_per_listing(spool, recorded, monkeypatch) -> None:
+    from local_call_assistant.storage import spool as storage
+
+    config = Config(runtime_root=spool.root)
+    service = Service(config, build_pipeline(config), Worker(spool.root))
+    bad, gone = spool.manifests / "bad.json", spool.manifests / "gone.json"
+    bad.write_text("{")
+    gone.touch()
+    reads = []
+    read = storage._read_manifest
+
+    def counted(path: Path) -> Manifest:
+        reads.append(path)
+        if path == gone:
+            path.unlink()
+        return read(path)
+
+    monkeypatch.setattr(storage, "_read_manifest", counted)
+    for _ in range(2):
+        expected = sorted(spool.manifests.glob("*.json"))
+        listing = service.jobs()
+        assert [j["job_id"] for j in listing["jobs"]] == [recorded.job_id]
+        assert listing["damaged"] == ["bad"]
+        assert sorted(reads) == expected
+        reads.clear()
+
+
 def test_the_list_can_be_read_while_jobs_are_saved(page: Page) -> None:
     spool = page.service.spool
     job_id = page.upload(consent="")["job_id"]

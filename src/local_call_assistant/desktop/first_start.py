@@ -29,13 +29,14 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from local_call_assistant import settings
-from local_call_assistant.config import Config, config_path, load_config
+from local_call_assistant.config import Config, _from_dict, config_path, load_config
 from local_call_assistant.desktop import gpu_parts, installed
 from local_call_assistant.desktop.prepare import NOT_HERE
 from local_call_assistant.storage.atomic import atomic_write_text
@@ -350,9 +351,23 @@ class FirstStart:
         thread = self._thread
         return thread is not None and thread.is_alive()
 
+    def _configured_model(self) -> str | None:
+        # An omitted model gets a default from load_config. Only an explicit choice counts.
+        try:
+            with config_path(self.root).open("rb") as stream:
+                data = tomllib.load(stream)
+            if "model" in data.get("transcription", {}):
+                return _from_dict(self.root, data).transcription.model
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError, RuntimeError):
+            pass  # startup reports invalid settings
+        return None
+
     def state(self) -> dict[str, Any]:
         card = self.card()
         models = settings.model_choices()
+        suggested = suggested_model(card)
+        available = [m.name for m, here in models if here]
+        configured = self._configured_model() if available else None
         with self._lock:  # one moment: the record is written under this lock too (_finish)
             record = self.record()
             reason = self.reason(record)
@@ -362,7 +377,8 @@ class FirstStart:
                 "run": self._run_number,
                 "needed": reason is not None, "reason": reason,
                 "held": self.held, "running": self.running(),
-                "card": card, "suggested": suggested_model(card),
+                "card": card, "suggested": suggested,
+                "initial_model": configured if configured in available else suggested,
                 "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
                             "here": here, "card_seconds": m.card_seconds,
                             "processor_seconds": m.processor_seconds} for m, here in models],

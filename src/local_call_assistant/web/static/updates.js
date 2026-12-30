@@ -94,7 +94,7 @@
         show(state);
       }
     }
-    if (mine === request && state?.installed) timer = setTimeout(refresh, state.phase ? 500 : 5000);
+    if (mine === request && state?.installed && state.enabled) timer = setTimeout(refresh, state.phase ? 500 : 5000);
   }
 
   field("check").addEventListener("click", () => refresh({ action: "check" }));

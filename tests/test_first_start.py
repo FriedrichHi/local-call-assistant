@@ -688,6 +688,26 @@ def test_the_sizes_are_the_ones_the_launcher_shows() -> None:
     assert first_start.suggested_model({"megabytes": 6000}) == "medium"
 
 
+def test_setup_preselects_only_a_complete_explicit_model(bench: Bench) -> None:
+    setup = bench.setup()
+    file = bench.root / "config.toml"
+    install_model("small", settings.KNOWN["small"].weight_bytes)
+    assert setup.state()["initial_model"] == "large-v3"
+    for text in ("[transcription]", '[transcription]\nmodel = "unknown"', "[broken",
+                 '[transcription]\nmodel = "tiny"', 'max_attempts = 0\n[transcription]\nmodel = "small"'):
+        file.write_text(text)
+        assert setup.state()["initial_model"] == "large-v3"
+    for name in ("tiny", "tiny.en"):
+        text = f'[transcription]\nmodel = "{name}"'
+        file.write_text(text)
+        folder = install_model(name)
+        state = setup.state()
+        assert state["initial_model"] == name and state["suggested"] == "large-v3"
+        assert file.read_text() == text
+        (folder / "tokenizer.json").unlink()
+        assert setup.state()["initial_model"] == "large-v3"
+
+
 def test_the_model_choice_only_names_times_that_were_measured(bench: Bench) -> None:
     state = bench.setup().state()
     assert state["measured"] == {"call_seconds": settings.MEASURED_CALL_SECONDS,

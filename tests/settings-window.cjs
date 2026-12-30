@@ -331,9 +331,9 @@ test("English only warns even with detection and the other computer has its own 
 
 test("setup keeps one radio group, separates installed models and counts no download for them", async () => {
   const script = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/setup.js"), "utf8");
-  for (const installed of [true, false]) {
+  for (const [installed, initial_model] of [[true, "tiny"], [true, "small"], [false, "small"]]) {
     const models = [{ ...tiny, here: installed }, { name: "small", about: "good", megabytes: 464, here: false }];
-    const state = { suggested: "small", models, where: {}, needed: true, parts: {}, model_from: "huggingface.co/Systran",
+    const state = { suggested: "small", initial_model, models, where: {}, needed: true, parts: {}, model_from: "huggingface.co/Systran",
       plans: { tiny: { no_card: { model: false, megabytes: 0 } } } };
     const made = (tag) => ({
       tag, attrs: {}, children: [], textContent: "", handlers: {},
@@ -359,7 +359,10 @@ test("setup keeps one radio group, separates installed models and counts no down
     assert.deepEqual(headings, installed ? ["On this computer", "To download"] : ["To download"]);
     const radios = all().filter((node) => node.attrs?.type === "radio");
     assert.deepEqual(radios.map((node) => node.attrs.name), ["setup-model", "setup-model"]);
-    assert.equal(radios[1].attrs.checked, "");
+    const selected = () => all().find((node) => node.attrs?.checked === "").attrs.value;
+    assert.equal(selected(), initial_model);
+    const labels = groups[0].children.filter((node) => node.tag === "label");
+    assert.ok(walk(labels[1]).some((node) => node.textContent === "Suggested for this computer"));
     const words = () => all().map((node) => node.textContent ?? node).join(" ");
     assert.match(words(), /Suggested for this computer/);
     assert.match(words(), /464 MB/);
@@ -367,7 +370,12 @@ test("setup keeps one radio group, separates installed models and counts no down
       assert.match(words(), /Installed, no download/);
       assert.match(words(), /not measured/);
       assert.doesNotMatch(words(), /75 MB/);
-      radios[0].handlers.change();
+      radios[1].handlers.change();
+      get("setup-now").handlers.click();
+      await new Promise((resolve) => setImmediate(resolve));
+      press("Go on");
+      assert.equal(selected(), "small");
+      all().find((node) => node.attrs?.value === "tiny").handlers.change();
       press("Go on to the summary");
       assert.match(words(), /Nothing has to be downloaded/);
       assert.doesNotMatch(words(), /75 MB/);
