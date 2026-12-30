@@ -131,9 +131,11 @@
   </div>
   <div id="live-help-choice" class="for-live-help live-help-choice">
     <span id="live-help-now" role="status"></span>
+    <span id="live-help-names"></span>
     <button type="button" id="help-change" class="link" aria-controls="help-choices" hidden>Change</button>
     <button type="button" data-choice="off" hidden>Off</button>
     <div id="help-choices">
+      <details class="ask" id="call-script"><summary>Read aloud for live help</summary><div id="call-words"></div></details>
       <button type="button" data-choice="asked">Everyone agreed just now</button>
       <button type="button" data-choice="already">I already have everyone's consent</button>
       <input id="live-help-note" type="text" maxlength="200" autocomplete="off"
@@ -149,6 +151,7 @@
     <button type="button" id="live-hide" class="quiet" aria-expanded="false" aria-controls="live">Live text: running</button>
   </div>
   <div id="web-panel" class="for-live-help">
+    <div id="web-problem" class="small" role="status"></div>
     <form id="web-form" hidden>
       <label class="remark small"><span>Words for Claude. Edit before sending. Claude chooses the actual search.</span>
         <input id="web-words" type="text" maxlength="200" autocomplete="off"></label>
@@ -184,13 +187,30 @@
     <blockquote lang="de">Ich würde das Gespräch gern für meine Notizen aufnehmen. <span id="audio-de"></span> Sind alle einverstanden?</blockquote>
     <div class="for-summaries">
       <p>Only tick the summary box if everyone agrees to this too.</p>
+      <div id="summary-strict">
       <blockquote lang="en">An AI service gets the text of our conversation to write me a summary. My computer takes out surnames and contact details first, but it can miss some.</blockquote>
       <blockquote lang="de">Ein KI-Dienst bekommt den Text unseres Gesprächs und schreibt mir eine Zusammenfassung. Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen.</blockquote>
+      </div>
+      <div id="summary-keep" hidden>
+      <blockquote lang="en">An AI service gets the text of our conversation to write me a summary. My computer takes out contact details first, but it can miss some. Names stay in.</blockquote>
+      <blockquote lang="de">Ein KI-Dienst bekommt den Text unseres Gesprächs und schreibt mir eine Zusammenfassung. Mein Computer nimmt vorher Kontaktdaten heraus, kann aber welche übersehen. Namen bleiben drin.</blockquote>
+      </div>
     </div>
     <div class="for-live-help">
       <p>Live help is its own question. Read this out, or skip it when you already have everyone's consent another way (by email, or said before):</p>
+      <p id="live-names" class="hint"></p>
+      <div id="live-web-words" hidden>
+        <p id="live-web-en" lang="en"></p>
+        <p id="live-web-de" lang="de"></p>
+      </div>
+      <div id="live-strict">
       <blockquote lang="en">While we talk, an AI assistant from Anthropic, a US company, can show me notes: from my own notes, and when I ask for it, from a web search. It only does that when I press a button. It gets the text of what we say, never the sound. My computer takes out surnames and contact details first, but it can miss some. Is that all right with everyone?</blockquote>
       <blockquote lang="de">Während wir sprechen, kann mir ein KI-Assistent von Anthropic, einer US-Firma, Hinweise anzeigen: aus meinen eigenen Notizen und, wenn ich danach frage, aus einer Websuche. Das tut er nur, wenn ich eine Taste drücke. Er bekommt den Text des Gesprächs, nie den Ton. Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen. Sind alle einverstanden?</blockquote>
+      </div>
+      <div id="live-keep" hidden>
+      <blockquote lang="en">While we talk, an AI assistant from Anthropic, a US company, can show me notes: from my own notes, and when I ask for it, from a web search. It only does that when I press a button. It gets the text of what we say, never the sound. My computer takes out contact details first, but it can miss some. Names stay in. Is that all right with everyone?</blockquote>
+      <blockquote lang="de">Während wir sprechen, kann mir ein KI-Assistent von Anthropic, einer US-Firma, Hinweise anzeigen: aus meinen eigenen Notizen und, wenn ich danach frage, aus einer Websuche. Das tut er nur, wenn ich eine Taste drücke. Er bekommt den Text des Gesprächs, nie den Ton. Mein Computer nimmt vorher Kontaktdaten heraus, kann aber welche übersehen. Namen bleiben drin. Sind alle einverstanden?</blockquote>
+      </div>
     </div>
     <p>Ask again when someone joins later. If anyone says no, do not record.</p>
   </details>
@@ -198,6 +218,7 @@
   <details class="card">
     <summary>What leaves your computer</summary>
     <p>Call content stays here by default. The list covers every feature, also those that are off on this computer. For summaries, the second computer and the notes folder, a missing or changed destination holds the transfer until you confirm again.</p>
+    <p>Names can stay in for Ask, summaries and Web. Contact details are filtered in both modes.</p>
     <p><strong>Claude summaries</strong> With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery.</p>
     <p><strong>Hermes summaries</strong> On the same occasions, the configured Hermes server receives filtered text, job ID, instructions, model and authorization. Its provider can receive the text.</p>
     <p><strong>Ask</strong> With live help agreed, Ask sends Claude your question and call text since the latest yes, with speaker labels where possible. Choose the last 90 seconds, the last 10 minutes or the whole call. If the text is too long, the newest part goes. With a question, Ask also sends matching parts or, if none match, samples from across the range. Up to five passages and titles can go too, including ticket names and IDs or results you ticked in Search everything. Client material needs permission in Settings. A follow-up includes up to two previous questions and answers. All of this goes through the filter first.</p>
@@ -219,7 +240,7 @@
   <div id="package-place"></div>
   <section id="package" class="card package" aria-labelledby="package-title" hidden>
     <h2 id="package-title">Package for the call</h2>
-    <p class="hint">Pages and tickets you can search during the call. Search runs here. Reading sources can contact Plane and cloud storage. When live help is on for the call, pressing Ask sends the best passages. Surnames and contact details are taken out first, but some can be missed.</p>
+    <p class="hint">Pages and tickets you can search during the call. Search runs here. Reading sources can contact Plane and cloud storage. When live help is on for the call, pressing Ask sends the best passages. Contact details and, by default, surnames are taken out first, but some can be missed.</p>
     <div id="package-body"></div>
     <form id="package-search" hidden>
       <div id="package-everything"></div>
@@ -390,10 +411,24 @@
       <label class="check"><input id="set-live" type="checkbox"> <span>Show live text while recording</span></label>
       <p class="default" id="default-live"></p>
     </section>
+    <section class="setting" data-setting="remove_names">
+      <div class="head"><h3 id="label-remove_names">Names</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-remove_names" aria-label="More about names">i</button></div>
+      <label class="check"><input id="set-remove_names" type="checkbox" checked> <span>Take names out before text is sent</span></label>
+      <p class="soft">The default for Ask and summaries. Contact details are always filtered.</p>
+      <div class="more" id="more-remove_names" hidden><p>First names can stay. A client’s own choice in Clients and sources overrides this default for both Ask and summaries.</p></div>
+      <p class="default" id="default-remove_names"></p>
+    </section>
+    <section class="setting" data-setting="web_remove_names">
+      <div class="head"><h3 id="label-web_remove_names">Web</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-web_remove_names" aria-label="More about names in Web">i</button></div>
+      <label class="check"><input id="set-web_remove_names" type="checkbox" checked> <span>Take names out of Web searches</span></label>
+      <p class="soft">For every client. Search words go to Claude and can reach a search engine.</p>
+      <div class="more" id="more-web_remove_names" hidden><p>You see and confirm the words first. Private words still need a second press.</p></div>
+      <p class="default" id="default-web_remove_names"></p>
+    </section>
     <section class="setting" data-setting="summaries">
       <div class="head"><h3 id="label-summaries">Summaries</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-summaries" aria-label="More about summaries">i</button></div>
       <p class="soft">Lets Claude, an AI service from Anthropic, write a short summary of a transcript.</p>
-      <p class="risk"><b>Good to know:</b> <span id="set-summaries-note">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer, which also sends usage data about itself. Surnames and contact details are taken out first, as far as the filter finds them. Everyone in the call has to be told, and you must opt in for each recording.</span></p>
+      <p class="risk"><b>Good to know:</b> <span id="set-summaries-note">Off until you switch it on. It sends the text of a recording, never the sound, to Anthropic through the Claude program on this computer, which also sends usage data about itself. Contact details and, by default, surnames are taken out first, as far as the filter finds them. Everyone in the call has to be told, and you must opt in for each recording.</span></p>
       <div class="more" id="more-summaries" hidden><p>Each recording has its own tick box. It starts empty, so you choose for each call.</p><p>What the filter takes out, and what it misses, is described in docs/summaries.md of the project.</p></div>
       <label class="check"><input id="set-summaries" type="checkbox"> <span>Let Claude write a summary of a recording</span></label>
       <p class="default" id="default-summaries"></p>
@@ -403,12 +438,12 @@
       <p class="soft">Searches your own pages and tickets during a call. Claude can write a short answer or search the web when you press a button.</p>
       <div class="risk">
         <p><b>Good to know:</b> Every call starts with live help off, until you answer that everyone agreed. Without that yes, live help sends nothing that is said.</p>
-        <p>With it, Ask sends Claude your question and call text since your latest yes, with speaker labels where possible. Choose the last 90 seconds, the last 10 minutes or the whole call. If the text is too long, Ask sends the newest part. With a question it adds matching parts or samples. A follow-up includes up to two earlier questions and answers. Up to five passages can go too, with titles and ticket numbers, including results you tick in Search everything. A client's pages need permission in your list. Surnames and contact details are taken out first, as far as the filter finds them. Everything else stays in, also what somebody says about health or money.</p>
+        <p>With it, Ask sends Claude your question and call text since your latest yes, with speaker labels where possible. Choose the last 90 seconds, the last 10 minutes or the whole call. If the text is too long, Ask sends the newest part. With a question it adds matching parts or samples. A follow-up includes up to two earlier questions and answers. Up to five passages can go too, with titles and ticket numbers, including results you tick in Search everything. A client's pages need permission in your list. Contact details and, by default, surnames are taken out first, as far as the filter finds them. Everything else stays in, also what somebody says about health or money.</p>
         <p>"Web" sends Claude the search words you confirm. Words that look private are only sent after you confirm them a second time. Claude decides what exactly it asks the search engine.</p>
         <p>Even before you agree, preparing a call and "Search everything" can fetch files from your cloud storage. If you set up Plane, they can send it your API key and workspace, project, and ticket IDs to get tickets and comments. These requests include nothing said on the call.</p>
-        <p>"Ask" and "Web" need the name model before the call. Neither downloads it. A summary after a call can download it. The Claude program can send usage data about itself.</p>
+        <p>Ask and Web need the name model only when taking names out. Neither downloads it. A summary after a call can download it. The Claude program can send usage data about itself.</p>
       </div>
-      <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>Choose Clients and sources to make or change your list on this computer. "Ask" and "Web" also need the parts that find names, and the Claude program, signed in. Open “What was sent” on a card to see the filtered text. Cards stay in memory until you turn live help off or the call ends. All of this is described in docs/live-help-cards.md.</p></div>
+      <div class="more" id="more-live_help" hidden><p>Before a call you pick who it is with and which pages to bring. In your pages and tickets, passwords, health, finances and other clients are held back as far as the checks find them. These checks do not cover what is said in the call.</p><p>Choose Clients and sources to make or change your list on this computer. Ask and Web need the Claude program, signed in. Open “What was sent” on a card to see the filtered text. Cards stay in memory until you turn live help off or the call ends. All of this is described in docs/live-help-cards.md.</p></div>
       <label class="check"><input id="set-live_help" type="checkbox"> <span>Offer live help for my calls</span></label>
       <p id="set-live_help-note" class="soft" role="status"></p>
       <p class="default" id="default-live_help"></p>

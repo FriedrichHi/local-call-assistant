@@ -95,6 +95,7 @@ DEFAULTS = {"call_start": Config.call_start, "call_end": Config.call_end,
             "transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
             "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
             "live": LiveConfig().enabled, "summaries": ClaudeConfig().enabled,
+            "remove_names": True, "web_remove_names": True,
             "live_help": LiveHelpConfig().enabled, "inbox": ""}
 # The settings that are a plain yes or no, and the section of the file each one switches.
 SWITCHES = {"transcription": "transcription", "live": "live", "summaries": "claude",
@@ -126,6 +127,8 @@ def describe(config: Config) -> dict[str, Any]:
             "language": transcription.language or "", "device": str(transcription.device),
             "live": config.live.enabled, "summaries": config.claude.enabled,
             "live_help": config.live_help.enabled,
+            "remove_names": config.privacy.remove_names,
+            "web_remove_names": config.privacy.web_remove_names,
             "inbox": str(config.obsidian.inbox) if config.obsidian.inbox else "",
         },
         "models": [{"name": m.name, "megabytes": m.megabytes, "about": m.about,
@@ -237,6 +240,8 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     for name, value in body.items():
         if name not in now:
             raise SettingsError("the page cannot change this setting")
+        if name in ("remove_names", "web_remove_names") and type(value) is not bool:
+            raise SettingsError("say yes or no")
         if value != now[name]:
             change = _change(name, value)
             if name == "model" and not current.homeserver.enabled:
@@ -248,6 +253,8 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
 
 
 def _change(name: str, value: Any) -> Change:
+    if name in ("remove_names", "web_remove_names"):
+        return Change("privacy", name, value)
     if name in SWITCHES:
         if not isinstance(value, bool):
             raise SettingsError("say yes or no")

@@ -114,6 +114,7 @@ def _mistake(error: rule.RuleError) -> str:
         ("'never'", "needs a list of subfolders to skip."),
         ("'never_trackers'", "needs a list of Plane projects to skip."),
         ("source 'kind'", "needs a kind for each source. Use folder or tracker."),
+        ("client 'remove_names'", "needs true or false for remove_names."),
         ("client 'send'", "needs true or false for send."),
         ("every client", "needs a name of at least three letters for each client."),
         ("'mine'", "uses the reserved client ID mine."),
@@ -124,7 +125,7 @@ def _mistake(error: rule.RuleError) -> str:
     return "has an invalid entry. Check the lists, IDs and source fields."
 
 
-def _sources(config: Config) -> tuple[list[str], bool]:
+def _sources(config: Config, needs: list[str] | None = None) -> tuple[list[str], bool]:
     path = config.live_help.rule_file or config.runtime_root / LIVE_HELP_RULE_FILE
     try:
         if not _local(path):
@@ -137,6 +138,9 @@ def _sources(config: Config) -> tuple[list[str], bool]:
         return ["live-help.toml " + _mistake(error)], False
     except (OSError, ValueError, RuntimeError, reader.Unsafe):
         return ["Could not check live-help.toml. Check the file and notes folder."], False
+    if needs is not None:
+        needs.extend(f"client {i}" for i, client in enumerate(parsed.clients, 1)
+                     if client.remove_names is True)
     lines = ["live-help.toml is valid."]
     ready = True
     allowed = 0
@@ -159,6 +163,14 @@ def _program(config: Config) -> claude_cli.Program:
     return claude_cli.discover(config.claude.command[0])[0]
 
 
+def _requirements(config: Config) -> tuple[list[str], list[str], bool]:
+    needs = ["the default"] if config.privacy.remove_names else []
+    lines, ready = _sources(config, needs)
+    if config.privacy.web_remove_names:
+        needs.append("Web")
+    return needs, lines, ready
+
+
 def needs_attention(config: Config) -> bool:
     if not config.live_help.enabled:
         return False
@@ -166,8 +178,9 @@ def needs_attention(config: Config) -> bool:
         _program(config)
     except claude_cli.ClaudeError:
         return True
+    needs, _, ready = _requirements(config)
     return (not config.live.enabled or not settings.model_is_here(config.live.model)
-            or not names.model_is_here() or not _sources(config)[1])
+            or not ready or (bool(needs) and not names.model_is_here()))
 
 
 def local(config: Config, saved: Config | None = None) -> dict[str, Any]:
@@ -181,18 +194,23 @@ def local(config: Config, saved: Config | None = None) -> dict[str, Any]:
     except claude_cli.ClaudeError as error:
         lines.append(str(error))
         found = False
-    try:
-        names.LocalNameFinder(local_only=True)
-        lines.append("The name model is here and passed its self test.")
-    except names.MissingModel:
-        lines.append(MISSING)
-        found = False
-    except Exception:
-        lines.append(FAILED)
-        found = False
+    needs, sources, _ = _requirements(saved or config)
+    if needs:
+        reason = " Needed for " + ", ".join(needs) + "."
+        try:
+            names.LocalNameFinder(local_only=True)
+            lines.append("The name model is here and passed its self test." + reason)
+        except names.MissingModel:
+            lines.append(MISSING + reason)
+            found = found and not config.privacy.remove_names
+        except Exception:
+            lines.append(FAILED + reason)
+            found = found and not config.privacy.remove_names
+    else:
+        lines.append("These settings don’t need the name model.")
     if saved and saved.live_help.rule_file != config.live_help.rule_file:
         lines.append("Checking the saved list. Restart to use it for calls.")
-    lines.extend(_sources(saved or config)[0])
+    lines.extend(sources)
     return {"lines": lines, "can_try": found}
 
 
@@ -200,9 +218,9 @@ def trial(config: Config) -> str:
     try:
         from local_call_assistant.live_help.transcript import Line
 
-        finder = names.LocalNameFinder(local_only=True)
+        finder = names.LocalNameFinder(local_only=True) if config.privacy.remove_names else None
         message, _ = cards.card_message([Line("computer", 0, 3, SENTENCE)], [], finder)
-        if "okonkwo" in message.casefold():
+        if finder is not None and "okonkwo" in message.casefold():
             return FAILED
     except names.MissingModel:
         return MISSING

@@ -30,6 +30,21 @@ If a service writes summaries for you (see [summaries](summaries.md)), say that 
 > Ein KI-Dienst bekommt den Text unseres Gesprächs und schreibt mir eine Zusammenfassung.
 > Mein Computer nimmt vorher Nachnamen und Kontaktdaten heraus, kann aber welche übersehen.
 
+When names stay in, the page replaces the sentence about surnames with these words.
+
+> My computer takes out contact details first, but it can miss some. Names stay in.
+
+> Mein Computer nimmt vorher Kontaktdaten heraus, kann aber welche übersehen. Namen bleiben drin.
+
+The same change applies to the [live-help question](live-help-cards.md#the-consent-choice).
+The client’s own choice overrides the default for Ask and summaries. Web has
+its own setting for all clients. Both switches start on. Each yes records the
+choice shown, separately for live help and summaries. The recording keeps the
+call’s choice and whether it followed the default, without storing a client ID.
+A stricter default affects a later summary only if the call followed the default.
+Taking names out cannot be switched off without a new yes.
+Old or unreadable choices mean take names out.
+
 If someone says no, do not record.
 
 ## What the program enforces
@@ -97,6 +112,8 @@ Neither can undo everything:
 
 By default your call stays local. Downloads and updates can still contact other computers.
 
+Names can stay in for Ask, summaries and Web. Contact details are filtered in both modes.
+
 | Destination or feature | What can leave and when |
 |---|---|
 | Claude summaries | With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery. |
@@ -122,7 +139,7 @@ A model request reveals your internet address. It carries no call content.
 
 **Usage data of the programs it uses**
 
-- **ONNX Runtime** by Microsoft finds speech in a recording, and names before a summary. By default
+- **ONNX Runtime** by Microsoft finds speech in a recording, and names when name removal is on. By default
   it sends usage data to Microsoft, with a number derived from a random one that it keeps on this
   computer ([Microsoft's description](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md)).
   This program switches that off with `ORT_DISABLE_TELEMETRY=1`, unless you have set that variable

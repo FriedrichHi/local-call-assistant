@@ -316,16 +316,20 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile, length, name=self._text_header("X-File-Name"),
             state=self._text_header("X-Consent"), remark=self._text_header("X-Remark"),
             summary=self._only("X-Summary") == "yes",
+            summary_remove_names=self._only("X-Remove-Names") != "no",
             modified_ms=float(modified) if modified.isdecimal() else None))
 
     def post_consent(self, job_id: str) -> None:
         body = self._body()
         self.server.service.confirm(job_id, _text(body, "state"), _text(body, "remark"),
-                                    _flag(body, "summary"))
+                                    _flag(body, "summary"),
+                                    summary_remove_names=body.get("summary_remove_names") is not False)
         self._json({})
 
     def post_summary(self, job_id: str) -> None:
-        self._json(self.server.service.set_summary(job_id, _flag(self._body(), "allowed")))
+        body = self._body()
+        self._json(self.server.service.set_summary(
+            job_id, _flag(body, "allowed"), summary_remove_names=body.get("summary_remove_names") is not False))
 
     def post_withdraw(self, job_id: str) -> None:
         self._json(self.server.service.withdraw(job_id, _text(self._body(), "remark")))
@@ -388,12 +392,14 @@ class Handler(BaseHTTPRequestHandler):
         chosen = {side: _text(body, side) for side in ("microphone", "computer") if body.get(side)}
         self._json({"job_id": self.server.service.start_recording(
             _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen,
-            _text(body, "live_help") or "off", _text(body, "live_help_note"), _text(body, "sequence"))})
+            _text(body, "live_help") or "off", _text(body, "live_help_note"), _text(body, "sequence"),
+            **_live_names(body, start=True))})
 
     def post_live_help_choice(self) -> None:
         body = self._body()
         self._json(self.server.service.set_live_help(_text(body, "job_id"),
-                                                     _text(body, "choice"), _text(body, "note")))
+                                                     _text(body, "choice"), _text(body, "note"),
+                                                     **_live_names(body)))
 
     def post_change_device(self) -> None:
         body = self._body()
@@ -606,6 +612,14 @@ def _texts(body: dict[str, Any], name: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise RequestError("the request is malformed")
     return value
+
+
+def _live_names(body: dict[str, Any], *, start: bool = False) -> dict[str, bool]:
+    """Old pages and unknown answers leave the strict defaults in place."""
+    keys = ["live_help_remove_names", "web_remove_names"]
+    if start:
+        keys.append("summary_remove_names")
+    return {key: False for key in keys if body.get(key) is False}
 
 
 def _flag(body: dict[str, Any], name: str) -> bool:

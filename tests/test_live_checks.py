@@ -461,3 +461,27 @@ def test_an_unexpected_problem_at_the_start_does_not_block_the_next_download(con
     state = controls.start_download()
     assert not state["running"] and "private" not in state["message"]
     assert controls.download.reserve()
+
+
+def test_checks_and_trial_skip_unused_model(controls, tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    config_path(tmp_path).write_text("[privacy]\nremove_names=false\nweb_remove_names=false\n"
+                                    "[live]\nenabled=true\n[live_help]\nenabled=true")
+    controls.service.config = load_config(tmp_path)
+    path = tmp_path / "live-help.toml"
+    path.write_text('[[clients]]\nid="orchid"\nnames=["Orchid"]')
+    monkeypatch.setattr(settings, "model_is_here", lambda model: True)
+    monkeypatch.setattr(names, "model_is_here", lambda: pytest.fail("checked model"))
+    monkeypatch.setattr(names, "LocalNameFinder", lambda **kw: pytest.fail("loaded model"))
+    sent = []
+    monkeypatch.setattr(cli, "run", lambda command, message, timeout: sent.append(message))
+    assert not controls.check("notice")["warn"]
+    assert controls.check("check")["can_try"]
+    assert "works" in controls.check("trial")["message"] and "Okonkwo" in sent[0]
+    path.write_text(path.read_text() + "\nremove_names=true")
+    monkeypatch.setattr(names, "model_is_here", lambda: False)
+    monkeypatch.setattr(names, "LocalNameFinder", lambda **kw: (_ for _ in ()).throw(names.MissingModel()))
+    assert controls.check("notice")["warn"]
+    checked = controls.check("check")
+    assert "client 1" in str(checked) and "Orchid" not in str(checked)
+    assert checked["can_try"] and "works" in controls.check("trial")["message"]

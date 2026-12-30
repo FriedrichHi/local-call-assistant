@@ -112,13 +112,18 @@ def _lca(home: str | None) -> str:
     return "lca --home '" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", home) + "'"
 
 
+def _names_label(remove: bool) -> str:
+    return "Names: taken out" if remove else "Names: sent as they are"
+
+
 def _print_summary_choice(config: Config, spool: RecordingSpool, job_id: str,
                           home: str | None) -> None:
     consent = spool.consent.get(job_id)
     if config.summaries_by is None or consent is None:
         return
     print(f"{config.summaries_by} gets the text right after the transcription to write a summary; "
-          "surnames and contact details are taken out first, but some can be missed. To read the "
+          f"{_names_label(consent.summary_filter(config.privacy.remove_names))}. "
+          "Contact details are taken out first, but some can be missed. To read the "
           f"text before it is sent, run this now:\n        {_lca(home)} summary {job_id} --off"
           if consent.summary else "no summary is made of it")
 
@@ -127,11 +132,14 @@ def cmd_summary(config: Config, args: argparse.Namespace) -> int:
     if args.on and config.summaries_by is None:
         raise ValueError("no service for summaries is switched on in the configuration file")
     spool = RecordingSpool(config.runtime_root)
-    finished = spool.set_summary(args.job, args.on, config.summary_recipient)
+    # No page wording to bind here. The store applies the call's choice under its lock.
+    finished = spool.set_summary(args.job, args.on, config.summary_recipient,
+                                 remove_names=False, default=config.privacy.remove_names)
     print(f"{args.job}: summary switched {'on' if args.on else 'off'}")
     if not finished:
         print(UNFINISHED_MESSAGE)
     elif args.on:
+        _print_summary_choice(config, spool, args.job, args.home)
         print(f"run 'lca process {args.job}'")
     else:
         print("a summary that was made is removed; what was sent before cannot be taken back")
@@ -142,14 +150,17 @@ def cmd_preview(config: Config, args: argparse.Namespace) -> int:
     """What would be sent for a summary. No transcript is sent. The name model may download."""
     spool = RecordingSpool(config.runtime_root)
     transcription = spool.load(args.job).stage("transcription")
-    if not spool.consent.is_confirmed(args.job):
+    consent = spool.consent.get(args.job)
+    if consent is None or not consent.confirmed:
         raise ValueError(f"{args.job}: {_why_held(spool, args.job)}")
     if transcription.status is not StageStatus.DONE:
         raise ValueError(f"{args.job} has no transcript yet")
-    outgoing = cleaned_transcript(spool, transcription.outputs)
+    remove = consent.summary_filter(config.privacy.remove_names)
+    outgoing = cleaned_transcript(spool, transcription.outputs, remove_names=remove)
+    print(_names_label(remove), file=sys.stderr)
     print(outgoing.text)
-    print(f"({len(outgoing.replacements.originals)} different names and contact details are "
-          "replaced by placeholders, some details may remain; nothing was sent for analysis, model downloads are possible)",
+    print(f"({len(outgoing.replacements.originals)} different details are "
+          "replaced by placeholders, some details may remain; nothing was sent for analysis)",
           file=sys.stderr)
     return 0
 

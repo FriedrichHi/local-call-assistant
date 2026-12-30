@@ -41,7 +41,8 @@ def _text(value: Any, limit: int) -> str:
 
 def _validate(data: Row) -> None:
     for row in _rows(data.get("clients", []), MAX_ROWS):
-        if (type(row) is not dict or set(row) - {"id", "names", "send"}
+        if (type(row) is not dict or set(row) - {"id", "names", "send", "remove_names"}
+                or type(row.get("remove_names", True)) is not bool
                 or type(row.get("send", False)) is not bool):
             raise Problem(MALFORMED)
         _text(row.get("id"), 63)

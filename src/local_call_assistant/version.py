@@ -6,12 +6,12 @@ could not look its version up. pyproject.toml has the same number (a test checks
 
 import re
 
-VERSION = "0.2.0b3"
+VERSION = "0.2.0b4"
 _KINDS = {"a": "alpha", "b": "beta", "rc": "release candidate"}
 
 
 def in_words(version: str = VERSION) -> str:
-    """"0.2.0b3" as "0.2.0 beta 1"."""
+    """"0.2.0b4" as "0.2.0 beta 4"."""
     found = re.fullmatch(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?", version)
     if found is None or found[2] is None:
         return version

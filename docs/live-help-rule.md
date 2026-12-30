@@ -32,6 +32,20 @@ For example, the page can keep a list written across several lines but may need 
 edit that list in the file. The editor accepts up to 50 clients and 50 sources and
 limits each request and file to 64 KiB.
 
+## People’s names
+
+**As the default** follows Settings and leaves the key out. **Take names out**
+writes `remove_names = true` on that client. **Send names as they are** writes
+`remove_names = false`. Only true and false are accepted. The client’s own
+choice overrides the default for both Ask and summaries. Without a client the
+default applies. Web has a separate choice for all calls.
+
+The setting affects only people's names. It leaves `send`, the never-list,
+other clients and every page check below unchanged.
+
+Beta 3 and older refuse a clients file that contains `remove_names`. Choose **As the default**
+for every client and save the list before going back a version.
+
 ## Check the list before a call
 
 In Settings, under Live help, press **Check live help**. It checks the file and reports
@@ -39,7 +53,7 @@ each source by number in file order. It tries to open each local folder without 
 the notes. It skips Plane because that would contact Plane. The count shows how many sources
 allow sharing in principle. A package, the other checks and everyone's yes still matter.
 With no valid list, Ask can use the live text alone. Web needs a valid list to check
-private words. Neither downloads the name model. Get it in Settings before the call.
+private words. Neither downloads the name model. Get it in Settings if either will take names out.
 
 ## The rule
 
@@ -267,7 +281,7 @@ Known costs of failing closed:
 - **Another client by a name not in the settings**, for example a project's code name. Add it
   to the client's `names`.
 - **Surnames and contact details.** That is a separate step, the de-identifier, which runs on
-  every passage before it goes to Claude.
+  every passage before it goes to Claude. Only name removal is optional.
 - **Races on Windows.** Windows has no folder handles in Python, so there each step is
   checked by path just before it is opened, and a folder swapped for a junction in that
   moment could still be followed. Above the root, on every system, the check is by path too.

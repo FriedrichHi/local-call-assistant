@@ -100,13 +100,45 @@ function setSummariesBy(name) {
   for (const node of document.querySelectorAll(".summaries-by")) node.textContent = name || "";
 }
 
-/** Off to begin with. Never shown, and then always a no, without such a service. */
-function summaryChoice() {
+const namesLabel = remove => remove === false ? "Names: sent as they are" : "Names: taken out";
+const liveLabels = (ask, web) => ask === web ? namesLabel(ask) :
+  `Ask · ${namesLabel(ask)} · Web · ${namesLabel(web)}`;
+let defaultRemove = true;
+let displayed = { summary_remove_names: true, live_help_remove_names: true, web_remove_names: true };
+let wordsReady = false;
+
+function showWords(which, remove) {
+  byId(which + "-strict").hidden = !remove;
+  byId(which + "-keep").hidden = remove;
+}
+
+// Bind a yes to the version shown. A changed script clears any start answers.
+function showChoices(next) {
+  if (!next || (wordsReady && Object.keys(displayed).every(key => displayed[key] === next[key]))) return false;
+  wordsReady = true;
+  displayed = next;
+  const {live_help_remove_names: ask, web_remove_names: web} = next;
+  showWords("summary", next.summary_remove_names);
+  showWords("live", ask);
+  setText("live-names", liveLabels(ask, web));
+  byId("live-web-words").hidden = ask === web;
+  setText("live-web-en", web ? "For web searches, my computer takes out surnames first but can miss some." :
+    "For web searches, names stay in.");
+  setText("live-web-de", web ? "Bei der Websuche nimmt mein Computer vorher Nachnamen heraus, kann aber welche übersehen." :
+    "Bei der Websuche bleiben Namen drin.");
+  const script = byId(ask ? "live-strict" : "live-keep");
+  const extra = ask === web ? [] : byId("live-web-words").children;
+  byId("call-words").replaceChildren(...[...script.children, ...extra].map(line => line.cloneNode(true)));
+  return true;
+}
+
+function summaryChoice(remove) {
   const box = el("input", { type: "checkbox", checked: false, class: "summary-choice" });
   return {
     node: el("label", { class: "choice for-summaries" }, box,
       el("span", {}, "Let ", el("span", { class: "summaries-by", text: summariesBy || "" }),
-        " write a summary. It gets the text right after the transcription. Surnames and contact details are taken out first, but some can be missed.")),
+        " write a summary. It gets the text right after transcription. Contact details are filtered, but some can be missed. ",
+        namesLabel(remove))),
     answer: () => Boolean(summariesBy) && box.checked,
   };
 }
@@ -119,6 +151,7 @@ function liveHelpChoice(prefix) {
     el("input", { type: "radio", name: `${prefix}-live-help`, value, checked }), el("span", { text }));
   const node = el("fieldset", { class: "for-live-help" },
     el("legend", { text: "Live help in this call" }),
+    el("p", { class: "hint", text: liveLabels(displayed.live_help_remove_names, displayed.web_remove_names) }),
     choice("off", "Off", true),
     choice("asked", "Everyone agreed to it just now"),
     choice("already", "I already have everyone's consent (by email, or said before)"),
@@ -132,7 +165,7 @@ function liveHelpChoice(prefix) {
 
 // ----- the consent question, always without a ticked answer --------------------
 
-function consentQuestion(prefix, question, onAnswer) {
+function consentQuestion(prefix, question, onAnswer, remove = defaultRemove) {
   const remark = el("input", {
     type: "text", id: `${prefix}-remark`, maxlength: 200, autocomplete: "off",
     placeholder: "for example: asked at the start, Anna and Ben",
@@ -140,7 +173,7 @@ function consentQuestion(prefix, question, onAnswer) {
   const choice = (value, text) => el("label", { class: "choice" },
     el("input", { type: "radio", name: `${prefix}-consent`, value, on: { change: onAnswer } }),
     el("span", { text }));
-  const summary = summaryChoice();
+  const summary = summaryChoice(remove);
   // Live help belongs to a call being recorded here, never to an uploaded file.
   const liveHelp = prefix === "record" ? liveHelpChoice(prefix) : { node: null, answer: () => "off", note: () => "" };
   const node = el("div", {},
@@ -156,7 +189,7 @@ function consentQuestion(prefix, question, onAnswer) {
     node,
     answer: () => node.querySelector(`input[name=${prefix}-consent]:checked`)?.value || "",
     remark: () => remark.value,
-    summary: summary.answer,
+    summary: summary.answer, remove,
     liveHelp: liveHelp.answer,
     liveHelpNote: liveHelp.note,
   };
@@ -211,6 +244,7 @@ function upload(file, question) {
     request.setRequestHeader("X-Modified", String(file.lastModified));
     request.setRequestHeader("X-Consent", question.answer());
     request.setRequestHeader("X-Remark", encodeURIComponent(question.remark()));
+    request.setRequestHeader("X-Remove-Names", question.remove ? "yes" : "no");
     request.setRequestHeader("X-Summary", question.summary() ? "yes" : "no");
     request.upload.onprogress = (event) => { byId("progress").value = event.loaded / event.total; };
     request.onerror = () => reject(new Refused("The connection broke. Nothing was stored; try again."));
@@ -254,7 +288,7 @@ const sides = ["microphone", "computer"];
 /** A fresh, unanswered question for every recording. */
 function askForRecording() {
   recording.question = consentQuestion("record", "Has everyone agreed to be recorded?",
-    () => { byId("record-button").disabled = recording.busy; byId("record-why").hidden = true; });
+    () => { byId("record-button").disabled = recording.busy; byId("record-why").hidden = true; }, displayed.summary_remove_names);
   byId("record-consent").replaceChildren(recording.question.node);
   byId("record-button").disabled = true;
   byId("record-why").hidden = false;
@@ -432,7 +466,7 @@ async function startRecording(event) {
     const selected = Object.fromEntries(sides.map(side => [side, byId(`device-${side}`).value]));
     await api("/api/recorder/start", {
       sequence: recording.status.sequence, state: recording.question.answer(), remark: recording.question.remark(),
-      summary: recording.question.summary(),
+      summary: recording.question.summary(), ...displayed,
       live_help: recording.question.liveHelp(), live_help_note: recording.question.liveHelpNote(),
       ...selected,
     });
@@ -553,6 +587,10 @@ function showRecording(status) {
   if (status.job_id !== before.job_id || status.state === "saving") {
     for (const side of sides) if (pickers[side]) closePicker(side, false);
   }
+  const reading = running ? byId("call-script").open : byId("ask").open;
+  const sameCall = before.state === status.state && before.job_id === status.job_id;
+  const newWords = !(wordsReady && reading && sameCall) && showChoices(status.name_choices);
+  if (newWords && status.state === "idle" && before.state === "idle") askForRecording();
   if (status.state !== before.state || status.sequence !== before.sequence) {
     recording.problem = "";
     if (status.state !== "unavailable") askForRecording();
@@ -610,7 +648,11 @@ function showLiveHelpChoice(answer) {
   const choice = answer?.choice || "off";
   const at = recording.status.help_revision;
   const line = `Live help ${LIVE_HELP_NAMES[choice]}${at && choice !== "off" ? " at " + localTime(at) : ""}`;
+  const status = recording.status;
+  const labels = choice === "off" ? liveLabels(displayed.live_help_remove_names, displayed.web_remove_names)
+    : liveLabels(status.remove_names, status.web_remove_names);
   setText("live-help-now", line + (answer?.note ? ` (${answer.note})` : ""));
+  setText("live-help-names", labels);
   byId("help-change").hidden = !at;
   byId("help-choices").hidden = Boolean(at) && !cardsView.edit;
   byId("help-change").setAttribute("aria-expanded", String(!byId("help-choices").hidden));
@@ -631,7 +673,7 @@ async function chooseLiveHelp(choice) {
   const note = byId("live-help-note").value;
   if (choice === "off") clearWeb();
   try {
-    await api("/api/recorder/live-help", { job_id: job, choice, note });
+    await api("/api/recorder/live-help", { job_id: job, choice, note, ...displayed });
     if (job !== cardsView.job) return;
     if (choice === "off") {
       recording.status.cards = [];
@@ -696,12 +738,13 @@ function updateAsk() {
     status.state === "saving" ? "Saving. Ask is closed." :
     status.state === "starting" ? "Wait for recording to start." :
     off ? "Ask needs everyone’s consent. Choose a live help answer above." :
-    status.names_problem || status.claude_problem || "";
-  const reason = problem || (!status.live ? "Live text is off. Turn it on in Settings before your next call." :
+    status.claude_problem || "";
+  const reason = problem || status.names_problem || (!status.live ? "Live text is off. Turn it on in Settings before your next call." :
     status.live.problem ? status.live.problem + " Check live text in Settings." : "");
   question.disabled = span.disabled = Boolean(reason) || cardsView.hidden;
   byId("live-help-ask").disabled = question.disabled || busy || (cardsView.follow && !typed);
-  byId("web-start").disabled = Boolean(problem || busy || cardsView.hidden);
+  byId("web-start").disabled = Boolean(problem || status.web_names_problem || busy || cardsView.hidden);
+  setText("web-problem", !off && status.web_names_problem ? "Web: " + status.web_names_problem : "");
   byId("web-search").disabled = byId("web-start").disabled;
   const seconds = Math.min(status.help_seconds || 0, span.value === "all" ? Infinity : Number(span.value));
   const duration = seconds >= 120 ? Math.ceil(seconds / 60) + " minutes" :
@@ -713,7 +756,7 @@ function updateAsk() {
   const call = typed ? `your question, ${previous}the newest text and matching parts of ${range}` :
     `the newest text that fits from ${range}`;
   const fallback = typed ? " The whole range goes if it fits. With no matches, Ask samples it." : "";
-  const info = `Sends Claude ${call}${notes}.${fallback} The filter can miss names and contact details.`;
+  const info = `Sends Claude ${call}${notes}.${fallback} The filter can miss details.`;
   const waiting = !status.live?.lines?.length;
   setText("ask-info", cardsView.hidden ? "Cards hidden." : reason ||
     (waiting ? "Waiting for live text. " : "") + info);
@@ -804,6 +847,8 @@ function cardNode(card) {
   if (card.kind === "web") {
     return el("div", { class: "card-item" },
       el("p", { class: "meta", text: `${time}Web: ${card.words} · ${card.seconds} s` }),
+      el("details", {}, el("summary", { text: "What was sent" }),
+        el("p", { text: namesLabel(card.remove_names) }), el("pre", { class: "sent", text: card.sent })),
       ...(card.results.length ? card.results.map((r) => el("p", {},
         el("strong", { text: r.title || r.url }), el("br"),
         el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url }),
@@ -819,6 +864,7 @@ function cardNode(card) {
       el("span", { class: "meta", text: point.no_source ? "(no source)"
         : `(${point.sources.map((s) => `${s.title}, ${s.source} · ${s.where}, ${s.changed || "no date"}`).join("; ")})` }))),
     card.sent ? el("details", {}, el("summary", { text: "What was sent" }),
+      el("p", { text: namesLabel(card.remove_names) }),
       el("pre", { class: "sent", text: card.sent })) : null,
     el("button", { type: "button", text: "Ask about this", on: { click: () => follow(card) } }),
     el("p", { class: "meta", text: `${time}${card.seconds} s${card.held ? ` · ${card.held} passages not sent: their client does not allow it` : ""}` }));
@@ -1029,9 +1075,9 @@ function confirmCard(job, act) {
   if (job.consent === "deleted") return null;
   const button = el("button", { class: "primary", type: "button", disabled: true, text: "Confirm" });
   const question = consentQuestion("confirm", "Did everyone agree to this recording?",
-    () => { button.disabled = false; });
+    () => { button.disabled = false; }, job.remove_names !== false);
   button.addEventListener("click", act(() => api(`/api/jobs/${job.job_id}/consent`,
-    { state: question.answer(), remark: question.remark(), summary: question.summary() })));
+    { state: question.answer(), remark: question.remark(), summary: question.summary(), summary_remove_names: question.remove })));
   return el("div", { class: "card" }, question.node,
     el("p", { class: "hint", text: "If settings changed, restart first. Check the destinations before confirming. The recording stays here while you decide." }), button);
 }
@@ -1078,14 +1124,16 @@ function summaryCard(job, act) {
   const change = (allowed) => act(async () => {
     if (!allowed && job.sent !== null
       && !confirm(`Remove the summary? The text that ${by} already got cannot be taken back.`)) return;
-    tellResult(await api(`/api/jobs/${job.job_id}/summary`, { allowed }));
+    tellResult(await api(`/api/jobs/${job.job_id}/summary`, { allowed, summary_remove_names: job.remove_names !== false }));
   });
   return el("section", { class: "card" },
     el("p", { class: "hint", text: on
-      ? `${by} may write a summary of this recording. It gets the text. Surnames and contact details are taken out first, but some can be missed.`
+      ? `${by} may write a summary of this recording. It gets the text. Contact details are filtered, but some can be missed. ${namesLabel(job.summary_remove_names)}`
       : "No summary is written of this recording." }),
+    !on && job.summaries_by && el("p", { text: namesLabel(job.remove_names) }),
     job.sent !== null && el("details", {},
-      el("summary", { text: `What ${by} was given` }), el("p", { class: "sent", text: job.sent })),
+      el("summary", { text: `What ${by} was given` }),
+      el("p", { text: namesLabel(job.sent_remove_names) }), el("p", { class: "sent", text: job.sent })),
     on && el("button", { type: "button", text: job.sent === null ? "No summary for this one" : "Remove the summary", on: { click: change(false) } }),
     !on && job.summaries_by && el("button", { type: "button", text: `Let ${job.summaries_by} write a summary`, on: { click: change(true) } }));
 }
@@ -1158,6 +1206,9 @@ async function refresh(force = false) {
   if (!force && jobId && shown.startsWith(jobId) && answering()) return;
   shown = now;
   setSummariesBy(data.summaries_by);
+  if (!jobId) defaultRemove = data.remove_names !== false;
+  if (!jobId && !recording.status.name_choices) showWords("summary", defaultRemove);
+  if (!jobId && add.file && add.question.remove !== defaultRemove) chooseFile();
   const remote = data.audio_destination !== "local";
   byId("audio-en").textContent = remote ? `I will send the whole recording to my second computer (${data.audio_destination}) for transcription.` : "The recording stays with me.";
   byId("audio-de").textContent = remote ? `Ich sende die ganze Aufnahme zum Abschreiben an meinen zweiten Computer (${data.audio_destination}).` : "Die Aufnahme bleibt bei mir.";

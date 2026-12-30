@@ -430,6 +430,7 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
     shown = page.json("GET", "/api/app/settings")
     assert shown["values"] == {"transcription": True, "model": "small", "language": "",
                                "device": "auto", "live": False, "summaries": False,
+                               "remove_names": True, "web_remove_names": True,
                                "live_help": False, "inbox": "", "call_start": "off", "call_end": "auto"}
     assert shown["file"] == str(page.root / "config.toml") and len(shown["only_in_file"]) == 9
     assert page.json("POST", "/api/app/settings", {"values": shown["values"]}) == {"restart": None}
@@ -639,6 +640,23 @@ def speech_controls(tmp_path, monkeypatch):
     yield made
     made.speech.cancel()
     made.download.cancel()
+
+
+@pytest.mark.parametrize("desktop", [True, False])
+def test_name_settings_wait_for_the_call_and_restart(speech_controls, desktop):
+    controls = speech_controls
+    controls.desktop = desktop
+    controls.service.recorder = recorder = Recording()
+    root = controls.service.config.runtime_root
+    body = {"values": {"remove_names": False, "web_remove_names": False}, "anyway": True}
+    for recorder.state in ("recording", "paused", "saving"):
+        with pytest.raises(controls_module.Busy) as refused:
+            controls.save_settings(body)
+        assert refused.value.reason == "recording" and not config_path(root).exists()
+    recorder.state = "idle"
+    assert controls.save_settings(body) == {"restart": "now" if desktop else "by hand"}
+    saved = load_config(root).privacy
+    assert not saved.remove_names and not saved.web_remove_names
 
 
 def speech_state(controls, condition):

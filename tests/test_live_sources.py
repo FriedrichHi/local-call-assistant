@@ -401,3 +401,26 @@ def test_network_mount_and_cloud_list_are_not_touched(page, tmp_path, monkeypatc
     cloud.mkdir()
     (page.root / "config.toml").write_text(f"[live_help]\nrule_file='{cloud / 'Orchid.toml'}'")
     assert page.call({"action": "load"}, status=409)["error"] == list_file.LOCAL
+
+
+def test_optional_name_choice_round_trips_without_reformatting(page):
+    page.file.write_bytes(HAND)
+    request = page.draft()
+    assert "remove_names" not in request["clients"][0]
+    page.call(request)
+    assert page.file.read_bytes() == HAND
+    for value in (False, True):
+        request = page.draft()
+        request["clients"][0]["remove_names"] = value
+        page.call(request)
+        assert rule.load_rule(page.file).clients[0].remove_names is value
+        assert not rule.load_rule(page.file).clients[0].send
+    request = page.draft()
+    del request["clients"][0]["remove_names"]
+    page.call(request)
+    assert page.file.read_bytes() == HAND
+    for bad in (0, 1, "false", None, []):
+        request["clients"][0]["remove_names"] = bad
+        page.call(request, status=409)
+        with pytest.raises(rule.RuleError):
+            rule.parse_rule({"clients": request["clients"]})

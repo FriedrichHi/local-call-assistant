@@ -101,7 +101,10 @@ class Controls:
 
     def _admitted(self, start: Callable[..., Any]) -> Callable[..., Any]:
         def admitted(*args: Any, **kwargs: Any) -> Any:
-            with self._lock:
+            # Package selection and the consent written at start share this lock.
+            # Keep the same order as _editing_list and the update checks.
+            desk = getattr(self.service, "live_help", None)
+            with desk._lock if desk else nullcontext(), self._lock:
                 # A call comes first: neither a download nor a check holds it up.
                 if self.outcome is not None:
                     raise RequestError(CLOSING, 409)
@@ -124,8 +127,10 @@ class Controls:
         return add_unless_closing
 
     def recording_now(self) -> bool:
-        recorder = self.service.recorder
-        return bool(recorder and recorder.status()["state"] in RECORDING_STATES)
+        # Do not acquire the package lock from inside the controls lock.
+        recorder = getattr(self.service, "recorder", None)
+        status = recorder.status() if recorder else self.service.recorder_status()
+        return status["state"] in RECORDING_STATES
 
     @contextmanager
     def work(self, path: str) -> Iterator[None]:
@@ -184,7 +189,7 @@ class Controls:
                 "version": version.in_words()}
 
     def busy(self) -> str | None:
-        if self.service.recorder_status()["state"] in RECORDING_STATES:
+        if self.recording_now():
             return RECORDING
         if self.setup is not None and self.setup.running():
             return SETTING_UP
@@ -265,7 +270,7 @@ class Controls:
         # The recorder can already say idle just before it queues the transcript.
         if any(t.name in ("lca-recorder", "lca-live-transcript") for t in threading.enumerate()):
             return True
-        if self.service.recorder_status()["state"] in RECORDING_STATES:
+        if self.recording_now():
             return True
         return any(self.service.worker.busy_with())
 
@@ -279,7 +284,7 @@ class Controls:
 
     def _before_call(self) -> None:
         self._available()
-        if (self.service.recorder_status()["state"] in RECORDING_STATES
+        if (self.recording_now()
                 or self.setup is not None and self.setup.running()):
             raise RequestError("Finish the recording or setup first.", 409)
 

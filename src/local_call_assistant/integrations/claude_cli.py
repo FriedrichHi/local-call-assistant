@@ -13,8 +13,7 @@ isolated:
 - the native executable is run directly. A Windows .cmd/.bat launcher is
   never executed, because cmd.exe would reinterpret the arguments; npm's
   launcher is resolved to the claude.exe it wraps;
-- surnames and contact details are taken out of the transcript first (see
-  analysis.py); without that nothing is sent;
+- analysis.py filters contact details and, by default, surnames before sending;
 - the transcript goes in on standard input, never on the command line, from
   a temporary file for summaries. Live cards use a pipe.
 
@@ -37,7 +36,7 @@ from typing import Any
 
 from local_call_assistant.config import ClaudeConfig
 from local_call_assistant.integrations.analysis import (
-    SYSTEM_PROMPT, local_names, prepare, user_message, write_analysis,
+    local_names, prepare, system_prompt, user_message, write_analysis,
 )
 from local_call_assistant.privacy.deidentify import NameFinder
 from local_call_assistant.processing import StageContext, StageSkipped
@@ -179,8 +178,8 @@ def resolve_executable(name: str) -> str:
     return str(discover(name)[0].path)
 
 
-def build_command(config: ClaudeConfig) -> list[str]:
-    return isolated_command(config, SYSTEM_PROMPT, config.model)
+def build_command(config: ClaudeConfig, remove_names: bool = True) -> list[str]:
+    return isolated_command(config, system_prompt(remove_names), config.model)
 
 
 def child_environment() -> dict[str, str]:
@@ -188,8 +187,8 @@ def child_environment() -> dict[str, str]:
             if k.upper() in ENV_ALLOWLIST or k.upper().startswith(ENV_ALLOWED_PREFIXES)}
 
 
-def analyse(config: ClaudeConfig, job_id: str, text: str) -> str:
-    return run(build_command(config), user_message(job_id, text), config.timeout_seconds)
+def analyse(config: ClaudeConfig, job_id: str, text: str, *, remove_names: bool = True) -> str:
+    return run(build_command(config, remove_names), user_message(job_id, text), config.timeout_seconds)
 
 
 def isolated_command(config: ClaudeConfig, system_prompt: str, model: str | None,
@@ -282,7 +281,8 @@ def claude_handler(config: ClaudeConfig, names: Callable[[], NameFinder] = local
         if not config.enabled:
             raise StageSkipped("Claude analysis is disabled in the configuration")
         outgoing = prepare(context, names)
-        markdown = analyse(config, context.manifest.job_id, outgoing.text)
+        markdown = analyse(config, context.manifest.job_id, outgoing.text,
+                           remove_names=outgoing.remove_names)
         return write_analysis(context, markdown, outgoing, PROVIDER, config.model)
     return handle
 

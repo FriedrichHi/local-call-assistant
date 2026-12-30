@@ -31,7 +31,7 @@ here has been proven on many real ones.
 | Consent for each recording: held without it, can be withdrawn, can be deleted | works |
 | [Transcription](docs/transcription.md) with Whisper, on the processor or an NVIDIA graphics card | works |
 | **[Recording on Windows](docs/recording.md)**, microphone and computer sound together | **experimental**. Device changes have been tested with simulated sound only |
-| [Summaries](docs/summaries.md) by Claude, after a filter for surnames and contact details | works, off by default; the filter **misses some**, see below |
+| [Summaries](docs/summaries.md) by Claude, with a filter for contact details and optional surname removal | works, off by default; the filter **misses some**, see below |
 | **Live help during a call** on Windows: a [rough live text](docs/live-transcript.md), a search in [your own notes](docs/live-help-package.md), and [short answers and a web search](docs/live-help-cards.md) by Claude at the press of a button | **experimental**, off by default: tested with invented calls and stand-ins, not yet on a real call |
 | [Use from a phone](docs/phone.md) over a private network | tested in a browser at phone size, not on a real phone |
 | [Transcription on a second computer](docs/homeserver.md) of yours, over SSH | works, off by default |
@@ -53,8 +53,16 @@ to [make a list](docs/live-help-rule.md) of folders and Plane projects. Review w
 call can use before you save. Saving leaves the live help switch alone. Press **Check live help**
 to see what is missing. Under **Live text** you can download its speech model.
 Download the name model under **Live help** (355 MB from huggingface.co,
-AFL-3.0) before using Ask or Web. Only **Try Claude with an invented sentence** contacts
+AFL-3.0) if Ask or Web will take names out. Only **Try Claude with an invented sentence** contacts
 Anthropic during the check. [How the check works](docs/live-help-cards.md#before-a-call).
+
+**Take names out before text is sent** is on by default for Ask and summaries.
+Change it in Settings. A client’s own choice in **Clients and sources** overrides
+the default for both Ask and summaries. Each yes keeps the choice people heard.
+Web has its own switch, also on.
+
+Beta 3 and older refuse a clients file that contains `remove_names`. Choose **As the default**
+for every client and save the list before going back a version.
 
 During a call, press **/** to [ask about the call or your notes](docs/live-help-cards.md#ask).
 Enter sends your question. Shift+Enter adds a line. Leave it empty for a card about
@@ -159,6 +167,8 @@ German. Following the law, contracts and workplace rules stays your responsibili
 
 Call content stays local by default. For summaries, a second computer and the notes folder, a missing or changed destination holds the transfer until you confirm again. Check the settings and restart after changing them.
 
+Names can stay in for Ask, summaries and Web. Contact details are filtered in both modes.
+
 | Destination or feature | What can leave and when |
 |---|---|
 | Claude summaries | With your separate yes, the Claude program sends filtered text, job ID, instructions and model choice after transcription, on later approval, retry or recovery. |
@@ -183,7 +193,7 @@ data to Microsoft when they transcribed. What was sent was not measured. An inst
 before needs the update: [more, and how to switch off Claude's own usage
 data](docs/privacy-and-consent.md#what-leaves-this-machine).
 
-**The text for a summary is not anonymous.** First names, companies and places can stay, and the
+**The text for a summary is not anonymous.** Even with name removal on, first names, companies and places can stay, and the
 filter misses details: in 220 invented everyday calls that nobody working on the filter had read,
 103 of 334 surnames and contact details got through, among them 43 of 139 surnames
 ([measured](docs/privacy-bench.md) on 27 December 2026). A real call can be better or worse. To

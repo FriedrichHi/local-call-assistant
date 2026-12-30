@@ -2,7 +2,16 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0, now as beta 3)
+## Unreleased (0.2.0, now as beta 4)
+
+- **Names (0.2.0b4)**. A client’s own choice overrides the default in
+  Settings for Ask and summaries, including retries. Web has its own switch.
+  Both filters start on for new and existing users. Each yes records the
+  choice, and later changes can only make it stricter. Contact filtering and
+  permission to share pages stay separate. Cards and summaries show which
+  choice was used. Beta 3 and older refuse a clients file that contains
+  `remove_names`. Choose **As the default**
+  for every client and save the list before going back a version.
 
 - **Settings → Calls** on Windows can ask when a call starts. This is off
   by default. Pick which programs count and give each its own choices.
