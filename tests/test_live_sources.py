@@ -272,14 +272,20 @@ def test_picker_cancel_crash_hang_and_private_arguments(page, tmp_path, monkeypa
         if isinstance(result, Exception):
             raise result
         return SimpleNamespace(stdout=result)
+    from local_call_assistant.live_help import choices
+    monkeypatch.setattr(choices, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(folder_picker.subprocess, "run", run)
+    pick = dict(action="choose", kind="folder", client="mine")
     for result in (b"", str(notes).encode()):
-        assert page.controls._choose_folder()["path"] == result.decode()
+        chosen = page.controls.clients_and_sources(pick, "local")
+        assert len(chosen["tokens"]) == int(bool(result))
+        assert chosen["names"] == (["Orchid"] if result else [])
+        assert str(notes) not in str(chosen) and "Orchid" not in caplog.text
     for result in (subprocess.TimeoutExpired("Orchid", 1), subprocess.CalledProcessError(1, "Orchid")):
         with pytest.raises(RequestError) as error:
-            page.controls._choose_folder()
+            page.controls.clients_and_sources(pick, "local")
         assert "Orchid" not in str(error.value) + caplog.text
-        assert not page.controls._picker.locked()
+        assert not folder_picker.WINDOW.locked()
 
 
 def test_status_stream_and_disk_error_do_not_name_the_list(page, tmp_path, caplog, monkeypatch):
@@ -380,9 +386,12 @@ def test_recording_start_during_preparation_stops_save(page, monkeypatch):
 
 
 def test_picker_checks_selected_folder_and_busy_before_return(page, monkeypatch):
+    from local_call_assistant.live_help import choices
+    monkeypatch.setattr(choices, "os", SimpleNamespace(name="nt"))
+    pick = dict(action="choose", kind="folder", client="mine")
     monkeypatch.setattr(folder_picker, "choose", lambda: str(page.root))
-    with pytest.raises(list_file.Problem, match="recordings"):
-        page.controls._choose_folder()
+    with pytest.raises(RequestError, match="recordings"):
+        page.controls.clients_and_sources(pick, "local")
 
     def begin():
         page.service.recorder_status = lambda: {"state": "paused"}
@@ -390,7 +399,7 @@ def test_picker_checks_selected_folder_and_busy_before_return(page, monkeypatch)
 
     monkeypatch.setattr(folder_picker, "choose", begin)
     with pytest.raises(RequestError, match="recording"):
-        page.controls._choose_folder()
+        page.controls.clients_and_sources(pick, "local")
 
 
 def test_network_mount_and_cloud_list_are_not_touched(page, tmp_path, monkeypatch):
@@ -424,3 +433,35 @@ def test_optional_name_choice_round_trips_without_reformatting(page):
         page.call(request, status=409)
         with pytest.raises(rule.RuleError):
             rule.parse_rule({"clients": request["clients"]})
+
+
+def test_keep_multiple_files_and_remove_without_changing_them(page, tmp_path, monkeypatch):
+    from local_call_assistant.live_help import choices
+    notes = tmp_path / "garden"
+    notes.mkdir()
+    paths = [notes / "plants.md", notes / "dates.txt"]
+    for path in paths:
+        path.write_text("Plant tulips in November.")
+    original = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in notes.iterdir()}
+    monkeypatch.setattr(choices, "browse", lambda kind: list(map(str, paths)))
+    def request(body):
+        return page.controls.clients_and_sources(body, "local")
+    result = request(dict(action="choose", client="mine", kind="file"))
+    assert set(result) == {"tokens", "names"} and len(result["tokens"]) == 2
+    assert result["names"] == [p.name for p in paths] and str(notes) not in str(result)
+    rows = [dict(kind="file", id=f"page-{n}", client="mine", token=value)
+            for n, value in enumerate(result["tokens"])]
+    draft = page.draft() | {"sources": rows}
+    preview = request(json.loads(json.dumps(draft | {"action": "preview"})))
+    with pytest.raises(RequestError):
+        request(json.loads(json.dumps(draft)))
+    for row in rows:
+        row["token"] = preview["tokens"][row["id"]]
+    request(draft)
+    saved = page.file.read_bytes()
+    assert [s.path for s in rule.load_rule(page.file).sources] == list(map(str, paths))
+    page.call(page.draft())
+    assert page.file.read_bytes() == saved
+    page.call(page.draft() | {"sources": []})
+    assert not rule.load_rule(page.file).sources
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in notes.iterdir()} == original

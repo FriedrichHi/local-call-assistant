@@ -149,7 +149,7 @@ def _example(route) -> str:
 
 
 def test_the_route_table_is_what_the_tests_below_walk_through() -> None:
-    assert len(ROUTES) == 39
+    assert len(ROUTES) == 40
     assert {_example(r) for r in ROUTES if r.public} == {
         "/sign-in", "/api/sign-in", "/static/sign-in.js", "/static/page.css", "/static/icon.svg"}
 
@@ -191,7 +191,7 @@ def test_live_help_answers_only_on_the_computer_itself(page: Page) -> None:
                               cookie="", host=host, origin=PUBLIC)
     cookie = headers["set-cookie"].split(";")[0]
     routes = [r for r in ROUTES if "/api/live-help" in r.pattern.pattern]
-    assert len(routes) == 11 and all(r.local for r in routes)
+    assert len(routes) == 12 and all(r.local for r in routes)
     for route in routes:
         assert page.call(route.method, _example(route), host=host, origin=PUBLIC,
                          cookie=cookie)[0] == 403

@@ -17,8 +17,8 @@ server stops, or 12 hours after it was made.
 
 Under **Settings** on the page, or in `config.toml` on the laptop, which also has the other choices.
 Open **Live help → Clients and sources** on this computer to set up
-[the list](live-help-rule.md). On Windows you can choose a folder in a window. On any
-system you can type the full path. The page shows the ID each client goes by when you
+[the list](live-help-rule.md). On Windows you can choose a folder or several files in a window.
+On any system you can type the full path in Settings. The page shows the ID each client goes by when you
 pack. Sort each source before using it. Removing a client leaves their sources hidden
 and stops checking for their names in other pages.
 
@@ -78,6 +78,38 @@ Each package has a number, and every action from the page names it. A tab that s
 older package can therefore never choose, start, search or end a newer one, and when the
 package changes, words and results of the old one are cleared. Start carries the final ticks,
 so an untick just before Start always counts.
+
+## Adding context by hand
+
+Select **My own call** or a client. Tick any saved sources to include, then use
+**Choose folder** or **Choose files**. During recording, open **Package and search**.
+Without a package the same steps work during a call. With a running package use
+**Add folder** or **Add files**. Windows opens in Documents, even if you last
+chose another client's folder. Elsewhere enter full paths, one per line.
+Reading a cloud-only file downloads it. A folder includes its subfolders.
+
+**For this call only** is the default. The selection stays in memory and ends
+with the package. **Keep for this client** (or **Keep for my calls**) adds sources
+to the saved list when you press Start or Use. The choice follows the call's
+client, including the choices for names and sending. A search-only choice stays
+on this computer. Ask still needs everyone's permission.
+
+Reading runs separately from recording. Cancel stops before the next file.
+Review shows usable pages, counts by reason for anything held back, and any
+limit reached. Untick pages to leave them out of the package. **Start** makes
+the first package searchable. **Use** adds the reviewed pages in one step.
+Until then the running package stays as it was.
+
+**Remove from call** also keeps those pages out of Search everything, even
+through another folder. To bring them back, choose the same file or folder again
+and review it. **Use** clears search results and keeps earlier cards available
+for follow-ups. **Remove from call** clears results, cards and follow-ups.
+Neither changes the original 12-hour end time. A kept choice
+is still on the list for future calls. Use **Remove source** in Settings to
+take it off the saved list. The files stay where they are.
+
+There is no drag and drop because the browser gives the contents without the
+location needed to check the folders.
 
 ## Search everything
 
@@ -141,7 +173,7 @@ clients never requested; odd answers; the key only to the API and never in an er
 redirects), the desk (pick to search to end, other clients refused, a package ended or
 replaced while packing, the 12-hour end, broken settings, the end with the recording), the
 settings, the command and the whole way through the page. `tests/test_page.py` checks that
-the seven routes answer only on the computer itself.
+the live help routes answer only on the computer itself.
 
 42 hand-made faults were put into the code one at a time, each a guard removed or weakened
 (the never-list before a tracker is asked, the project check of each ticket, labels, the raw

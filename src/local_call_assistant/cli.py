@@ -360,7 +360,7 @@ def cmd_package(config: Config, args: argparse.Namespace) -> int:
                              settings.plane_projects)
                if settings.plane_origin and settings.plane_workspace else None)
     began = time.perf_counter()
-    made = build(rule, scope, tickets)
+    made = build(rule, scope, tickets, recordings=config.runtime_root.absolute())
     packed = time.perf_counter()
     index = made.start()
     indexed = time.perf_counter()
@@ -381,6 +381,8 @@ def cmd_package(config: Config, args: argparse.Namespace) -> int:
 
 
 def _print_package(review: dict, timing: dict, searches: list[dict]) -> None:
+    if review.get("limit"):
+        print(review["limit"])
     documents = review["documents"]
     passages = sum(d["passages"] for d in documents)
     print(f"{len(documents)} pages and tickets, {passages} passages; packed in "

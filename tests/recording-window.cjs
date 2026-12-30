@@ -167,6 +167,50 @@ test("recording screen, with the offline recorder", async t => {
   await page.locator("#record").waitFor();
   assert.ok(await page.locator("#overview #package").isVisible());
 
+  for (const width of [320,390]) {
+    await scene("short",width);
+    await cards.first().waitFor();
+    await page.locator("#search-open").click();
+    const panel = page.locator("#call-package");
+    const remove = panel.getByRole("button",{name:"Remove source-1 from call"});
+    const rows = panel.locator("#package-documents tbody tr");
+    const fitsPanel = async () => {
+      await fits();
+      assert.ok(await panel.evaluate(e=>e.scrollWidth <= e.clientWidth+1), width+"px package");
+    };
+    await panel.getByRole("button",{name:"Add files",exact:true}).click();
+    const preview = panel.locator("#addition-documents");
+    await preview.waitFor();
+    assert.match(await preview.innerText(),/agenda\.md/);
+    assert.ok(await preview.getByRole("checkbox",{name:"Use Agenda"}).isChecked());
+    assert.equal(await rows.count(),1);
+    assert.equal(await remove.count(),0);
+    await fitsPanel();
+    await panel.getByRole("button",{name:"Use",exact:true}).click();
+    await remove.waitFor();
+    assert.equal(await preview.count(),0);
+    assert.equal(await rows.count(),2);
+    assert.match(await rows.last().textContent(),/agenda\.md/);
+    assert.equal(await cards.count(),1);
+    await fitsPanel();
+    await remove.click();
+    await remove.waitFor({state:"detached"});
+    await cards.first().waitFor({state:"detached"});
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.first().textContent(),/reise\.md/);
+    assert.ok(!(await panel.textContent()).includes("agenda.md"));
+    await fitsPanel();
+    const context = "/api/live-help/context";
+    const requests = await page.evaluate(url=>posts.filter(p=>p.url===url),context);
+    const base = {url:context,client:"mine",generation:1};
+    assert.deepEqual(requests,[
+      {...base,action:"pick",kind:"file"},
+      {...base,action:"read",token:"selection",keep:false,sources:[]},
+      {...base,action:"use",id:"preview",excluded:[]},
+      {...base,generation:2,action:"remove",id:"source-1"},
+    ]);
+  }
+
   for (const [name, word] of Object.entries({starting:"Starting",paused:"Paused",saving:"Saving",
     silent:"Check recording",lost:"Check recording","both-lost":"Waiting for a device",disk:"Check recording",
     offline:"Check recording",writing:"Recording",unanswered:"Recording",off:"Recording",

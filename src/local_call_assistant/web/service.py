@@ -304,7 +304,8 @@ class Service:
         found, held = self._desk().passages_for_ask(generation, words, ticked)
         command = self._claude(cards.CARD_PROMPT)
         timeout = self.config.live_help.card_timeout_seconds
-        send = self._guarded(job_id, revision, command, timeout, generation, remove_names=remove)
+        send = self._guarded(job_id, revision, command, timeout, generation, remove_names=remove,
+                             passages=found)
         return self._card(job_id, revision, lambda: cards.ask_card(
             lines, found, finder, send, held, question=question, history=history, span=span, clipped=clipped),
             generation, filtering=remove)
@@ -313,8 +314,13 @@ class Service:
                  follow: str) -> cards.History:
         with self._cards_lock:
             for entry in self.cards.get(job_id, []):
-                if (entry.shown["id"] == follow and entry.history and entry.revision == revision
-                        and entry.generation == generation):
+                if entry.shown["id"] != follow or not entry.history or entry.revision != revision:
+                    continue
+                # Removal and package end clear these cards under this same lock.
+                # Only additions can carry a package card into a newer generation.
+                if entry.generation == generation or (
+                        entry.generation is not None and generation is not None
+                        and self._desk().current(generation)):
                     return entry.history
         raise RequestError("That card is no longer available. Ask a new question.", 409)
 
@@ -370,7 +376,8 @@ class Service:
 
     def _guarded(self, job_id: str, revision: str, command: list[str],
                  timeout: float, generation: int | None = None, *,
-                 remove_names: bool, web: bool = False) -> Callable[[str], str]:
+                 remove_names: bool, web: bool = False,
+                 passages: list[Any] | None = None) -> Callable[[str], str]:
         """The call to Claude, which checks once more, right before anything leaves, that the
         call still runs and the same yes holds: cleaning takes seconds, and the user may have
         pressed Off or Stop meanwhile. Stop never waits for Claude."""
@@ -380,6 +387,8 @@ class Service:
                     raise _Withdrawn()
                 if not remove_names and self._remove_names(job_id, web=web):
                     raise RequestError("The name setting changed. Nothing was sent. Try again.", 409)
+                if passages and not self._desk().still_in_package(passages):
+                    raise _Withdrawn()
                 self._card_phase = (job_id, revision, "claude")
             return self.call_claude(command, message, timeout)
         return send
@@ -742,7 +751,7 @@ def _desk(config: Config) -> Desk | None:
         tickets = plane_tickets(settings.plane_origin, settings.plane_workspace,
                                 settings.plane_key_env, settings.plane_comments,
                                 settings.plane_projects)
-    return Desk(settings.rule_file, tickets, inbox=config.obsidian.inbox)
+    return Desk(settings.rule_file, tickets, inbox=config.obsidian.inbox, recordings=config.runtime_root)
 
 
 def live_help(service: Service, action: str, *args: Any) -> dict[str, Any]:

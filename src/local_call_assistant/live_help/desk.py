@@ -13,18 +13,21 @@ Reading sources can contact Plane or cloud storage. Search results are shown on 
 from __future__ import annotations
 
 import os
+import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from local_call_assistant.live_help import package as packing
+from local_call_assistant.config import Config
+from local_call_assistant.settings import MAX_PATH_CHARS
+from local_call_assistant.live_help import choices, list_file, package as packing
 from local_call_assistant.live_help.package import (Package, PackingEnded, Tickets,
                                                     TrackerUnavailable)
 from local_call_assistant.live_help.rule import (MINE, CallScope, Kind, Mode, Rule, RuleError,
-                                                 call_scope, load_rule)
+                                                 Source, call_scope, containing_sources, load_rule)
 from local_call_assistant.live_help import cards
 from local_call_assistant.live_help.rule import may_send
 from local_call_assistant.live_help.search import Hit, Index, SearchUnavailable, shorten
@@ -53,6 +56,12 @@ class _Packing:
     generation: int
     client: str
     count: int = 0
+    session: str = field(default="", repr=False)
+    id: str = field(default_factory=lambda: secrets.token_hex(12))
+    preview: Package | None = None
+    rule: Rule | None = None
+    added: list[Source] = field(default_factory=list)
+    change: list_file.Change | None = None
     stop: threading.Event = field(default_factory=threading.Event)
 
 
@@ -73,7 +82,9 @@ class Desk:
     def __init__(self, rule_file: Path, tickets: Tickets | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  run: Callable[[Callable[[], None]], None] | None = None,
-                 later: Later | None = None, *, inbox: Path | None = None) -> None:
+                 later: Later | None = None, *, inbox: Path | None = None,
+                 recordings: Path | None = None) -> None:
+        self.recordings = recordings.absolute() if recordings else None
         self.inbox = inbox
         self.rule_file, self.tickets, self.clock = rule_file, tickets, clock
         self._run = run or _thread
@@ -82,6 +93,11 @@ class Desk:
         self.on_pack: Callable[[bool | None], None] | None = None
         self.on_drop: Callable[[], None] = _nothing
         self._generation = 0
+        self.picks = choices.Picks()
+        self._addition: _Packing | None = None
+        self._initial: _Packing | None = None
+        self._manual: dict[str, bool] = {}
+        self._stored: Rule | None = None
         self._packing: _Packing | None = None
         self._package: Package | None = None
         self._index: Index | None = None
@@ -129,7 +145,27 @@ class Desk:
     def list_changed(self) -> None:
         # A stale picker must not pack a source whose path or owner changed under it.
         with self._lock:
+            self.picks.clear()
             self._generation += 1
+
+    def _choice_state(self) -> dict[str, Any]:
+        job = self._addition
+        rule = self._rule_used
+        if not rule or not self._package:
+            return {}
+        details = self._manual.copy()
+        if self._initial:
+            details.update({s.id: bool(self._initial.change) for s in self._initial.added})
+        addition = None
+        if job:
+            addition = dict(id=job.id, count=job.count)
+            if job.preview:
+                addition.update(job.preview.review(), keep=bool(job.change))
+        entry = rule.client(self._package.scope.client)
+        send = entry.send if entry else self._package.scope.client == MINE
+        if addition:
+            addition["send"] = send
+        return dict(addition=addition, manual=details, picker=os.name == "nt", send=send)
 
     def state(self) -> dict[str, Any]:
         """For the page. While a package exists, other clients are not even listed."""
@@ -141,7 +177,7 @@ class Desk:
             if self._package is not None:
                 return {"stage": "searching" if self._index else "review",
                         "generation": self._generation, **self._package.review(),
-                        "everything": self._everything_state()}
+                        "everything": self._everything_state(), **self._choice_state()}
             ended, generation = self._ended, self._generation
         try:
             rule = self._rule()
@@ -163,9 +199,16 @@ class Desk:
             raise DeskError("this client is not in the live-help settings", 404)
         picked = [s for s in rule.sources if s.client in {MINE, client}]
         names = packing.source_names(rule, CallScope(client, frozenset()), [s.id for s in picked])
-        shown = [{"id": s.id, "name": names[s.id], "kind": s.kind.value, "mine": s.client == MINE}
-                 for s in picked]
-        return {"client": client, "sources": shown,
+        shown = []
+        for source in picked:
+            within = ([s for s, _ in containing_sources(rule, source.path)]
+                      if source.path else [source])
+            send = all(s.client in {client, MINE} and may_send(rule, s) for s in within)
+            shown.append(dict(id=source.id, name=names[source.id], kind=source.kind.value,
+                              mine=source.client == MINE, send=send))
+        entry = rule.client(client)
+        return {"client": client, "sources": shown, "picker": os.name == "nt",
+                "send": entry.send if entry else client == MINE,
                 "unlabelled": sum(s.client is None for s in rule.sources)}
 
     # ----- changing --------------------------------------------------------------
@@ -182,14 +225,9 @@ class Desk:
         with self._lock:
             if generation != self._generation:
                 raise DeskError(CHANGED)
-            if self.on_pack:
-                entry = rule.client(client)
-                self.on_pack(entry.remove_names if entry else None)
-            self._drop("")
-            self._ended = ""
-            self._generation += 1
+            self._begin(rule, client)
             job = _Packing(self._generation, client)
-            self._packing, self._rule_used = job, rule
+            self._packing = job
         self._run(lambda: self._pack(rule, scope, job))
         return self.state()
 
@@ -200,7 +238,7 @@ class Desk:
         problem = ""
         try:
             result: Package | None = packing.build(rule, scope, self.tickets, progress,
-                                                   job.stop.is_set)
+                                                   job.stop.is_set, recordings=self.recordings)
         except PackingEnded:
             return
         except Exception as error:  # noqa: BLE001 - the page must hear of it, not hang
@@ -212,12 +250,234 @@ class Desk:
             if result is None:
                 self._ended = problem
                 return
-            self._package, self._built_at = result, self.clock()
-            generation = job.generation
-            # Ends it even when no page asks again. The timer holds only the number, never the
-            # package, and is cancelled when the package ends earlier.
-            self._cancel_timer = self._later(packing.MAX_AGE_SECONDS,
-                                             lambda: self._end_if(generation, ENDED_BY_TIME))
+            self._ready(result)
+
+    def context(self, config: Config, session: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Only this route accepts picks. A path is never part of a read or use request."""
+        try:
+            return self._context(config, session, body)
+        except DeskError:
+            raise
+        except list_file.Problem as error:
+            raise DeskError(str(error)) from None
+        except Exception:
+            raise DeskError("Could not use that choice.") from None
+
+    def _context(self, config: Config, session: str, body: dict[str, Any]) -> dict[str, Any]:
+        action, client, generation = body["action"], body["client"], body["generation"]
+        if not session or type(generation) is not int or not isinstance(client, str):
+            raise DeskError(CHANGED)
+        with self._lock:
+            self._check_choice(client, generation)
+            base, original = self._package, self._rule_used
+        original = original or self._rule()
+        call_scope(original, client, set())
+        common = {"action", "generation", "client"}
+        if action == "pick":
+            kind = body["kind"]
+            if kind not in ("file", "folder"):
+                raise DeskError(CHANGED)
+            if set(body) == common | {"kind"}:
+                paths = choices.browse(kind)
+            elif os.name != "nt" and set(body) == common | {"kind", "paths"}:
+                paths = body["paths"]
+            else:
+                raise DeskError(CHANGED)
+            if (type(paths) is not list or len(paths) > MAX_SOURCES
+                    or any(not isinstance(p, str) or not p or len(p) > MAX_PATH_CHARS for p in paths)
+                    or (kind == "folder" and len(paths) > 1)):
+                raise DeskError("Choose one folder or up to 50 files.")
+            with self._lock:
+                self._check_choice(client, generation)
+                if not paths:
+                    return {}
+                choice = choices.Choice(session, generation, client, kind, tuple(paths))
+                return {"token": self.picks.issue(choice)}
+        if action == "read" and set(body) == common | {"token", "keep", "sources"}:
+            pick = self.picks.take(body["token"], session, generation, client)
+            ids = body["sources"]
+            if (type(body["keep"]) is not bool or type(ids) is not list or (base and ids)
+                    or len(ids) > MAX_SOURCES or not all(isinstance(s, str) for s in ids)):
+                raise DeskError(CHANGED)
+            scope = call_scope(original, client, set(ids))
+            with self._lock:
+                self._check_choice(client, generation)
+                if self._addition:
+                    raise DeskError("Use or cancel the current choice first.")
+                if base is None:
+                    self._begin(original, client)
+                job = _Packing(self._generation, client, session=session)
+                if base is None:
+                    self._packing = job
+                else:
+                    self._addition = job
+                stored = self._stored
+            self._run(lambda: self._read_choice(config, original, scope, job, pick,
+                                                base, stored, body["keep"]))
+            return self.state()
+        if action == "remove" and set(body) == common | {"id"}:
+            return self._remove(generation, body["id"])
+        with self._lock:
+            job = self._addition
+            if (not job or job.session != session or job.id != body.get("id")
+                    or job.generation != generation):
+                raise DeskError(CHANGED)
+            if action == "cancel" and set(body) == common | {"id"}:
+                job.stop.set()
+                self._addition = None
+                return self.state()
+        if action == "use" and set(body) == common | {"id", "excluded"}:
+            return self._use(job, body["excluded"])
+        raise DeskError(CHANGED)
+
+    def _check_choice(self, client: str, generation: int) -> None:
+        self._expire()
+        if (generation != self._generation or self._packing or
+                (self._package and (self._package.scope.client != client or not self._index))):
+            raise DeskError(CHANGED)
+
+    def _read_choice(self, config: Config, original: Rule, scope: CallScope, job: _Packing,
+                     pick: choices.Choice, base: Package | None, stored: Rule | None,
+                     keep: bool) -> None:
+        try:
+            if job.stop.is_set():
+                return
+            digest = choices.list_digest(config) if keep else ""
+            if stored != self._rule():
+                raise list_file.Problem(list_file.CHANGED)
+            rule, added, held, problems = choices.extend(config, original, pick, job.stop.is_set, stored)
+            ids = {s.id for s in added}
+            scope = call_scope(rule, pick.client, ids | scope.package)
+            made = packing.build(rule, scope, self.tickets, lambda n: setattr(job, "count", n),
+                                 job.stop.is_set, existing=base, manual=ids,
+                                 recordings=config.runtime_root.absolute())
+            made.held = (*held, *made.held)
+            if not added:
+                made.problems = (*made.problems, *problems)
+            if job.stop.is_set():
+                return
+            used = {key for d in made.documents for key in d.sources}
+            job.added = [s for s in added if s.id in used]
+            if keep and job.added and stored:
+                job.change = choices.keep(config, stored, job.added, digest)
+            # Keep unsuccessful picks out of Everything, even when other files
+            # were accepted. Retrying one still requires a new explicit choice.
+            unused = ids - used
+            job.rule = replace(rule, sources=tuple(
+                replace(s, client=None, removed_for=s.client) if s.id in unused else s
+                for s in rule.sources))
+        except PackingEnded:
+            return
+        except Exception as error:
+            problem = (str(error) if isinstance(error, list_file.Problem)
+                       else "Could not read the selection. Choose again.")
+            made = Package(scope, (), (), problems=(problem,))
+            job.added = []
+        with self._lock:
+            if job.stop.is_set():
+                return
+            job.preview = made
+            if self._packing is job:
+                self._packing = None
+                self._initial = job
+                self._rule_used = job.rule or original
+                self._ready(made)
+
+    def _publish(self, job: _Packing) -> None:
+        if job.change and self._stored:
+            try:
+                job.change.publish()
+            except Exception:
+                raise DeskError("Could not save the list. Check it and choose again.") from None
+            self._stored = replace(self._stored, sources=(*self._stored.sources, *job.added))
+        self._manual.update({s.id: bool(job.change) for s in job.added})
+
+    def _use(self, job: _Packing, excluded: list[str]) -> dict[str, Any]:
+        with self._lock:
+            self._current(job.generation)
+            base, preview, rule = self._package, job.preview, job.rule
+            if (self._addition is not job or not preview or not base or not rule
+                    or type(excluded) is not list or not all(isinstance(i, str) for i in excluded)):
+                raise DeskError(CHANGED)
+        extra = replace(preview, excluded=frozenset(excluded))
+        if not extra.chosen():
+            raise DeskError("Tick at least one page.")
+        # IDs must stay unique even after an earlier addition has been removed.
+        new = tuple(replace(d, id=f"a{job.generation}-{d.id}") for d in extra.chosen())
+        old = tuple(replace(d, sources=tuple(s.id for s, _ in containing_sources(rule, d.path)))
+                    if d.path else d for d in base.documents)
+        made = replace(base, documents=old + new, names=base.names | extra.names,
+                       scope=CallScope(job.client, base.scope.package | extra.scope.package))
+        self._swap(job.generation, made, rule, job)
+        return self.state()
+
+    def _remove(self, generation: int, source_id: str) -> dict[str, Any]:
+        with self._lock:
+            self._current(generation)
+            base, rule = self._package, self._rule_used
+            if not base or not rule or source_id not in self._manual:
+                raise DeskError(CHANGED)
+        # A hidden root also blocks re-reading through an overlapping source in Everything.
+        rule = replace(rule, sources=tuple(
+            replace(s, client=None, removed_for=s.client) if s.id == source_id else s
+            for s in rule.sources))
+        made = replace(base, documents=tuple(d for d in base.documents if source_id not in d.sources),
+                       scope=CallScope(base.scope.client, base.scope.package - {source_id}))
+        self._swap(generation, made, rule, removed=source_id)
+        return self.state()
+
+    def _swap(self, generation: int, made: Package, rule: Rule,
+              job: _Packing | None = None, removed: str = "") -> None:
+        index = made.start(job.stop.is_set if job else lambda: False)
+        try:
+            with self._lock:
+                self._current(generation)
+                if job:
+                    if self._addition is not job:
+                        raise DeskError(CHANGED)
+                    self._publish(job)
+                if removed:
+                    self._manual.pop(removed)
+                self._clear_indexes()
+                self._generation += 1
+                self._package, self._index, self._rule_used = made, index, rule
+                if removed:
+                    self.on_drop()  # removal invalidates cards and their follow-up history
+                self._schedule_end()
+        except BaseException:
+            index.close()
+            raise
+
+    def still_in_package(self, found: list[Any]) -> bool:
+        with self._lock:
+            everything = self._everything.package if self._everything else None
+            for hit in found:
+                d = hit.document
+                if not any(p and d.source_id in p.scope.package and d.id not in p.excluded
+                           and p.document(d.id) is d for p in (self._package, everything)):
+                    return False
+                if not self._rule_used or not _sendable(self._rule_used, d):
+                    return False
+            return True
+
+    def _begin(self, rule: Rule, client: str) -> None:
+        if self.on_pack:
+            entry = rule.client(client)
+            self.on_pack(entry.remove_names if entry else None)
+        self._drop("")
+        self._ended = ""
+        self._generation += 1
+        self._rule_used = self._stored = rule
+
+    def _ready(self, made: Package) -> None:
+        self._package, self._built_at = made, self.clock()
+        self._schedule_end()
+
+    def _schedule_end(self) -> None:
+        self._cancel_timer()
+        generation = self._generation
+        remaining = max(0, packing.MAX_AGE_SECONDS - (self.clock() - self._built_at))
+        self._cancel_timer = self._later(remaining, lambda: self._end_if(generation, ENDED_BY_TIME))
 
     def choose(self, generation: int, excluded: list[str]) -> dict[str, Any]:
         with self._lock:
@@ -227,20 +487,37 @@ class Desk:
             self._package.choose(excluded)
         return self.state()
 
-    def start(self, generation: int, excluded: list[str]) -> dict[str, Any]:
-        """The final choice comes with Start, so a late untick cannot be overtaken by it."""
+    def start(self, generation: int, excluded: list[str], session: str = "") -> dict[str, Any]:
+        """Build from the final ticks outside the lock, then publish just that snapshot."""
         with self._lock:
             self._current(generation)
             if self._package is None:
                 raise DeskError("there is no package to start")
-            if self._index is None:
-                self._package.choose(excluded)
-                if not self._package.chosen():
-                    raise DeskError("every page is unticked; tick at least one")
-                try:
-                    self._index = self._package.start()
-                except SearchUnavailable as error:
-                    raise DeskError(str(error), 500) from None
+            if self._index is not None:
+                return self.state()
+            initial = self._initial
+            if initial and initial.session != session:
+                raise DeskError(CHANGED)
+            made = replace(self._package)
+            made.choose(excluded)
+            if not made.chosen():
+                raise DeskError("every page is unticked; tick at least one")
+        try:
+            index = made.start()
+        except SearchUnavailable as error:
+            raise DeskError(str(error), 500) from None
+        try:
+            with self._lock:
+                self._current(generation)
+                if self._index is not None:
+                    raise DeskError(CHANGED)
+                if initial:
+                    self._publish(initial)
+                    self._initial = None
+                self._package, self._index = made, index
+        except BaseException:
+            index.close()
+            raise
         return self.state()
 
     def search(self, generation: int, words: str, everything: bool = False) -> dict[str, Any]:
@@ -279,19 +556,20 @@ class Desk:
                 except RuleError as error:
                     raise DeskError(str(error), 400) from None
                 job = self._everything = _Everything(generation)
-                start = (rule, scope, job)
+                start = (rule, scope, job, set(self._manual))
         if start is not None:  # started outside the lock, which the reading needs too
             self._run(lambda: self._read_everything(*start))
         return self.state()
 
-    def _read_everything(self, rule: Rule, scope: CallScope, job: _Everything) -> None:
+    def _read_everything(self, rule: Rule, scope: CallScope, job: _Everything,
+                         manual: set[str]) -> None:
         def progress(count: int) -> None:
             job.count = count
 
         made, index, problem = None, None, ""
         try:
             made = packing.build(rule, scope, self.tickets, progress, job.stop.is_set,
-                                 Mode.EVERYTHING)
+                                 Mode.EVERYTHING, manual=manual, recordings=self.recordings)
             index = made.start(job.stop.is_set)  # not built at all for a package ended
         except PackingEnded:
             return
@@ -316,7 +594,7 @@ class Desk:
         return {"stage": "ready", "documents": len(job.package.documents),
                 "passages": sum(len(d.passages) for d in job.package.documents),
                 "held_whole": review["held_whole"], "held_reasons": review["held_reasons"],
-                "problems": review["problems"]}
+                "problems": review["problems"], "limit": review["limit"]}
 
     def end(self, generation: int) -> dict[str, Any]:
         with self._lock:
@@ -373,6 +651,8 @@ class Desk:
     def dispose(self, reason: str) -> None:
         """End whatever package there is. Reads nothing, so it cannot fail on the settings."""
         with self._lock:
+            if self._package is None and self._packing is None:
+                self._generation += 1  # a picker may still be open when recording ends
             self._drop(reason)
 
     # ----- inside ------------------------------------------------------------------
@@ -399,8 +679,11 @@ class Desk:
             if self._package is not None and self._generation == generation:
                 self._drop(reason)
 
-    def _drop(self, reason: str) -> None:
-        """Forget the package and its index, and stop its packing. Called with the lock held."""
+    def _clear_indexes(self) -> None:
+        self.picks.clear()
+        if self._addition:
+            self._addition.stop.set()
+            self._addition = None
         if self._index is not None:
             self._index.close()
         if self._packing is not None:
@@ -409,6 +692,13 @@ class Desk:
             self._everything.stop.set()
             if self._everything.index is not None:
                 self._everything.index.close()
+        self._everything = None
+
+    def _drop(self, reason: str) -> None:
+        """Forget the package and its index, and stop its packing. Called with the lock held."""
+        self._clear_indexes()
+        self._manual.clear()
+        self._initial = self._stored = None
         self._cancel_timer()
         self._cancel_timer = _nothing
         had = self._package is not None or self._packing is not None

@@ -68,6 +68,7 @@ class Mode(Enum):
 
 
 class Kind(Enum):
+    FILE = "file"
     FOLDER = "folder"
     TRACKER = "tracker"
 
@@ -88,6 +89,7 @@ class Source:
     path: str = ""  # folder sources: the absolute root
     project: str = ""  # tracker sources: the project key, for example "SSG"
     never: tuple[tuple[str, ...], ...] = ()  # folders inside the root, as path parts
+    removed_for: str | None = None  # in-memory block, distinct from an unlabelled saved row
 
 
 @dataclass(frozen=True)
@@ -171,10 +173,17 @@ def _parse_source(item: Any, known_clients: set[str]) -> Source:
     try:
         kind = Kind(entry.get("kind"))
     except ValueError:
-        raise RuleError("source 'kind' must be 'folder' or 'tracker'") from None
+        raise RuleError("source 'kind' must be 'folder', 'file' or 'tracker'") from None
     client = entry.get("client")
     if client is not None and (not isinstance(client, str) or client not in known_clients):
         raise RuleError("a source names a client that is not in the settings")
+    if kind is Kind.FILE:
+        if "project" in entry or "never" in entry:
+            raise RuleError("a file source takes only a path")
+        path = _root(entry.get("path"))
+        if path.endswith(("/", "\\")):
+            raise RuleError("a file source needs a file name")
+        return Source(_id(entry), kind, client, path=path)
     if kind is Kind.FOLDER:
         path = _root(entry.get("path"))
         if "project" in entry:
@@ -483,8 +492,10 @@ def relative_parts(source: Source, path: str) -> list[str] | None:
 
 
 def containing_sources(rule: Rule, path: str) -> list[tuple[Source, list[str]]]:
-    """Every folder source the path lies in or is the root of, outermost first."""
+    """Containing folders and exact file matches, outermost first."""
     found = [(s, relative_parts(s, path)) for s in rule.sources if s.kind is Kind.FOLDER]
+    found.extend((s, []) for s in rule.sources
+                 if s.kind is Kind.FILE and relative_parts(s, path) == [])
     return sorted(((s, rel) for s, rel in found if rel is not None), key=lambda m: -len(m[1]))
 
 

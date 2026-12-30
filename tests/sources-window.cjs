@@ -22,6 +22,15 @@ for (const colorScheme of ["light", "dark"]) test("Clients and sources by keyboa
     window.fetch = async (url, opts) => {
       const body = JSON.parse(opts.body || "{}");
       window.log.push({ url, ...body });
+      const picked = { folder: "/notes/Orchid", first: "/notes/Agenda & dates.md", second: "/notes/Brief.txt" };
+      const selection = body.kind === "folder" ? ["folder"] : ["first", "second"];
+      const rows = body.sources || [];
+      const places = Object.fromEntries(rows.map(row => [row.id, row.path || picked[row.token]]));
+      const summary = ["mine", ...(body.clients || []).map(c => c.id)].map(client => {
+        const read = rows.filter(r => r.client === "mine" || r.client === client).map(r => r.id);
+        return { client, read, send: rows.filter(r => r.client === "mine").map(r => r.id),
+          hidden: rows.filter(r => !read.includes(r.id)).map(r => r.id) };
+      });
       const answers = {
         "/api/app": { desktop: true },
         "/api/app/settings": { values: { model: "small" }, models: [{ name: "small", here: true }],
@@ -29,9 +38,11 @@ for (const colorScheme of ["light", "dark"]) test("Clients and sources by keyboa
           only_in_file: [], download: { running: false } },
         "/api/app/settings/check": { lines: ["Checked."] },
         "/api/app/settings/sources": {
-          load: { digest: "one", clients: [], sources: [], picker: true },
-          choose: { path: "/notes/Orchid" },
-          preview: { names: {}, places: { "source-1": "/notes/Orchid" }, summary: [{ client: "mine", read: [], send: [], hidden: ["source-1"] }] },
+          load: { digest: "one", clients: [], sources: [], picker: true, exists: false },
+          folder: {},
+          choose: { tokens: selection, names: selection.map(key => picked[key].split("/").pop()) },
+          preview: { names: Object.fromEntries((body.clients || []).map(c => [c.id, c.names[0]])),
+            places, summary, tokens: Object.fromEntries(rows.filter(r => r.token).map(r => [r.id, r.token + "-reviewed"])) },
           save: { needs_restart: true },
         }[body.action],
       };
@@ -54,9 +65,9 @@ for (const colorScheme of ["light", "dark"]) test("Clients and sources by keyboa
   await tab();
   assert.equal(await page.getByLabel("Pages for this client").isChecked(), false);
   await enter("add-folder");
-  await tab();
-  await page.keyboard.press("Enter");
+  await page.keyboard.type("/notes/Orchid");
   assert.equal(await page.getByLabel("Full folder path").inputValue(), "/notes/Orchid");
+  await tab();
   await tab();
   await page.keyboard.type("notes/old");
   await tab();
@@ -64,17 +75,44 @@ for (const colorScheme of ["light", "dark"]) test("Clients and sources by keyboa
   assert.equal(await owner.inputValue(), "");
   await page.keyboard.press("End");
   assert.equal(await owner.inputValue(), "client-1");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  const folder = page.getByLabel("Full folder path");
+  await page.getByText("Chosen: Orchid. Review before saving.", { exact: true }).waitFor();
+  assert.equal(await folder.getAttribute("placeholder"), "Orchid");
+  assert.equal(await folder.inputValue(), "");
   await enter("list-preview");
   assert.equal(await focus(), "list-review-title");
   const draft = await page.evaluate(() => window.log.find((q) => q.action === "preview"));
   assert.deepEqual(draft.clients, [{ id: "client-1", names: ["Orchid", "Orchid GmbH"] }]);
   assert.deepEqual(draft.sources[0].never, ["notes/old"]);
+  assert.deepEqual(draft.sources[0], { id: "source-1", kind: "folder", client: "client-1",
+    token: "folder", never: ["notes/old"] });
+  assert.match(await page.locator("#list-summary").innerText(), /can read from .*Orchid/);
   assert.ok(await fits());
+  // A token is bound to the client. Use a typed path for the reassignment check.
+  await folder.fill("/notes/Orchid");
+  await enter("list-preview");
+  assert.ok(await page.locator("#list-save").isVisible());
   page.once("dialog", async (d) => { assert.match(d.message(), /\/notes\/Orchid/); await d.accept(); });
   await page.getByRole("button", { name: "Remove client" }).press("Enter");
   assert.equal(await owner.inputValue(), "");
   assert.equal(await page.locator("#list-save").isVisible(), false);
+  await enter("add-file");
+  await page.getByLabel("Who is this for?").nth(1).selectOption("mine");
+  await page.getByRole("button", { name: "Choose files" }).press("Enter");
+  await page.getByText("Chosen: Brief.txt. Review before saving.", { exact: true }).waitFor();
+  const files = page.getByLabel("Full file path");
+  assert.equal(await files.count(), 2);
+  assert.equal(await files.first().getAttribute("placeholder"), "Agenda & dates.md");
+  assert.equal(await files.last().getAttribute("placeholder"), "Brief.txt");
+  assert.equal(await page.getByLabel("Who is this for?").nth(2).inputValue(), "mine");
   await enter("list-preview");
+  const latest = await page.evaluate(() => window.log.filter(q => q.action === "preview").at(-1));
+  assert.deepEqual(latest.sources.slice(1), ["first", "second"].map((token, i) =>
+    ({ id: "source-" + (i + 2), kind: "file", client: "mine", token })));
+  assert.ok(await fits());
   assert.match(await page.locator("#list-summary").innerText(), /stay hidden.*Orchid/);
   await tab();
   assert.equal(await focus(), "list-save");
@@ -84,6 +122,10 @@ for (const colorScheme of ["light", "dark"]) test("Clients and sources by keyboa
   assert.equal(save.digest, "one");
   assert.deepEqual(save.clients, []);
   assert.ok(!("client" in save.sources[0]));
+  assert.deepEqual(save.sources.slice(1), latest.sources.slice(1).map(row =>
+    ({ ...row, token: row.token + "-reviewed" })));
+  assert.deepEqual(await page.evaluate(() => window.log.filter(q => q.action === "choose")
+    .map(q => [q.kind, q.client])), [["folder", "client-1"], ["file", "mine"]]);
   assert.match(await page.locator("#list-saved").textContent(), /restart/);
   await page.waitForFunction(() => !document.getElementById("list-sources").childElementCount);
   await enter("edit-list");

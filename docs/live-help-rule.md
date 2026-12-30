@@ -10,7 +10,8 @@ Finish any recording and end any package first.
 
 1. Add each client and other spellings of their name. Each needs at least three letters.
    Leave sharing off unless your agreement lets pages go to Claude.
-2. Add a folder by its full path, or press **Choose folder** on Windows. The page checks
+2. Add a folder or a file by its full path. On Windows choose Mine or a client
+   and press **Choose folder** or **Choose files**. You can select several files. The page checks
    the path without listing anything inside. Choose a specific folder, outside the
    recordings. Avoid links, network drives, your whole home folder or a whole cloud
    folder. List any extra subfolders to skip, one per line.
@@ -31,6 +32,20 @@ open the list again. If the file has a mistake or an edit cannot be made safely,
 For example, the page can keep a list written across several lines but may need you to
 edit that list in the file. The editor accepts up to 50 clients and 50 sources and
 limits each request and file to 64 KiB.
+
+A file source permits just that file. The reader opens the parent one step at
+a time and never lists it for the file. Every containing source must allow the
+read, including when you pick a path by hand. Every containing source must
+also allow sending before Ask can send a passage. The notes inbox and recordings
+stay out. Removing a source changes the list only. The files stay where they are.
+
+Beta 4 and older refuse a list that contains `kind = "file"`. Remove file sources
+and save the list before going back. Temporary choices never change this file.
+
+The walk uses sorted names in each folder, depth first. It checks up to 20,000
+entries per source and stops at 5,000 usable files or 100,000 passages per package.
+A text file over 2 MB is skipped. When the review reports a limit, choose a
+smaller folder to check the files you need.
 
 ## People’s names
 
@@ -206,6 +221,12 @@ id = "acme-repo"
 kind = "folder"
 client = "acme"
 path = 'C:\Users\someone\GitHub\acme-site'
+
+[[sources]]
+id = "orchid-plan"
+kind = "file"
+client = "mine"
+path = 'C:/Garden/Orchid/plan.md'
 
 [[sources]]
 id = "plane-acme"
