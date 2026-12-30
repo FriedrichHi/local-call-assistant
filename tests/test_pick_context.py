@@ -386,7 +386,8 @@ def test_whole_choice_refusal_uses_settings_words_without_paths(call, case, word
     assert str(target) not in str(state["problems"])
     assert call.tmp_path.name not in str(state)
     if case in ("network", "link", "missing"):
-        assert Path(target).name not in str(state)
+        # On Windows a bare share has no name of its own: Path("//remote/share").name is "".
+        assert str(target).replace("\\", "/").rpartition("/")[2] not in str(state)
 
 
 def test_picked_folder_still_skips_nested_mount_in_everything(call, monkeypatch):
