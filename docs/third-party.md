@@ -18,6 +18,7 @@ They are downloaded from Hugging Face to your computer and are not part of this 
 
 | Library | For | Licence |
 |---|---|---|
+| [pypdf](https://github.com/py-pdf/pypdf) 7.4.2 | PDF text for call packages, included in Windows setup and optional with the `documents` extra | BSD-3-Clause |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with CTranslate2 | transcription | MIT |
 | [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause for its own code. The ready-made Linux package of version 18.1.1 contains FFmpeg with the video encoders x264 and x265, which are under the GPL |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name model | MIT |

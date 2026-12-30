@@ -120,7 +120,7 @@ function Step-Packages([string]$Uv) {
     Send-Progress 'packages' ('Downloading and installing the speech and recording parts (' + (Format-Size $megabytes) + '). This can take a few minutes.')
     $done = Invoke-Tool $Uv $arguments
     if ($done.Code -ne 0) { Stop-Setup 'packages' (Get-FailureKind $done.Lines) (Get-LastLines $done.Lines) }
-    $done = Invoke-Tool $p.Python @('-c', 'import local_call_assistant.desktop.starter, faster_whisper, av, numpy, onnxruntime')
+    $done = Invoke-Tool $p.Python @('-c', 'import local_call_assistant.desktop.starter, faster_whisper, av, numpy, onnxruntime, pypdf')
     if ($done.Code -ne 0) { Stop-Setup 'packages' 'other' (Get-LastLines $done.Lines) }
 }
 

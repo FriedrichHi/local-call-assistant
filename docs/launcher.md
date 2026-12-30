@@ -17,7 +17,7 @@ which licence. Nothing is downloaded before you press **Yes, set it up**.
 |---|---|---|---|
 | uv, the program that fetches the other parts. Skipped if you have uv 0.12 or newer | 16 MB | [github.com/astral-sh/uv](https://github.com/astral-sh/uv), version 0.14.0, checksum checked | MIT or Apache-2.0 |
 | Python 3.14, a copy of its own. Skipped if you have Python 3.14; yours is used and not changed | about 25 MB | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), fetched by uv | Python licence (PSF) |
-| Speech and recording parts: faster-whisper, CTranslate2, PyAV, ONNX Runtime, PyAudioWPatch and what they need, 25 packages | 92 MB | [pypi.org](https://pypi.org) | MIT, BSD and Apache-2.0. PyAV contains FFmpeg, which has LGPL and GPL parts |
+| Speech and recording parts: faster-whisper, CTranslate2, PyAV, ONNX Runtime, PyAudioWPatch, pypdf for PDF text and what they need, 26 packages | 92 MB | [pypi.org](https://pypi.org) | MIT, BSD and Apache-2.0. PyAV contains FFmpeg, which has LGPL and GPL parts |
 | Graphics card parts, only with an NVIDIA card: cuBLAS and what it needs | 629 MB | [pypi.org](https://pypi.org) | NVIDIA's own, **not open source** |
 | A Whisper speech model, the one you choose. Skipped if it is on the computer already | 75 MB to 2.9 GB | [huggingface.co/Systran](https://huggingface.co/Systran) | MIT |
 

@@ -106,7 +106,7 @@ In this order, for every file:
    handles, so a folder swapped for a link between the check and the opening is still
    refused. A file must be a plain file (not a link, pipe or device) with exactly one name: a
    hard link would be a forbidden file under an allowed name. Then a known text type, at most
-   2 MB, valid UTF-8. Cloud placeholders of Proton Drive and OneDrive are the one kind of
+   2 MB, valid UTF-8, or a supported [document](#document-checks) up to 25 MB. Cloud placeholders of Proton Drive and OneDrive are the one kind of
    reparse point let through.
 4. **The names.** Every folder and file name in the path, the root's own included, goes
    through the same text checks as passages: the whole path, then each name alone, with and
@@ -166,6 +166,54 @@ names match across any run of spaces and line breaks.
 What is held back is reported under an opaque label, the source and a short fingerprint of
 the path or ticket, with the passage number and the reason. Never with its name or text: the
 name of a held file can say as much as its content.
+
+### Document checks
+
+The same path checks come first for Word, Excel and PDF. A separate process
+receives the file bytes through a pipe. It gets no file path. It reads one
+document at a time, with up to 20 seconds and 512 MB. Python socket calls
+are blocked. It never follows links or external references, runs macros or
+scripts, opens attachments or unpacks files on disk. A stopped or failed
+reader costs just that file.
+
+The limits are 25 MB per document and 2 million characters of extracted text,
+including text used only for checks and extra readings of split words.
+Office archives can have up to 2,000 entries and 200 MB of unpacked data,
+counted as it is read. XML must be UTF-8 and free of document type and entity
+declarations. A broken part or a failed check keeps the entire document out.
+
+The reader checks the whole text before it makes any passages available.
+A clear credential holds the whole file. As in a text file, a random-looking
+string alone holds only the visible passage containing it. In check-only text
+it holds nothing. Technical fields such as creation dates and document IDs
+are skipped only when the value fits the field. The following extra material
+is checked locally and stays out of the package.
+
+- **Word** joins runs within a paragraph. Headers, footers, footnotes,
+  endnotes, comments, text boxes, tracked deletions, field instructions,
+  text marked hidden directly or by a style, and document properties are
+  checked separately from the visible body.
+- **Excel** reads sheets in workbook order. Hidden sheets, rows and columns,
+  sheet names, shared strings, comments, formulas and document properties
+  go through the checks. Visible cells use stored values and cached formula
+  results. Cells without saved results stay empty and are counted in review.
+  Built-in and custom date formats use the workbook's 1900 or
+  1904 calendar. The fictitious February 29, 1900 keeps the workbook out.
+  Each sheet uses the tab-separated table rules above.
+- **PDF** checks document information, document and page XML metadata,
+  annotation strings and supported appearance forms. A second reading
+  joins text split by positioning commands to check for credentials, other
+  clients and no-calls tags. A scan with an image and only invisible text
+  uses that text as the visible page. Beside ordinary text, invisible text
+  stays check-only. Encrypted PDFs and layers hidden by default keep the
+  file out. A local page or font warning skips that page. Structural
+  warnings keep the file out.
+
+These are text readers. They cannot see words in pictures, identify text
+covered by other objects or match a viewer's layout, colors and clipping.
+They do not inspect binary objects, embedded documents, scripts or earlier
+PDF revisions. Complex formatting can change what a viewer shows. See
+[the package guide](live-help-package.md#word-excel-and-pdf) for setup.
 
 ### The never-list by name
 

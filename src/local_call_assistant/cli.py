@@ -394,6 +394,10 @@ def _print_package(review: dict, timing: dict, searches: list[dict]) -> None:
         print(f"Problem: {problem}")
     for d in documents:
         print(f"  {d['changed'] or 'no date':10}  {d['source']}: {d['where']}  ({d['passages']} passages)")
+        if count := d.get("missing_results"):
+            print(f"    {count} formula {'cell has' if count == 1 else 'cells have'} no saved result.")
+        if d.get("missing_pages"):
+            print(f"    PDF pages that could not be read: {d['missing_pages']}")
     for result in searches:
         print(f"\nSearch: {result['words']}  ({result['milliseconds']} ms)")
         for f in result["found"]:

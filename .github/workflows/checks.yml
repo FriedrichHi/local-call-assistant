@@ -20,7 +20,7 @@ jobs:
         include:
           - { name: Linux oldest Python, os: ubuntu-latest, python: '3.11', extras: test }
           - { name: Linux newest Python, os: ubuntu-latest, python: '3.14', extras: test }
-          - { name: Windows, os: windows-latest, python: '3.14', extras: 'test,transcription,recording' }
+          - { name: Windows, os: windows-latest, python: '3.14', extras: 'test,transcription,recording,documents' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

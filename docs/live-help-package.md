@@ -111,6 +111,27 @@ take it off the saved list. The files stay where they are.
 There is no drag and drop because the browser gives the contents without the
 location needed to check the folders.
 
+## Word, Excel and PDF
+
+Choose a `.docx`, `.xlsx` or `.pdf` file just like a text file. You can also
+choose a folder that contains them. Each document counts as one file.
+Review counts PDF pages that could not be read, including pages without
+text. You can use the other pages. A scan can supply its own text layer.
+The reader does no image recognition.
+
+Excel rows stay with their sheet's first visible row. Dates use year-month-day
+order. You get the result last saved with a formula, which can be out of date.
+The reader never runs the formula. Cells without a saved result appear
+empty. Review shows how many there were.
+
+Old `.doc` and `.xls` files, slides, password-protected files and scans with
+no text stay out. A document can also be held because of a comment or another
+[part checked only for privacy](live-help-rule.md#document-checks).
+
+Windows setup includes the PDF reader. For a Python installation, include
+the `documents` extra, for example `python -m pip install ".[documents]"`
+from the project folder. Without it, only PDF support is missing.
+
 ## Search everything
 
 Once the package is started, "Also read everything of mine and this client's" reads every

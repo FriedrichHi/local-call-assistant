@@ -592,6 +592,8 @@ class Desk:
             return {"stage": "reading", "count": job.count}
         review = job.package.review()
         return {"stage": "ready", "documents": len(job.package.documents),
+                "missing_results": sum(d.missing_results for d in job.package.documents),
+                "missing_pages": sum(d.missing_pages for d in job.package.documents),
                 "passages": sum(len(d.passages) for d in job.package.documents),
                 "held_whole": review["held_whole"], "held_reasons": review["held_reasons"],
                 "problems": review["problems"], "limit": review["limit"]}

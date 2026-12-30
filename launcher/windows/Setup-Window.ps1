@@ -26,7 +26,7 @@ function Get-Plan([string]$Model, $Card) {
     } else {
         $rows += @{ What = "Python $version (a copy of its own in this folder)"; Megabytes = $parts.Python.Megabytes; From = $parts.Python.From; Licence = $parts.Python.Licence }
     }
-    $rows += @{ What = 'Speech and recording parts (faster-whisper, PyAV and others)'; Megabytes = $parts.Packages.Megabytes; From = $parts.Packages.From; Licence = $parts.Packages.Licence }
+    $rows += @{ What = 'Speech and recording parts (faster-whisper, PyAV, pypdf and others)'; Megabytes = $parts.Packages.Megabytes; From = $parts.Packages.From; Licence = $parts.Packages.Licence }
     if ($Card) {
         $rows += @{ What = 'Graphics card parts (NVIDIA cuBLAS)'; Megabytes = $parts.Gpu.Megabytes; From = $parts.Gpu.From; Licence = $parts.Gpu.Licence }
     }

@@ -4,6 +4,13 @@ There are no releases yet.
 
 ## Unreleased (0.2.0, now as beta 5)
 
+- **Documents (0.2.0b5)**. Add Word documents, Excel workbooks and PDFs
+  with text to a call. Review counts unreadable PDF pages and formula cells
+  without saved results. Hidden text such as comments can keep a whole
+  document out of the package.
+  Windows setup includes the PDF reader. Other installs can use the
+  `documents` extra.
+
 - **Folders and files (0.2.0b5)**. Choose a folder or individual files in
   Clients and sources or in the call package. Review before Start or Use.
   Keep a choice for the client or use it for this call only. Remove it

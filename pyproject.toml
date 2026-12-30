@@ -18,6 +18,7 @@ Changelog = "https://github.com/FriedrichHi/local-call-assistant/blob/main/CHANG
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+documents = ["pypdf>=7.4.2,<8"]
 # av 19 removed the open() argument faster-whisper 1.2 passes (metadata_errors).
 # onnxruntime from 1.31: before that, its usage data can't be switched off on Windows (__init__.py).
 transcription = ["faster-whisper>=1.2,<2", "av>=11,<19", "onnxruntime>=1.31,<2"]

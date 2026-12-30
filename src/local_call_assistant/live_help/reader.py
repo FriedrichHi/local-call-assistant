@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from local_call_assistant.live_help import documents
 from local_call_assistant.live_help.content import (has_no_calls_tag, has_strong_credential,
                                                     held_in_name, held_in_text, private_reason,
                                                     readings)
@@ -58,7 +59,7 @@ class Unsafe(Exception):
 @dataclass(frozen=True)
 class HeldBack:
     where: str  # an opaque label, with the passage number; never a name or the text
-    held: Held
+    held: Held | documents.Reason
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,9 @@ class Reading:
 
     entry_limit: bool = False
     byte_limit: bool = False
+    document_limit: bool = False
+    missing_pages: int = 0
+    missing_results: int = 0
 
     @property
     def held_whole(self) -> bool:
@@ -122,7 +126,7 @@ def allowed_path(rule: Rule, scope: CallScope, mode: Mode, path: str) -> Verdict
     return verdict
 
 
-def _held(where: str, held: Held) -> Reading:
+def _held(where: str, held: Held | documents.Reason) -> Reading:
     return Reading(where, held_back=(HeldBack(where, held),))
 
 
@@ -242,8 +246,10 @@ def _read_child(parent: _Folder, name: str) -> tuple[bytes | None, float]:
         if before is not None and (not opened.st_ino or (opened.st_dev, opened.st_ino)
                                    != (before.st_dev, before.st_ino)):
             raise Unsafe(name)
-        data = stream.read(MAX_FILE_BYTES + 1)
-    return (None if len(data) > MAX_FILE_BYTES else data), opened.st_mtime
+        limit = (documents.MAX_BYTES if os.path.splitext(fold(name))[1] in documents.FORMATS
+                 else MAX_FILE_BYTES)
+        data = stream.read(limit + 1)
+    return (None if len(data) > limit else data), opened.st_mtime
 
 
 # ----- files ------------------------------------------------------------------------
@@ -317,12 +323,19 @@ def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str
     """One file in an opened folder, after its path was allowed."""
     where = _path_label(rule, path)
     suffix = os.path.splitext(fold(name))[1]
-    if suffix not in TEXT_SUFFIXES:
+    if suffix in documents.UNSUPPORTED:
+        return _held(where, documents.UNSUPPORTED[suffix])
+    document = suffix in documents.FORMATS
+    if not document and suffix not in TEXT_SUFFIXES:
         return _held(where, Held.NOT_TEXT)
     try:
         data, changed = _read_child(folder, name)
         if data is None:
-            return replace(_held(where, Held.TOO_LARGE), byte_limit=True)
+            return replace(_held(where, Held.TOO_LARGE), byte_limit=not document,
+                           document_limit=document)
+        if document:
+            reading = _document(rule, scope, path, where, data, suffix)
+            return replace(reading, changed=changed) if reading.passages else reading
         text = data.decode("utf-8-sig")
     except (Unsafe, OSError) as error:
         return _held(where, _disk_reason(error))
@@ -334,8 +347,68 @@ def _read_in(rule: Rule, scope: CallScope, folder: _Folder, name: str, path: str
     return replace(reading, changed=changed) if reading.passages else reading
 
 
+def _split_reason(rule: Rule, scope: CallScope, text: str) -> Held | None:
+    """Only these checks also apply when layout gaps have been removed."""
+    if "\x00" in text:
+        return Held.UNREADABLE
+    if has_no_calls_tag(text):
+        return Held.NO_CALLS_TAG
+    if has_strong_credential(text):
+        return Held.CREDENTIALS
+    if any(mentions_other_client(rule, scope, t) for t in readings(text)):
+        return Held.OTHER_CLIENT
+    return None
+
+
+def _hidden_reason(rule: Rule, scope: CallScope, private: str, visible: str) -> Held | None:
+    """Check hidden passages and the boundary, without the weak-token test."""
+    parts = _passages(private)
+    if any(len(part) > MAX_PASSAGE_CHARS for part in parts):
+        return Held.TOO_LARGE
+    together = private + "\n\n" + visible
+    if has_strong_credential(together):
+        return Held.CREDENTIALS
+    reason = private_reason(rule, scope, together)
+    if reason:
+        return reason
+    for part in [private, *parts]:
+        reason = _split_reason(rule, scope, part) or private_reason(rule, scope, part)
+        if reason:
+            return reason
+    return None
+
+
+def _document(rule: Rule, scope: CallScope, path: str, where: str,
+              data: bytes, suffix: str) -> Reading:
+    try:
+        result = documents.extract(data, suffix)
+        private = "\n\n".join(result.private)
+        visible = "\n\n".join(result.visible)
+        for text in (private, visible):
+            if re.search(r"(?im)^[ \t]*type:[ \t]*call-note[ \t]*\r?$", text):
+                return _held(where, Held.INBOX)
+        if result.joined:
+            reason = _split_reason(rule, scope, "\n\n".join(result.joined))
+            if reason:
+                return _held(where, reason)
+        if private:
+            reason = _hidden_reason(rule, scope, private, visible)
+            if reason:
+                return _held(where, reason)
+        if not visible.strip():
+            return _held(where, documents.Reason.SCAN if suffix == ".pdf" else Held.NOT_TEXT)
+        sheets = result.visible if suffix == ".xlsx" else None
+        reading = _check_passages(rule, scope, path, where, visible, ".md", sheets=sheets)
+        return replace(reading, missing_pages=result.missing, missing_results=result.missing_results)
+    except documents.Refused as error:
+        return _held(where, {documents.Reason.DAMAGED: Held.UNREADABLE,
+                             documents.Reason.LARGE: Held.TOO_LARGE}.get(error.reason, error.reason))
+    except Exception:
+        return _held(where, Held.ERROR)
+
+
 def _check_passages(rule: Rule, scope: CallScope, shown: str, where: str,
-                    text: str, suffix: str = "") -> Reading:
+                    text: str, suffix: str = "", *, sheets: list[str] | None = None) -> Reading:
     """Check the original text before any repeated header can separate neighbours."""
     try:
         if "\x00" in text:
@@ -356,7 +429,9 @@ def _check_passages(rule: Rule, scope: CallScope, shown: str, where: str,
         private = private_reason(rule, scope, "\n".join(paragraphs))
         if private is not None:
             return _held(where, private)
-        groups = _passage_groups(text, paragraphs, suffix)
+        groups = (_passage_groups(text, paragraphs, suffix) if sheets is None else
+                  (group for sheet in sheets
+                   for group in _passage_groups(sheet, _passages(sheet), ".xlsx")))
         return _checked_groups(rule, scope, shown, where, groups)
     except _TooLarge:
         return _held(where, Held.TOO_LARGE)
@@ -416,10 +491,12 @@ class _TooLarge(Exception):
 
 
 def _passage_groups(text: str, paragraphs: list[str], suffix: str) -> Iterator[_Group]:
-    if suffix in {".csv", ".tsv"}:
+    if suffix in {".csv", ".tsv", ".xlsx"}:
         try:
             table = _delimited_table(text, suffix)
         except csv.Error:
+            if suffix == ".xlsx":
+                raise
             table = None  # discard the entire parse, use ordinary paragraphs
         if table:
             yield _Group(paragraphs, table)
@@ -449,14 +526,14 @@ def _delimited_table(text: str, suffix: str) -> list[str] | None:
         start = end
         return _LINE_BREAKS.sub("\n", raw)
 
-    for delimiter in (("\t",) if suffix == ".tsv" else (",", ";", "\t")):
+    for delimiter in (("\t",) if suffix in {".tsv", ".xlsx"} else (",", ";", "\t")):
         source.seek(0)
         rows = csv.reader(lines(), delimiter=delimiter, strict=True)
         try:
             fields = next(rows, [])
         except csv.Error:
             continue  # e.g. a quoted header followed by a semicolon
-        if len(fields) >= 2:
+        if len(fields) >= 2 or (fields and suffix == ".xlsx"):
             header = record()
             return _pack_table(header, (record() for _ in rows), len(text))
     return None
