@@ -269,8 +269,11 @@ def test_parts_and_acknowledgement(manager):
     assert u.parts_size(OFFER | dict(gpu_requirements_sha256="old"), OFFER) == 721
     a.controls.setup = Mock(held=False)
     a.controls.setup.record.return_value = OFFER | dict(requirements_sha256="old")
+    a.controls.setup.gpu_here.return_value = False
+    assert u.parts_size(a.controls.setup.record(), OFFER, a.controls.setup) == 721
+    a.controls.setup.gpu_here.return_value = True
     ticket = ready(a)
-    assert a.parts == 721
+    assert a.parts == 92
     with pytest.raises(u.Refused, match="Confirm"):
         a.start("install", ticket)
 

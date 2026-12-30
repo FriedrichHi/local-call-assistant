@@ -6,7 +6,10 @@ says what the test tells it to. The real thing is tried on GitHub's Windows mach
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import os
 import re
 import sys
 import time
@@ -107,8 +110,9 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     sys.path[:] = before
 
 
-def run(setup: FirstStart, model: str = "tiny", card: bool = True) -> dict[str, object]:
-    setup.begin(model, card)
+def run(setup: FirstStart, model: str = "tiny", card: bool = True,
+        megabytes: int | None = None) -> dict[str, object]:
+    setup.begin(model, card, megabytes)
     deadline = time.monotonic() + 30
     while setup.running() and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -252,34 +256,188 @@ def test_a_stop_that_comes_at_the_very_end_still_stops(bench: Bench) -> None:
     assert (bench.folder / "parts" / first_start.RECORD_FILE).read_text() == record
 
 
-def test_the_summary_counts_exactly_what_the_run_fetches(bench: Bench) -> None:
-    # Parts of an older version, with graphics card parts whose list has not changed:
-    # new parts bring those again, so they count as a download.
+CARD_FILE = "nvidia/bin/card.dll"
+CARD_RECORD = "card_math-1.2.dist-info/RECORD"
+
+
+@pytest.fixture
+def update(bench: Bench) -> FirstStart:
+    install_model("tiny")
+    wanted = bench.folder / installed.PROGRAM_FOLDER / first_start.GPU_REQUIREMENTS
+    wanted.write_text("card-math==1.2 \\\n    --hash=sha256:aa\ncard-tools==2 --hash=sha256:bb\n")
     parts = bench.folder / "parts"
-    parts.mkdir()
+    for file, record in [(CARD_FILE, CARD_RECORD), ("nvidia/tool.dll", "card_tools-2.dist-info/RECORD")]:
+        (parts / file).parent.mkdir(parents=True, exist_ok=True)
+        data = file.encode()
+        (parts / file).write_bytes(data)
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+        (parts / record).parent.mkdir()
+        (parts / record).write_text(f"{file},sha256={digest},{len(data)}\n{record},,\n")
+    (parts / "nvidia/extra").touch()
     (parts / first_start.RECORD_FILE).write_text(json.dumps({
         "version": 1, "requirements_sha256": "other", "set_up": "2026-01-01T00:00:00",
-        "gpu_requirements_sha256": first_start.sha256_of(
-            bench.folder / installed.PROGRAM_FOLDER / first_start.GPU_REQUIREMENTS)}))
-    setup = bench.setup()
-    state = setup.state()
-    assert state["reason"] == first_start.OUTDATED and not state["gpu"]["here"]
+        "gpu_requirements_sha256": first_start.sha256_of(wanted)}))
+    return bench.setup()
+
+
+def installs(bench: Bench) -> list[str]:
+    return [Path(call[call.index("-r") + 1]).name for call in bench.calls() if call[:1] == ["pip"]]
+
+
+def test_the_summary_counts_exactly_what_the_run_fetches(bench: Bench, update: FirstStart) -> None:
+    state = update.state()
+    assert state["reason"] == first_start.OUTDATED and state["gpu"]["here"]
     shown = state["plans"]["tiny"]["card"]
-    assert shown == {"parts": True, "gpu": True, "model": True, "megabytes": 92 + 629 + 75,
-                     "disk": 330 + 1100 + 75, "program_disk": 1430}
-    assert state["plans"]["tiny"]["no_card"]["megabytes"] == 92 + 75
-    with pytest.raises(first_start.SetupError) as refused:
-        setup.begin("tiny", True, megabytes=92 + 75)  # what a page showed without the card
-    assert "changed since this page showed it" in refused.value.problem.what
-    assert not setup.running() and not bench.calls()
-    setup.begin("tiny", True, megabytes=shown["megabytes"])
-    while setup.running():
-        time.sleep(0.05)
-    assert setup.state()["problem"] is None
-    installs = [Path(call[call.index("-r") + 1]).name for call in bench.calls() if call[:1] == ["pip"]]
-    assert installs == [first_start.REQUIREMENTS, first_start.GPU_REQUIREMENTS]
-    after = setup.state()["plans"]["tiny"]["card"]
-    assert after["megabytes"] == 75 and not after["parts"] and not after["gpu"]  # the stand-in leaves no model
+    assert shown == {"parts": True, "gpu": False, "model": False, "megabytes": 92,
+                     "disk": 330, "program_disk": 330}
+    assert update.plan(first_start.Choice("tiny", True)).megabytes == 92
+    assert state["plans"]["tiny"]["no_card"]["megabytes"] == 92
+    parts = update.parts
+    before = (parts / CARD_FILE).stat()
+    gpu = update.record()["gpu_requirements_sha256"]
+    state = run(update, megabytes=shown["megabytes"])
+    assert state["problem"] is None and state["steps"][1]["text"] == "Kept from before"
+    assert installs(bench) == [first_start.REQUIREMENTS]
+    assert [call[0] for call in bench.calls()] == ["pip", "-c", "-m"]
+    assert os.path.samestat(before, (parts / CARD_FILE).stat())
+    assert (parts / CARD_RECORD).is_file() and (parts / "nvidia/tool.dll").is_file()
+    assert not (parts / "nvidia/extra").exists()
+    assert update.record()["gpu_requirements_sha256"] == gpu
+    assert state["plans"]["tiny"]["card"]["megabytes"] == 0
+
+
+@pytest.mark.parametrize("failure", ["stop", "imports"])
+def test_until_the_swap_the_old_parts_stay_whole(
+        bench: Bench, update: FirstStart, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    before = update.record()
+    link = os.link
+
+    def stop_after_link(source: Path, target: Path) -> None:
+        link(source, target)
+        update.stop()
+
+    if failure == "stop":
+        monkeypatch.setattr(os, "link", stop_after_link)
+    else:
+        bench.say({"imports": "fail"})
+    state = run(update)
+    expected = "stopped" if failure == "stop" else "Speech and recording parts"
+    assert expected in state["problem"]["what"]
+    assert installs(bench) == ([] if failure == "stop" else [first_start.REQUIREMENTS])
+    assert update.record() == before and (update.parts / CARD_FILE).read_text() == CARD_FILE
+    assert (update.parts / "nvidia/extra").exists()
+
+
+def test_after_a_crash_between_renames_the_old_parts_are_put_back(bench: Bench, update: FirstStart) -> None:
+    before = update.record()
+    update.parts.rename(bench.folder / "parts.old")
+    (bench.folder / "parts.part").mkdir()
+    restart = bench.setup()
+    assert restart.record() == before and (restart.parts / CARD_FILE).read_text() == CARD_FILE
+    assert restart.state()["plans"]["tiny"]["card"]["megabytes"] == 92
+
+
+def test_damage_asks_again_before_any_download(bench: Bench, update: FirstStart) -> None:
+    (update.parts / CARD_FILE).write_bytes(b"x" * len(CARD_FILE))
+    assert update.state()["plans"]["tiny"]["card"]["megabytes"] == 92
+    state = run(update)
+    assert state["problem"]["what"] == first_start.more_than_shown().what
+    assert state["problem"]["action"] == first_start.NONE and not bench.calls()
+    assert state["plans"]["tiny"]["card"]["megabytes"] == 721
+    with pytest.raises(first_start.SetupError):
+        update.again(state["run"])
+    with pytest.raises(first_start.SetupError):
+        update.begin("tiny", True, megabytes=92)
+    assert not bench.calls()
+    assert run(update, megabytes=721)["problem"] is None
+    assert installs(bench) == [first_start.REQUIREMENTS, first_start.GPU_REQUIREMENTS]
+    assert update.state()["gpu"]["here"]
+
+
+@pytest.mark.parametrize("change", ["missing", "size", "version", "list"])
+def test_card_parts_that_cannot_be_kept_count_from_the_start(
+        bench: Bench, update: FirstStart, change: str) -> None:
+    assert update.state()["gpu"]["here"]
+    if change == "missing":
+        (update.parts / "nvidia/tool.dll").unlink()
+    elif change == "size":
+        (update.parts / CARD_FILE).write_bytes(b"short")
+    elif change == "version":
+        wrong = (update.parts / CARD_RECORD).parent.rename(update.parts / "card_math-1.20.dist-info")
+        record = wrong / "RECORD"
+        record.write_text(record.read_text().replace("1.2", "1.20"))
+    else:
+        wanted = bench.folder / installed.PROGRAM_FOLDER / first_start.GPU_REQUIREMENTS
+        wanted.write_text(wanted.read_text().replace("sha256:aa", "sha256:cc"))
+    assert update.state()["plans"]["tiny"]["card"]["megabytes"] == 721
+    assert run(update)["problem"] is None
+    assert installs(bench) == [first_start.REQUIREMENTS, first_start.GPU_REQUIREMENTS]
+
+
+def test_without_the_card_the_update_leaves_its_files_out(bench: Bench, update: FirstStart) -> None:
+    assert run(update, card=False)["problem"] is None
+    assert installs(bench) == [first_start.REQUIREMENTS]
+    assert not (update.parts / "nvidia").exists() and "gpu_requirements_sha256" not in update.record()
+
+
+@pytest.mark.parametrize("path", ["absolute", "C:card.dll", "nvidia/../nvidia/bin/card.dll", "link"])
+def test_a_record_cannot_take_a_path_by_another_way(update: FirstStart, path: str) -> None:
+    record = update.parts / CARD_RECORD
+    assert update.state()["gpu"]["here"]
+    if path == "absolute":
+        path = str(update.parts / CARD_FILE)
+    elif path == "link":
+        try:
+            (update.parts / "link").symlink_to(update.parts / "nvidia", target_is_directory=True)
+        except OSError:
+            pytest.skip("this computer cannot make a link")
+        path = "link/bin/card.dll"
+    record.write_text(record.read_text().replace(CARD_FILE, path))
+    assert update.state()["plans"]["tiny"]["card"]["megabytes"] == 721
+
+
+def test_a_clash_asks_again_and_overwrites_nothing(bench: Bench, update: FirstStart) -> None:
+    record = update.parts / CARD_RECORD
+    other = "parts/module.py"
+    (update.parts / other).parent.mkdir()
+    (update.parts / CARD_FILE).rename(update.parts / other)
+    record.write_text(record.read_text().replace(CARD_FILE, other))
+    state = run(update)
+    assert state["problem"]["what"] == first_start.more_than_shown().what
+    assert installs(bench) == [first_start.REQUIREMENTS]
+    assert state["plans"]["tiny"]["card"]["megabytes"] == 721
+    assert (update.parts / other).read_text() == CARD_FILE
+    assert (bench.folder / "parts.part" / other).read_text() == "made by the stand-in"
+
+
+def test_the_file_is_checked_at_its_new_place(
+        bench: Bench, update: FirstStart, monkeypatch: pytest.MonkeyPatch) -> None:
+    def bad_copy(source: Path, target: Path) -> None:
+        target.write_bytes(b"x" * source.stat().st_size)
+
+    monkeypatch.setattr(os, "link", bad_copy)
+    state = run(update)
+    assert state["problem"]["what"] == first_start.more_than_shown().what
+    assert not bench.calls() and (update.parts / CARD_FILE).read_text() == CARD_FILE
+
+
+@pytest.mark.parametrize("room", [True, False])
+def test_where_linking_fails_a_copy_needs_room(
+        bench: Bench, update: FirstStart, monkeypatch: pytest.MonkeyPatch, room: bool) -> None:
+    def no_link(source: Path, target: Path) -> None:
+        raise OSError
+
+    monkeypatch.setattr(os, "link", no_link)
+    monkeypatch.setattr(first_start, "_free_megabytes", lambda folder: 2000 if room else 330)
+    before = (update.parts / CARD_FILE).stat()
+    state = run(update)
+    if room:
+        assert state["problem"] is None and installs(bench) == [first_start.REQUIREMENTS]
+        assert not os.path.samestat(before, (update.parts / CARD_FILE).stat())
+    else:
+        assert "not enough room" in state["problem"]["what"] and state["problem"]["action"] == "retry"
+        assert not bench.calls() and state["reason"] == first_start.OUTDATED
+    assert (update.parts / CARD_FILE).read_text() == CARD_FILE
 
 
 def test_trying_again_takes_the_choice_that_was_confirmed(bench: Bench) -> None:
