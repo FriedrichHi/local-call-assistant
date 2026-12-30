@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: FriedrichHirler.LocalCallAssistant
-PackageVersion: 0.1.0.100
+# FILL IN FROM THE RELEASE: four numbers, as Windows lists the installed program.
+PackageVersion: 0.2.0.100
 PackageLocale: en-US
 Publisher: Friedrich Hirler
 PublisherUrl: https://github.com/FriedrichHi
@@ -14,8 +15,8 @@ LicenseUrl: https://github.com/FriedrichHi/local-call-assistant/blob/main/LICENS
 ShortDescription: Turns calls into transcripts on your own computer, once you confirm consent.
 Description: |-
   Local Call Assistant records a call or takes a recording you already have, and turns it into a transcript on your own computer. For every recording it wants you to confirm that everyone agreed, or that only your own voice can be heard. Until you do, it doesn't record, and an added file is only stored. It can't check your answer.
-  The first start downloads the speech recognition after you say yes. No sound leaves your computer unless you switch on a second computer or the page on your phone, or keep the folder with your recordings on a network or in a folder that syncs. Summaries are optional and off by default. If you switch them on, you decide for each recording. The text and a random ID then go to Claude, or to your own Hermes server and the AI company behind it. A filter tries to take out surnames and contact details first, but it misses some, and people can still be recognized. Help during a call is experimental and off by default, and nothing goes to Claude without your yes in that call. At the press of a button it then gets about the last 90 seconds of the live text and passages from files and tickets you chose, after the same filter, or the search words exactly as you confirmed them.
-  This is a young project. Recording on Windows is experimental and was only tested with simulated sound devices. The others in a call don't see that you record, so you have to tell them. Following the law stays your responsibility.
+  The first start downloads the speech recognition after you say yes. No sound leaves your computer unless you switch on a second computer or the page on your phone, or keep the folder with your recordings on a network or in a folder that syncs. Summaries are optional and off by default. If you switch them on, you decide for each recording. The text and a random ID then go to Claude, or to your own Hermes server and the AI company behind it. A filter tries to take out surnames and contact details first, but it misses some, and people can still be recognized. You can choose to leave names in. Help during a call is experimental and off by default, and nothing goes to Claude without your yes in that call. When you ask, it then gets your question, live text from the part of the call you chose, passages from files and tickets you chose and, if you ask further, earlier questions and answers, after the same filter, or the search words exactly as you confirmed them. The program does not encrypt its files, so use disk encryption.
+  This is a young project. Recording on Windows is experimental, and changing the microphone or speakers during a call was only tested with simulated sound. The others in a call don't see that you record, so you have to tell them. Following the law stays your responsibility.
 Moniker: local-call-assistant
 Tags:
 - call-recorder
