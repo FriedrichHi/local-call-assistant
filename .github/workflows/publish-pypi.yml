@@ -1,0 +1,72 @@
+name: Publish to PyPI
+# Never runs by itself. Somebody starts it by hand on a version tag, and the environment "pypi" can
+# ask for one more approval. PyPI trusts this file directly, so no password or token is stored.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: The tag must name the version in pyproject.toml
+        run: |
+          python - <<'PY'
+          import os, tomllib
+          version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          if os.environ["GITHUB_REF_NAME"] != "v" + version:
+              raise SystemExit(f"The tag is {os.environ['GITHUB_REF_NAME']}, but the program says {version}.")
+          PY
+      # The only difference between the tag and what is published: links in the README that PyPI can follow.
+      - run: python packaging/pypi_readme.py README.md "$GITHUB_SHA"
+      - run: python -m pip install build==1.6.1 twine==7.0.0
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Exactly one wheel and one source archive of this version
+        run: |
+          python - <<'PY'
+          import email, os, pathlib, tarfile, zipfile
+          name, version = "local_call_assistant", os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          wheel, source = f"{name}-{version}-py3-none-any.whl", f"{name}-{version}.tar.gz"
+          found = sorted(path.name for path in pathlib.Path("dist").iterdir())
+          if found != [wheel, source]:
+              raise SystemExit(f"Unexpected files: {found}")
+          texts = [zipfile.ZipFile(f"dist/{wheel}").read(f"{name}-{version}.dist-info/METADATA"),
+                   tarfile.open(f"dist/{source}").extractfile(f"{name}-{version}/PKG-INFO").read()]
+          for text in texts:
+              inside = email.message_from_bytes(text)
+              if (inside["Name"].replace("-", "_"), inside["Version"]) != (name, version):
+                  raise SystemExit(f"Unexpected package inside: {inside['Name']} {inside['Version']}")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/local-call-assistant
+    permissions:
+      id-token: write # proves to PyPI that this workflow is the one it trusts
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
