@@ -526,7 +526,8 @@
     if (mine !== opening || at !== screen) return false;
     if (status !== 200) return false;
     state = answer;
-    if (!choice || !model(choice.model)) choice = { model: state.suggested, card: Boolean(state.card) };
+    if (!choice) choice = { model: state.initial_model ?? state.suggested, card: Boolean(state.card) };
+    else if (!model(choice.model)) choice = { model: state.suggested, card: Boolean(state.card) };
     // A run that another window started is shown with its own choice, not with this window's.
     if (state.running && state.choice) choice = { model: state.choice.model, card: state.choice.graphics_card };
     if (state.running) { progress(); watch(); } else if (state.result && state.held) finish(); else welcome();

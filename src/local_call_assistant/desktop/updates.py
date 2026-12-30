@@ -88,7 +88,9 @@ def parts_size(record: dict[str, Any], offer: dict[str, Any], setup: FirstStart 
     changed = gpu is not None and gpu != offer["gpu_requirements_sha256"]
     if not changed and record.get("requirements_sha256") == offer["requirements_sha256"]:
         return 0
-    if changed or (gpu is not None and setup is not None and not setup.gpu_here(record, fresh=True)):
+    if gpu is not None and setup is not None:
+        changed = not setup.gpu_here(record, fresh=True, offered=offer["gpu_requirements_sha256"])
+    if changed:
         return offer["parts_megabytes"] + offer["gpu_megabytes"]
     return offer["parts_megabytes"]
 

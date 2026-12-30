@@ -124,6 +124,7 @@ def test_everything_is_fetched_after_a_yes_and_then_nothing_is_missing(bench: Be
     setup = bench.setup()
     first = setup.state()
     assert first["needed"] and first["reason"] == first_start.MISSING and setup.held
+    assert (first["gpu"]["megabytes"], first["gpu"]["disk"]) == (553, 772)
     assert first["steps"] == [] and first["suggested"] == "large-v3"
     assert not (bench.folder / "parts").exists()  # looking changes nothing
     state = run(setup)
@@ -146,7 +147,9 @@ def test_everything_is_fetched_after_a_yes_and_then_nothing_is_missing(bench: Be
 
 def test_every_file_is_checked_and_only_the_own_tools_run(bench: Bench) -> None:
     run(bench.setup())
-    install = bench.calls()[0]
+    install, gpu = bench.calls()[:2]
+    assert "--no-deps" not in install
+    assert "--no-deps" in gpu and "--require-hashes" in gpu
     assert install[:2] == ["pip", "install"]
     for wanted in ("--require-hashes", "--only-binary", ":all:", "--target"):
         assert wanted in install
@@ -260,19 +263,26 @@ CARD_FILE = "nvidia/bin/card.dll"
 CARD_RECORD = "card_math-1.2.dist-info/RECORD"
 
 
+def package(parts: Path, record: str, *files: str) -> None:
+    rows = []
+    for file in files:
+        (parts / file).parent.mkdir(parents=True, exist_ok=True)
+        data = file.encode()
+        (parts / file).write_bytes(data)
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+        rows.append(f"{file},sha256={digest},{len(data)}")
+    (parts / record).parent.mkdir()
+    (parts / record).write_text("\n".join([*rows, f"{record},,", ""]))
+
+
 @pytest.fixture
 def update(bench: Bench) -> FirstStart:
     install_model("tiny")
     wanted = bench.folder / installed.PROGRAM_FOLDER / first_start.GPU_REQUIREMENTS
     wanted.write_text("card-math==1.2 \\\n    --hash=sha256:aa\ncard-tools==2 --hash=sha256:bb\n")
     parts = bench.folder / "parts"
-    for file, record in [(CARD_FILE, CARD_RECORD), ("nvidia/tool.dll", "card_tools-2.dist-info/RECORD")]:
-        (parts / file).parent.mkdir(parents=True, exist_ok=True)
-        data = file.encode()
-        (parts / file).write_bytes(data)
-        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
-        (parts / record).parent.mkdir()
-        (parts / record).write_text(f"{file},sha256={digest},{len(data)}\n{record},,\n")
+    package(parts, CARD_RECORD, CARD_FILE)
+    package(parts, "card_tools-2.dist-info/RECORD", "nvidia/tool.dll")
     (parts / "nvidia/extra").touch()
     (parts / first_start.RECORD_FILE).write_text(json.dumps({
         "version": 1, "requirements_sha256": "other", "set_up": "2026-01-01T00:00:00",
@@ -282,6 +292,41 @@ def update(bench: Bench) -> FirstStart:
 
 def installs(bench: Bench) -> list[str]:
     return [Path(call[call.index("-r") + 1]).name for call in bench.calls() if call[:1] == ["pip"]]
+
+
+def test_an_old_list_keeps_only_the_current_cublas(bench: Bench) -> None:
+    from local_call_assistant.desktop.updates import parts_size
+
+    install_model("tiny")
+    program = bench.folder / installed.PROGRAM_FOLDER
+    wanted = program / first_start.GPU_REQUIREMENTS
+    wanted.write_bytes((REPOSITORY / "launcher/windows" / first_start.GPU_REQUIREMENTS).read_bytes())
+    parts = bench.folder / "parts"
+    cublas = "nvidia_cublas_cu12-12.9.2.10.dist-info/RECORD"
+    nvrtc = "nvidia_cuda_nvrtc_cu12-12.9.86.dist-info/RECORD"
+    library = "nvidia/cublas/bin/cublasLt64_12.dll"
+    package(parts, cublas, "nvidia/cublas/bin/cublas64_12.dll", library)
+    package(parts, nvrtc, "nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll")
+    old = {"version": 1, "requirements_sha256": first_start.sha256_of(program / first_start.REQUIREMENTS),
+           "gpu_requirements_sha256": "a" * 64, "set_up": True}
+    (parts / first_start.RECORD_FILE).write_text(json.dumps(old))
+    setup = bench.setup()
+    current = first_start.sha256_of(wanted)
+    offer = dict(old, gpu_requirements_sha256=current, parts_megabytes=92, gpu_megabytes=553)
+    assert parts_size(old, offer, setup) == 92
+    assert parts_size(old, dict(offer, gpu_requirements_sha256="b" * 64), setup) == 645
+    manifest = parts / cublas
+    complete = manifest.read_text()
+    manifest.write_text(complete.split("\n", 1)[1])
+    assert setup.state()["plans"]["tiny"]["card"]["megabytes"] == 645
+    manifest.write_text(complete)
+    assert setup.state()["plans"]["tiny"]["card"]["gpu"] is False
+    assert run(setup, megabytes=92)["problem"] is None
+    assert installs(bench) == [first_start.REQUIREMENTS]
+    assert (parts / library).read_text() == library
+    assert not (parts / "nvidia/cuda_nvrtc").exists()
+    assert not (parts / nvrtc).exists()
+    assert setup.record()["gpu_requirements_sha256"] == current and setup.reason() is None
 
 
 def test_the_summary_counts_exactly_what_the_run_fetches(bench: Bench, update: FirstStart) -> None:
@@ -343,13 +388,13 @@ def test_damage_asks_again_before_any_download(bench: Bench, update: FirstStart)
     state = run(update)
     assert state["problem"]["what"] == first_start.more_than_shown().what
     assert state["problem"]["action"] == first_start.NONE and not bench.calls()
-    assert state["plans"]["tiny"]["card"]["megabytes"] == 721
+    assert state["plans"]["tiny"]["card"]["megabytes"] == 645
     with pytest.raises(first_start.SetupError):
         update.again(state["run"])
     with pytest.raises(first_start.SetupError):
         update.begin("tiny", True, megabytes=92)
     assert not bench.calls()
-    assert run(update, megabytes=721)["problem"] is None
+    assert run(update, megabytes=645)["problem"] is None
     assert installs(bench) == [first_start.REQUIREMENTS, first_start.GPU_REQUIREMENTS]
     assert update.state()["gpu"]["here"]
 
@@ -368,8 +413,8 @@ def test_card_parts_that_cannot_be_kept_count_from_the_start(
         record.write_text(record.read_text().replace("1.2", "1.20"))
     else:
         wanted = bench.folder / installed.PROGRAM_FOLDER / first_start.GPU_REQUIREMENTS
-        wanted.write_text(wanted.read_text().replace("sha256:aa", "sha256:cc"))
-    assert update.state()["plans"]["tiny"]["card"]["megabytes"] == 721
+        wanted.write_text(wanted.read_text() + "another==1 --hash=sha256:cc\n")
+    assert update.state()["plans"]["tiny"]["card"]["megabytes"] == 645
     assert run(update)["problem"] is None
     assert installs(bench) == [first_start.REQUIREMENTS, first_start.GPU_REQUIREMENTS]
 
@@ -393,7 +438,7 @@ def test_a_record_cannot_take_a_path_by_another_way(update: FirstStart, path: st
             pytest.skip("this computer cannot make a link")
         path = "link/bin/card.dll"
     record.write_text(record.read_text().replace(CARD_FILE, path))
-    assert update.state()["plans"]["tiny"]["card"]["megabytes"] == 721
+    assert update.state()["plans"]["tiny"]["card"]["megabytes"] == 645
 
 
 def test_a_clash_asks_again_and_overwrites_nothing(bench: Bench, update: FirstStart) -> None:
@@ -405,7 +450,7 @@ def test_a_clash_asks_again_and_overwrites_nothing(bench: Bench, update: FirstSt
     state = run(update)
     assert state["problem"]["what"] == first_start.more_than_shown().what
     assert installs(bench) == [first_start.REQUIREMENTS]
-    assert state["plans"]["tiny"]["card"]["megabytes"] == 721
+    assert state["plans"]["tiny"]["card"]["megabytes"] == 645
     assert (update.parts / other).read_text() == CARD_FILE
     assert (bench.folder / "parts.part" / other).read_text() == "made by the stand-in"
 
@@ -576,7 +621,7 @@ def test_too_little_room_is_said_before_anything_is_fetched(
         bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(first_start, "_free_megabytes", lambda folder: 100)
     problem = run(bench.setup())["problem"]
-    assert "not enough room" in problem["what"] and "1430 MB" in problem["what"]
+    assert "not enough room" in problem["what"] and "1102 MB" in problem["what"]
     assert not bench.calls()
 
 
@@ -641,6 +686,26 @@ def test_the_sizes_are_the_ones_the_launcher_shows() -> None:
     assert numbers("Gpu") == (first_start.GPU_MEGABYTES, first_start.GPU_DISK_MEGABYTES)
     assert first_start.suggested_model(None) == "small"
     assert first_start.suggested_model({"megabytes": 6000}) == "medium"
+
+
+def test_setup_preselects_only_a_complete_explicit_model(bench: Bench) -> None:
+    setup = bench.setup()
+    file = bench.root / "config.toml"
+    install_model("small", settings.KNOWN["small"].weight_bytes)
+    assert setup.state()["initial_model"] == "large-v3"
+    for text in ("[transcription]", '[transcription]\nmodel = "unknown"', "[broken",
+                 '[transcription]\nmodel = "tiny"', 'max_attempts = 0\n[transcription]\nmodel = "small"'):
+        file.write_text(text)
+        assert setup.state()["initial_model"] == "large-v3"
+    for name in ("tiny", "tiny.en"):
+        text = f'[transcription]\nmodel = "{name}"'
+        file.write_text(text)
+        folder = install_model(name)
+        state = setup.state()
+        assert state["initial_model"] == name and state["suggested"] == "large-v3"
+        assert file.read_text() == text
+        (folder / "tokenizer.json").unlink()
+        assert setup.state()["initial_model"] == "large-v3"
 
 
 def test_the_model_choice_only_names_times_that_were_measured(bench: Bench) -> None:

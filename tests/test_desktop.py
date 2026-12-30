@@ -36,6 +36,39 @@ LAUNCHER = REPOSITORY / "launcher" / "windows"
 BYTE_ORDER_MARK = chr(0xFEFF)
 
 
+@pytest.mark.parametrize("threads", [None, "4"])
+def test_desktop_limits_numpy_before_import_but_children_keep_their_environment(threads, monkeypatch):
+    if threads is None:
+        monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
+    else:
+        monkeypatch.setenv("OPENBLAS_NUM_THREADS", threads)
+    # A fresh interpreter, even when other tests have already imported numpy.
+    code = """
+import os, sys
+from pathlib import Path
+from types import SimpleNamespace
+
+original = os.getenv("OPENBLAS_NUM_THREADS")
+def observe(event, args):
+    if event == "import" and args[0] == "numpy":
+        print(os.getenv("OPENBLAS_NUM_THREADS"))
+
+sys.addaudithook(observe)
+from local_call_assistant.desktop import starter
+from local_call_assistant.web import app
+app.system_backend = object
+app.sys = SimpleNamespace(platform="test")  # no Windows call watcher
+service = SimpleNamespace(config=starter.Config(Path(".")), calls=None, spool=None,
+                          recording_saved=None, recording_ended=None)
+app._add_recorder(service, lambda: None)
+check = 'import os, sys; sys.exit(str(os.getenv("OPENBLAS_NUM_THREADS")) != sys.argv[1])'
+worker = app.Worker(Path("."), lambda root, job: [sys.executable, "-c", check, str(original)])
+assert worker._start("job").wait(timeout=10) == 0
+"""
+    result = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=30)
+    assert result.stdout.splitlines() == [threads or "1"]
+
+
 @pytest.fixture(autouse=True)
 def no_sound_devices(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests start the real program; it must never open a microphone here."""

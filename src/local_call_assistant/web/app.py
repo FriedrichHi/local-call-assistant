@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import signal
 import sys
 import time
@@ -174,8 +175,17 @@ def _port_notice(config: Config, port: int) -> str:
 def _add_recorder(service: Service, show_page: Callable[[], None]) -> None:
     try:
         backend = system_backend()
-        # Imported here: it needs numpy and PyAV, which only recording installs.
-        from local_call_assistant.recording.recorder import Recorder
+        # OpenBLAS reserves buffers per thread when numpy loads. Restore the
+        # environment before starting any children, especially transcription.
+        limit = "OPENBLAS_NUM_THREADS"
+        temporary = limit not in os.environ
+        if temporary:
+            os.environ[limit] = "1"
+        try:
+            from local_call_assistant.recording.recorder import Recorder
+        finally:
+            if temporary:
+                del os.environ[limit]
     except CaptureError as error:
         service.no_recorder_reason = str(error)
         return

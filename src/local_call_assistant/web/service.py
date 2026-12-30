@@ -107,10 +107,11 @@ class Service:
     # ----- reading -------------------------------------------------------
     def jobs(self) -> dict[str, Any]:
         working_on, waiting = self.worker.busy_with()
-        jobs = [self._summary(m, working_on, waiting) for m in self.spool.iter_manifests()]
+        damaged: list[str] = []
+        jobs = [self._summary(m, working_on, waiting) for m in self.spool.iter_manifests(damaged=damaged)]
         jobs.sort(key=lambda job: job["started_at"], reverse=True)
         return {"remove_names": current_privacy(self.config).remove_names,
-                "jobs": jobs, "damaged": self.spool.damaged_jobs(),
+                "jobs": jobs, "damaged": damaged,
                 "transcription_enabled": self.config.transcription.enabled,
                 "live_enabled": self.config.live.enabled,
                 "audio_destination": self.config.audio_destination,

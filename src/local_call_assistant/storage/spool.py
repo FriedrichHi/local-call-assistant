@@ -395,8 +395,8 @@ class RecordingSpool:
         path = self._require_job(job_id)
         return _read_manifest(path)
 
-    def iter_manifests(self) -> Iterator[Manifest]:
-        """Every readable manifest. Damaged ones are reported, see damaged_jobs."""
+    def iter_manifests(self, *, damaged: list[str] | None = None) -> Iterator[Manifest]:
+        """Yield readable manifests, optionally collecting damaged IDs on the same pass."""
         for path in sorted(self.manifests.glob("*.json")):
             try:
                 manifest = _read_manifest(path)
@@ -404,6 +404,8 @@ class RecordingSpool:
                 continue  # deleted while listing
             except MANIFEST_ERRORS as error:
                 logger.warning("manifest %s cannot be read: %s", path.name, type(error).__name__)
+                if damaged is not None:
+                    damaged.append(path.stem)
             else:
                 yield manifest
 

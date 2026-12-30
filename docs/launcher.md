@@ -18,7 +18,7 @@ which licence. Nothing is downloaded before you press **Yes, set it up**.
 | uv, the program that fetches the other parts. Skipped if you have uv 0.12 or newer | 16 MB | [github.com/astral-sh/uv](https://github.com/astral-sh/uv), version 0.14.0, checksum checked | MIT or Apache-2.0 |
 | Python 3.14, a copy of its own. Skipped if you have Python 3.14; yours is used and not changed | about 25 MB | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), fetched by uv | Python licence (PSF) |
 | Speech and recording parts: faster-whisper, CTranslate2, PyAV, ONNX Runtime, PyAudioWPatch, pypdf for PDF text and what they need, 26 packages | 92 MB | [pypi.org](https://pypi.org) | MIT, BSD and Apache-2.0. PyAV contains FFmpeg, which has LGPL and GPL parts |
-| Graphics card parts, only with an NVIDIA card: cuBLAS and what it needs | 629 MB | [pypi.org](https://pypi.org) | NVIDIA's own, **not open source** |
+| Graphics card parts, only with an NVIDIA card: cuBLAS (772 MB on disk) | 553 MB | [pypi.org](https://pypi.org) | NVIDIA's own, **not open source** |
 | A Whisper speech model, the one you choose. Skipped if it is on the computer already | 75 MB to 2.9 GB | [huggingface.co/Systran](https://huggingface.co/Systran) | MIT |
 
 Every package is pinned to one version and checked against its checksum
@@ -89,7 +89,10 @@ opens the log, `.call-assistant\logs\setup.log`.
   the next time, unless it was tried too often before.
 
 The window is Microsoft Edge (or Chrome) showing one page without tabs, with a browser
-profile of its own in the runtime folder, so your browser's extensions do not see the page.
+profile of its own in the runtime folder. **That does not always keep it separate.** If you sign
+in to Windows with a Microsoft account, Edge can sign this profile in too and sync it. Then
+your Edge extensions can run in the window and read the page, and its addresses can go to
+your synced history. The addresses contain a random recording number, never a name or text.
 The consent rules are the same as with `lca serve`: see [privacy and consent](privacy-and-consent.md).
 
 ## Settings on the page
@@ -224,11 +227,11 @@ parts are needed, the program asks to download them when it opens. You cannot
 record until setup finishes. The download stays under
 `%LOCALAPPDATA%\LocalCallAssistant-Updates`, outside the program and recordings.
 
-If you choose the graphics card again and its parts have not changed,
-setup checks them and keeps them. For example, with the speech model already
-on your computer, updating from beta 3 or 4 to beta 6 downloads 92 MB of
-speech and recording parts. If the check fails, setup shows the extra 629 MB
-and asks again before downloading the graphics card parts.
+If you choose the graphics card again, setup checks and keeps the same version
+of cuBLAS. It leaves out the extra NVIDIA package that earlier versions installed.
+With your speech model already on the computer, that means a 92 MB download for
+speech and recording parts. If cuBLAS has changed or fails the check, setup shows
+the extra 553 MB and asks again before downloading it.
 
 If the program does not open, start the installer again. Recordings and settings
 are kept elsewhere. You can get the installer from the

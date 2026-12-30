@@ -149,7 +149,7 @@ class LocalRelease:
             commit="1" * 40, file=path.name, size=path.stat().st_size,
             sha256=hashlib.sha256(path.read_bytes()).hexdigest(), changes=["Trial update."],
             requirements_sha256="1" * 64, gpu_requirements_sha256="2" * 64,
-            parts_megabytes=92, gpu_megabytes=629)).encode()
+            parts_megabytes=92, gpu_megabytes=553)).encode()
         with tempfile.TemporaryDirectory() as work:
             key, message = Path(work) / "key", Path(work) / "message"
             message.write_bytes(update_manifest.PREFIX + self.raw)

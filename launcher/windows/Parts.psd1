@@ -37,8 +37,8 @@
 
     # launcher/windows/requirements-gpu.txt, only with an NVIDIA graphics card.
     Gpu = @{
-        Megabytes     = 629
-        DiskMegabytes = 1100
+        Megabytes     = 553
+        DiskMegabytes = 772
         From          = 'pypi.org'
         Licence       = 'NVIDIA, not open source'
     }

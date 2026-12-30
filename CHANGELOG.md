@@ -2,7 +2,17 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0, now as beta 6)
+## Unreleased (0.2.0, now as beta 7)
+
+- **Less work in the background (0.2.0b7)**. The page reads each recording's
+  record once per refresh and stops asking about updates while they are off.
+  The program reserves less memory while it waits.
+- **Setup keeps your speech model (0.2.0b7)**. If your settings name a model
+  that is complete on this computer, setup selects it. The suggestion for
+  your computer stays visible.
+- **Smaller NVIDIA parts (0.2.0b7)**. The download is 553 MB instead of 629 MB.
+  Setup leaves out a package the program never loaded. An update checks and
+  keeps the same version of cuBLAS.
 
 - **Windows updates (0.2.0b6)**. Setup checks and keeps unchanged NVIDIA
   parts when you still use the graphics card. That saves a 629 MB download.

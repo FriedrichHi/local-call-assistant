@@ -18,13 +18,13 @@ function page(state) {
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) elements.set(id, node());
   const context = {
     document: { createElement: node, getElementById: (name) => elements.get(name) },
-    window: {}, setTimeout: (callback) => timers.push(callback), clearTimeout() {},
+    window: {}, setTimeout: (callback, delay) => timers.push({ callback, delay }), clearTimeout() {},
     fetch: async (url, options) => {
       assert.equal(url, "/api/app/updates");
       if (options.body) {
         assert.equal(options.method, "POST");
         requests.push(JSON.parse(options.body));
-      }
+      } else requests.push("GET");
       return { ok: true, json: async () => ({ installed: true, enabled: true, ...state }) };
     },
   };
@@ -36,6 +36,24 @@ function page(state) {
 }
 
 const rendered = () => new Promise((resolve) => setImmediate(resolve));
+
+test("disabled updates wait for a user action, enabled updates keep polling", async () => {
+  const state = { enabled: false, daily: false };
+  const { elements, requests, timers } = page(state);
+  await rendered();
+  assert.deepEqual(requests, ["GET"]);
+  assert.equal(elements.get("update-check").disabled, true);
+  assert.equal(timers.length, 0);
+  await elements.get("update-daily").events.change();
+  assert.deepEqual(requests, ["GET", { action: "daily", yes: false }]);
+  assert.equal(timers.length, 0);
+  state.enabled = true;
+  await elements.get("update-daily").events.change();
+  assert.equal(timers.at(-1).delay, 5000);
+  state.phase = "check";
+  await timers.pop().callback();
+  assert.equal(timers.pop().delay, 500);
+});
 
 test("the summary and the page ask once with equal buttons", async () => {
   for (const setup of [true, false]) {
@@ -53,10 +71,10 @@ test("the summary and the page ask once with equal buttons", async () => {
     assert.equal(no.textContent, "No");
     assert.equal(yes.type, "button");
     assert.equal(no.type, "button");
-    assert.deepEqual(requests, []);
+    assert.deepEqual(requests, ["GET"]);
     state.question = false;
     await no.events.click();
-    assert.deepEqual(requests, [{ action: "daily", yes: false }]);
+    assert.deepEqual(requests, ["GET", { action: "daily", yes: false }]);
     assert.ok(question.hidden);
   }
 });
@@ -73,13 +91,13 @@ test("changes remain text, the tick belongs to one offer, install carries that n
   field("wait").events.change();
   assert.ok(!field("install").disabled);
   state.offer++;
-  await timers.pop()();
+  await timers.pop().callback();
   assert.ok(field("install").disabled);
   field("wait").checked = true;
   field("wait").events.change();
   field("install").events.click();
   await rendered();
-  assert.deepEqual(requests, [{ action: "install", offer: 13, wait: true }]);
+  assert.deepEqual(requests, ["GET", "GET", { action: "install", offer: 13, wait: true }]);
 });
 
 test("native keyboard controls and visibility guards", () => {

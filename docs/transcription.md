@@ -45,7 +45,9 @@ For NVIDIA GPU transcription on Windows, install the `gpu` extra as well:
 pip install -e ".[transcription,gpu]"
 ```
 
-It adds NVIDIA's cuBLAS 12 (about 500 MB); CTranslate2 already bundles cuDNN.
+It adds NVIDIA's cuBLAS 12. CTranslate2 already bundles cuDNN.
+The Windows installer downloads only cuBLAS (553 MB, 772 MB on disk).
+Installing the extra with pip can also bring in NVIDIA's runtime compiler.
 lca finds it by itself: while transcribing on the GPU it appends the package's
 `bin` folder to its own `PATH` (Windows only; nothing outside the process
 changes). An existing CUDA 12 installation on `PATH` works too and takes
