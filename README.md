@@ -267,6 +267,39 @@ Services differ. The middle column describes a common kind, not every one; check
 [Privacy and consent](docs/privacy-and-consent.md) ·
 [How it's built](docs/architecture.md)
 
+## Help test it
+
+One person makes this, with one laptop. What works there can still fail on yours, so a short
+report helps, also when everything went well.
+
+| | Tested so far |
+|---|---|
+| Windows 11 | one laptop with an NVIDIA card, invented calls and only a few real ones |
+| Windows without a screen | the automatic tests and the installer, on GitHub's computers |
+| Linux | automatic tests and adding files on Ubuntu; there is no recorder for it |
+| **Windows 10, Windows on ARM** | not tested |
+| **NVIDIA cards** other than an RTX 4060 | not tested; other makes aren't used, the processor does the work |
+| **macOS** | not tested; there is no recorder for it |
+| **A window of its own on Linux and macOS** | doesn't exist yet; the page opens in your browser |
+
+**Ten minutes, with an invented call.** Please never test with a real one.
+
+1. Install it as described [above](#install). Note anything that was unclear.
+2. *Windows:* play an audiobook that is free to use, for example from
+   [LibriVox](https://librivox.org), and start a recording. Choose "Only my own voice can be
+   heard" and read a few invented sentences aloud over it.
+   *Linux and macOS:* record a voice memo with a few invented sentences and add the file.
+3. *Windows:* press Pause, wait, press Continue, then Stop and save.
+4. Wait for the transcript. Are both sides there, and does it say roughly what was said?
+5. Delete the recording again.
+
+Then say [how it went](https://github.com/FriedrichHi/local-call-assistant/issues/new/choose).
+**Issues are public.** Never add a real recording, a transcript, names, or a log file. For a
+security or privacy problem, use the [private way](SECURITY.md) instead.
+
+Some features stay marked as untested until somebody has tried them. That doesn't apply to privacy:
+whatever could send call content or sign in somewhere is tested here before a version is released.
+
 ## Taking part
 
 [Contributing](CONTRIBUTING.md) · [Reporting a security problem](SECURITY.md) ·

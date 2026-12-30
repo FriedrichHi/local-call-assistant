@@ -8,6 +8,7 @@ you paste it: it can contain file names and folder names.
 
 The most useful thing right now is a report about [recording on Windows](docs/recording.md):
 your Windows version, the kind of headset, and whether the two checks in that guide passed.
+[Help test it](README.md#help-test-it) has a ten-minute try with an invented call.
 
 ## Set up
 

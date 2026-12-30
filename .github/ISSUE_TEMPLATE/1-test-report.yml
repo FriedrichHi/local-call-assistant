@@ -1,0 +1,80 @@
+name: I tried it
+description: It worked, or it didn't. Both help.
+title: "Tried on: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying it. **This page is public.** Please test with an invented call, and don't add
+        real recordings, transcripts, names of people or companies, or log files.
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - It worked
+        - It partly worked
+        - It didn't work
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your system
+      options:
+        - Windows 11
+        - Windows 10
+        - Windows on ARM
+        - Linux
+        - macOS on an Apple chip
+        - macOS on an Intel chip
+        - Another one
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: Version of the system
+      description: "On Windows: press the Windows key, type winver and press Enter."
+      placeholder: "for example: Windows 11 25H2, Ubuntu 24.04, macOS 26.1"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Local Call Assistant
+      description: "In the program under Settings, Version and updates. Or the commit, if you got it with git."
+      placeholder: "for example: 0.2.0 beta 8"
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card
+      description: Only if you chose to use it.
+      placeholder: "for example: NVIDIA RTX 3060, or: processor only"
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: What did you try?
+      options:
+        - label: Installing it
+        - label: Adding a sound file
+        - label: Recording the microphone and the computer's sound (Windows)
+        - label: Pause and Continue (Windows)
+        - label: The transcript
+        - label: Removing the program
+  - type: textarea
+    id: notes
+    attributes:
+      label: What went well, what didn't, what was unclear?
+      description: In your own words. If a message appeared, its exact words help most, without names or folder names.
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send
+      options:
+        - label: Nothing here comes from a real call, and there are no names, transcripts, recordings or log files in it.
+          required: true
