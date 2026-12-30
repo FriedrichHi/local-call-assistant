@@ -1432,7 +1432,21 @@ function pickPackage(state) {
     el("label", { class: "remark" }, el("span", { text: "Who is the call with?" }), client), list].filter(Boolean);
 }
 
-const REASONS = (counts) => Object.entries(counts).map(([reason, count]) => `${count} ${reason}`).join(", ");
+const REASONS = (counts) => Object.entries(counts).map(([reason, count]) => {
+  if (reason === "This PDF has no text, probably a scan.") {
+    return count === 1 ? reason.slice(0, -1) : `${count} PDFs have no text, probably scans`;
+  }
+  if (reason === "This PDF has hidden layers.") {
+    return count === 1 ? reason.slice(0, -1) : `${count} PDFs have hidden layers`;
+  }
+  return `${count} ${reason}`;
+}).join(", ");
+
+function missingText({missing_pages: pages, missing_results: cells}) {
+  const pdf = pages ? ` · PDF pages that could not be read: ${pages}` : "";
+  const excel = cells ? `. ${cells} formula ${cells === 1 ? "cell has" : "cells have"} no saved result` : "";
+  return pdf + excel;
+}
 
 function reviewPackage(state, adding = false) {
   const excluded = adding ? pack.unticked : pack.excluded;
@@ -1467,7 +1481,7 @@ function reviewPackage(state, adding = false) {
       } } })),
     el("td", {}, el("strong", { text: d.title }),
       el("span", { class: "meta where", text: `${d.source} · ${d.where}` }),
-      el("span", { class: "meta", text: `${d.changed || "no date"} · ${d.passages} passages${d.held_passages ? `, ${d.held_passages} held back` : ""}` }))));
+      el("span", { class: "meta", text: `${d.changed || "no date"} · ${d.passages} passages${d.held_passages ? `, ${d.held_passages} held back` : ""}${missingText(d)}.` }))));
   const table = el("div", { class: "scroll" }, el("table", { id: adding ? "addition-documents" : "package-documents" },
     el("thead", {}, el("tr", {}, el("th", { text: "Use" }), el("th", { text: "Page or ticket" }))),
     el("tbody", {}, ...rows)));
@@ -1506,7 +1520,7 @@ function showEverything(everything) {
   } else {
     const held = everything.held_whole ? ` Held back whole: ${REASONS(everything.held_reasons)}.` : "";
     area.replaceChildren(
-      el("p", { class: "hint", text: `Everything: ${everything.documents} pages and tickets, ${everything.passages} passages.${held}` }),
+      el("p", { class: "hint", text: `Everything: ${everything.documents} pages and tickets, ${everything.passages} passages${missingText(everything)}.${held}` }),
       ...(everything.limit ? [el("p", { text: everything.limit })] : []),
       ...everything.problems.map((problem) => el("p", { class: "error", text: problem })),
       el("fieldset", {}, el("legend", { text: "Search in" }),

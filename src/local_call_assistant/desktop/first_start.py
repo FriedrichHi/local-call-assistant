@@ -66,7 +66,7 @@ LARGE_FROM, MEDIUM_FROM = 7000, 4500
 CARD_SECONDS = 10.0
 POLL_SECONDS = 0.3
 DETAIL_LINES, DETAIL_CHARS = 8, 1500
-TRIED_MODULES = "faster_whisper, av, numpy, onnxruntime"
+TRIED_MODULES = "faster_whisper, av, numpy, onnxruntime, pypdf"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 WORDS = (
     (DISK, re.compile(r"no space left|not enough space|os error 112|disk is full", re.I)),

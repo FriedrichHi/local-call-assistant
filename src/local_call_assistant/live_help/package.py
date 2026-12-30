@@ -62,6 +62,8 @@ class Document:
     # sent is decided by all of them, never by the one it happened to be packed under.
     sources: tuple[str, ...] = ()
     path: str = field(default="", repr=False)  # local identity, never serialized
+    missing_pages: int = 0
+    missing_results: int = 0
 
     @property
     def size(self) -> int:
@@ -98,6 +100,8 @@ class Package:
             "documents": [{"id": d.id, "source": self.name(d.source_id), "ticket": not d.path, "where": d.where,
                            "title": d.title, "changed": d.changed, "size": d.size,
                            "passages": len(d.passages), "held_passages": d.held_passages,
+                           "missing_pages": d.missing_pages,
+                           "missing_results": d.missing_results,
                            "chosen": d.id not in self.excluded} for d in self.documents],
             "limit": self.limit,
             "held_whole": len(self.held),
@@ -166,7 +170,7 @@ def build(rule: Rule, scope: CallScope, tickets: Tickets | None = None,
     passages = sum(len(d.passages) for d in previous)
     checked = 0
     limit = ""
-    oversized = False
+    oversized = oversized_document = False
 
     def full() -> bool:
         return (len(documents) + len(previous) >= MAX_DOCUMENTS
@@ -201,6 +205,7 @@ def build(rule: Rule, scope: CallScope, tickets: Tickets | None = None,
                     limit = f"Only the first {reader.MAX_ENTRIES_PER_SOURCE:,} entries were checked."
                     continue
                 oversized |= reading.byte_limit
+                oversized_document |= reading.document_limit
                 checked += 1
                 progress(checked)
                 if reading.held_whole or not reading.passages:
@@ -223,7 +228,8 @@ def build(rule: Rule, scope: CallScope, tickets: Tickets | None = None,
                 documents.append(Document(f"d{len(documents) + 1}", source.id, where,
                                           title or _title(reading, where), changed,
                                           reading.passages, len(reading.held_back),
-                                          within or (source.id,), reading.where if local else ""))
+                                          within or (source.id,), reading.where if local else "",
+                                          reading.missing_pages, reading.missing_results))
         except TrackerUnavailable as error:
             problems.append(f"{source_id}: {error}")
         except PackingEnded:
@@ -240,7 +246,9 @@ def build(rule: Rule, scope: CallScope, tickets: Tickets | None = None,
         limit = ("This folder is too large. " + limit
                  + " Choose a smaller folder to be sure the right ones are in.")
     if oversized:
-        limit += (" " if limit else "") + "Files larger than 2 MB were skipped."
+        limit += (" " if limit else "") + "Text files larger than 2 MB were skipped."
+    if oversized_document:
+        limit += (" " if limit else "") + "Documents larger than 25 MB were skipped."
     names = source_names(rule, scope, scope.package)
     problems = [f"{names.get(p.split(':', 1)[0], 'a source')}:{p.split(':', 1)[1]}" for p in problems]
     return Package(scope, tuple(documents), tuple(held), tuple(held_passages), tuple(problems),
