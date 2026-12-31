@@ -241,7 +241,7 @@ def test_new_port_only_restores_a_live_window(tmp_path, monkeypatch, had_window)
 
 
 def test_installer_only_restores_a_confirmed_window():
-    source = (ROOT / "packaging/windows/installer.iss").read_text()
+    source = (ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8")
     assert "HadWindow := (Code = WindowEnded) or (Code = WindowEnding)" in source
     assert "Args := Args + ' --background';" in source.split("if not HadWindow then")[1].split("end;")[0]
     assert "postinstall nowait skipifsilent unchecked; Check: MayOpenNow" in source
@@ -297,7 +297,7 @@ def test_pinned_gtk_signals_if_unpacked_source_available():
     except PackageNotFoundError:
         pytest.skip("optional window extra absent")
     assert dependency.version == "6.2.1"
-    source = dependency.locate_file("webview/platforms/gtk.py").read_text()
+    source = dependency.locate_file("webview/platforms/gtk.py").read_text(encoding="utf-8")
     assert "connect('decide-policy', self.on_navigation)" in source
     assert "connect('load_changed', self.on_load_finish)" in source
     assert "register_script_message_handler('jsBridge')" in source
@@ -457,19 +457,19 @@ def test_links_announce_the_browser():
     static = ROOT / "src/local_call_assistant/web/static"
     for file in static.iterdir():
         if file.suffix in (".html", ".js"):
-            for line in file.read_text().splitlines():
+            for line in file.read_text(encoding="utf-8").splitlines():
                 if '"_blank"' in line:
                     assert "opens in your browser" in line
 
 
 def test_window_trial_and_setup_cannot_be_skipped():
-    script = (ROOT / "packaging/windows/Test-Installer.ps1").read_text()
+    script = (ROOT / "packaging/windows/Test-Installer.ps1").read_text(encoding="utf-8")
     assert script.index("trial_window.py") < script.index("# The speech parts, as")
     for launcher in ("packaging/windows/Build-Installer.ps1", "launcher/windows/Install-Parts.ps1"):
-        assert "Install-WindowParts " in (ROOT / launcher).read_text()
-    parts = (ROOT / "launcher/windows/Window-Parts.ps1").read_text()
+        assert "Install-WindowParts " in (ROOT / launcher).read_text(encoding="utf-8")
+    parts = (ROOT / "launcher/windows/Window-Parts.ps1").read_text(encoding="utf-8")
     assert "--require-hashes --only-binary ':all:'" in parts
-    update = (ROOT / "launcher/windows/Update-CallAssistant.ps1").read_text()
+    update = (ROOT / "launcher/windows/Update-CallAssistant.ps1").read_text(encoding="utf-8")
     assert "Start-App" not in update and update.count("Start-Process") == 1
     assert "if (Confirm-Choice $text) { Start-Process $script:Parts.Home }" in update
 
