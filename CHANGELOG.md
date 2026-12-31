@@ -10,11 +10,18 @@ There are no releases yet.
   you in with your Windows account or load your browser extensions.
 - The app asks before it ever uses your browser. If WebView2 is missing,
   the app also asks before installing it.
-- After the new window works for the first time, the app deletes its old browser
-  profile. It can hold synced browser data. If the files are busy, the app
-  tries again later. This cannot remove copies already synced elsewhere.
-- The app remembers your microphone and speakers. It asks before closing
-  during a recording and no longer reopens a page you closed on purpose.
+- The old browser folder is no longer used, but it stays on your computer
+  until you delete it. It can hold synced browser data. Settings shows
+  where it is, under "What runs and where", and opens it for you. Notes
+  can no longer be kept in either window folder.
+- The app remembers your microphone and speakers. If you choose OK when
+  closing the window during a recording, it asks the recorder to stop
+  and save, then waits up to five seconds for a reply. The app no longer
+  reopens a page you closed on purpose.
+- If the second computer, notes folder or summary service changes, the
+  page asks again before you record or add a file. Your file stays selected.
+- You can use the address printed by `lca serve` while the browser question
+  is still open. Press Enter to open the browser.
 
 - A late yes from another page or the command line can no longer undo a
   newer refusal. Continue works only for the pause you saw.

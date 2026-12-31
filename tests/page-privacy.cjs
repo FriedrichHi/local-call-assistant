@@ -481,3 +481,76 @@ test("sign-in clears the one-use code before sending it and needs no file instru
   assert.deepEqual(calls, ["/sign-in", ["/api/sign-in", {code:"invented"}]]);
   assert.doesNotMatch(fs.readFileSync(path.join(static, "sign-in.html"), "utf8"), /notepad|LOCALAPPDATA/i);
 });
+
+test("accepted close waits for one Stop for the job in the question", async () => {
+  const {find, run} = page();
+  run(`
+    let reply, stopped = [];
+    const fetch = async (path, options) => {
+      if (path === "/api/recorder/stop") {
+        stopped.push(JSON.parse(options.body).job_id);
+        await new Promise(resolve => reply = resolve);
+      }
+      return { status: 409, json: async () => ({}) };
+    };
+  `);
+  run(fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/controls.js"), "utf8"));
+  find("page-closing").showModal = () => { find("page-closing").open = true; };
+  find("recording").hidden = true;
+  find("package").dataset.changing = "yes";
+  run("window.pageCloseQuestion()");
+  assert.equal(run("window.pageClosing()"), true);
+  find("recording").hidden = false;
+  find("recording").dataset.job = "first";
+  run("window.pageCloseQuestion()");
+  find("recording").dataset.job = "later";
+  assert.equal(run("window.pageClosing()"), false);
+  assert.ok(find("page-closing").open);
+  assert.equal(run("window.pageClosing.done"), false);
+  assert.equal(run("stopped.join()"), "first");
+  run("reply()");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(run("window.pageClosing.done"), true);
+});
+
+test("a new overview clears both answers and a refused upload keeps the file", async () => {
+  const {find, run} = page();
+  const file = { name: "test.wav" };
+  find("file").files = [file];
+  run(`
+    const location = {hash:""};
+    document.body.classList.toggle = () => {};
+    showList = () => {};
+    recording.status = {state:"idle"};
+    consentQuestion = () => ({
+      node:{}, answer:()=>"", summary:()=>false, remark:()=>"", remove:true,
+      liveHelp:()=>"off", liveHelpNote:()=>"",
+    });
+    let overview = {destinations:"one", audio_destination:"local", summaries_by:"Claude"};
+    let start, headers;
+    api = async (path, body) => body ? start = body : overview;
+    class XMLHttpRequest {
+      upload = {};
+      open() { headers = {}; }
+      setRequestHeader(key, value) { headers[key] = value; }
+      send() { this.status = 409; this.onload(); }
+    }
+    const event = { preventDefault(){} };
+  `);
+  await run("refresh()");
+  run(`chooseFile(); askForRecording();
+    add.question.summary = () => true;
+    recording.question.answer = () => "only-me";
+    overview.destinations = "two";`);
+  await run("refresh()");
+  assert.equal(run("add.question.summary()"), false);
+  assert.equal(run("recording.question.answer()"), "");
+  assert.match(find("add-message").textContent, /changed/i);
+  await run('recording.question.answer = () => "only-me"; startRecording(event)');
+  assert.equal(run("start.destinations"), "two");
+  await run('add.question.answer = () => "only-me"; overview.destinations = "three"; submitAdd(event)');
+  assert.equal(run('headers["X-Destinations"]'), "two");
+  assert.equal(run("add.question.answer()"), "");
+  assert.equal(run("add.file"), file);
+  assert.equal(find("file").disabled, false);
+});

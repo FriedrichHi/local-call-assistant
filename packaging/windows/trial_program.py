@@ -206,7 +206,8 @@ def record(config: Config, port: int, kept: dict[str, Any], says: Path, only_ope
             # The answer names the state it was given for, as the page's own answer does.
             sequence = kept["service"].recorder.status()["sequence"]
             starter._post(port, "/api/recorder/start",
-                          {"state": "only-me", "summary": False, "sequence": sequence}, cookie)
+                          {"state": "only-me", "summary": False, "sequence": sequence,
+                           "destinations": kept["service"].jobs()["destinations"]}, cookie)
             if install:
                 try:
                     starter._post(port, "/api/app/updates", install, cookie)

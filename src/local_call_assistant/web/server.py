@@ -321,6 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self.server.service.import_upload(
             self.rfile, length, name=self._text_header("X-File-Name"),
             state=self._text_header("X-Consent"), remark=self._text_header("X-Remark"),
+            shown=self._only("X-Destinations") or "",
             summary=self._only("X-Summary") == "yes",
             summary_remove_names=self._only("X-Remove-Names") != "no",
             modified_ms=float(modified) if modified.isdecimal() else None))
@@ -407,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"job_id": self.server.service.start_recording(
             _text(body, "state"), _text(body, "remark"), _flag(body, "summary"), chosen,
             _text(body, "live_help") or "off", _text(body, "live_help_note"), _text(body, "sequence"),
-            **_live_names(body, start=True))})
+            shown=_text(body, "destinations"), **_live_names(body, start=True))})
 
     def post_live_help_choice(self) -> None:
         body = self._body()

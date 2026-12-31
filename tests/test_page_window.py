@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -153,42 +154,6 @@ def test_installer_is_held_across_signature_and_launch(tmp_path, monkeypatch, va
     assert all(host.endswith(".microsoft.com") for host in engine.HOSTS)
 
 
-def test_cleanup_after_success_only_and_retry(tmp_path, monkeypatch):
-    old = window.old_window
-    data = tmp_path / "window"
-    data.mkdir()
-    (data / "Local State").touch()
-    untouched = [tmp_path / name for name in ("config.toml", "consent", "recordings", "page-window")]
-    for path in untouched:
-        path.touch()
-    attempts = []
-    def remove(path):
-        attempts.append(path)
-        if len(attempts) == 1:
-            raise PermissionError
-    monkeypatch.setattr(old, "_remove", remove)
-    monkeypatch.setattr(old, "_in_use", lambda _: False)
-    old.clean(tmp_path, started=False)
-    assert not attempts
-    old.clean(tmp_path, started=True)
-    old.clean(tmp_path, started=False)
-    assert attempts == [data, data]
-    monkeypatch.setattr(old, "_in_use", lambda _: True)
-    old.clean(tmp_path, started=False)
-    assert attempts == [data, data] and all(p.exists() for p in untouched)
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="creating a link can require elevation")
-def test_cleanup_refuses_link(tmp_path, monkeypatch):
-    outside = tmp_path / "recordings"
-    outside.mkdir()
-    (outside / "Local State").touch()
-    (tmp_path / "window").symlink_to(outside)
-    monkeypatch.setattr(window.old_window, "_in_use", lambda _: False)
-    monkeypatch.setattr(window.old_window, "_remove", lambda path: pytest.fail("followed link"))
-    window.old_window.clean(tmp_path, started=True)
-
-
 def test_gtk_policy_blocks_frames_and_automated_popups(monkeypatch):
     types = SimpleNamespace(RESPONSE=0, NAVIGATION_ACTION=1, NEW_WINDOW_ACTION=2)
     kit = SimpleNamespace(PolicyDecisionType=types, NavigationType=SimpleNamespace(LINK_CLICKED=3))
@@ -209,16 +174,16 @@ def test_gtk_policy_blocks_frames_and_automated_popups(monkeypatch):
     assert events == ["ignore"] * 4 + ["https://example.org", "use"]
 
 
-@pytest.mark.parametrize("tty,reply", [(True, ""), (True, "no"), (False, "")])
-def test_terminal_requires_enter(monkeypatch, tty, reply):
-    stream = SimpleNamespace(isatty=lambda: tty)
+@pytest.mark.parametrize("tty,reply", [(True, b"\n"), (True, b"\r\n"), (True, b""), (True, b"no\n"), (False, b"\n")])
+def test_terminal_requires_enter(monkeypatch, capsys, tty, reply):
+    stream = SimpleNamespace(isatty=lambda: tty, fileno=lambda: 0)
     monkeypatch.setattr(window, "sys", SimpleNamespace(stdin=stream, stdout=stream))
     events = []
-    monkeypatch.setattr("builtins.input", lambda question: events.append(question) or reply)
+    monkeypatch.setattr(window, "os", SimpleNamespace(read=lambda fd, size: reply))
     monkeypatch.setattr(window.webbrowser, "open", events.append)
     window.terminal(ORIGIN, lambda: events.append("issue") or ADDRESS)
-    assert events == ([ORIGIN + "\nPress Enter to open the page in your browser "] if tty else []) + (
-        ["issue", ADDRESS] if tty and not reply else [])
+    assert ("Press Enter" in capsys.readouterr().out) == tty
+    assert events == (["issue", ADDRESS] if tty and reply in (b"\n", b"\r\n") else [])
 
 
 @pytest.mark.parametrize("had_window", [False, True])
@@ -276,7 +241,10 @@ def test_only_audited_browser_calls_exist():
                     if parents[0].name == "_show":
                         assert "window_engine.ask" in ast.unparse(parents[-2].test)
                     gate = parents[-1].test
-                    if parents[0].name in ("main", "terminal"):
+                    if parents[0].name == "terminal":
+                        assert ast.unparse(gate) == r"os.read(sys.stdin.fileno(), 4096) in (b'\n', b'\r\n')"
+                        calls.append((path.name, parents[0].name, "Enter"))
+                    elif parents[0].name == "main":
                         assert isinstance(gate, ast.Compare) and isinstance(gate.ops[0], ast.Eq)
                         assert gate.comparators[0].value == "" and gate.left.func.id == "input"
                         calls.append((path.name, parents[0].name, "Enter"))
@@ -317,7 +285,7 @@ def test_pinned_gtk_signals_if_unpacked_source_available():
 
 
 @pytest.mark.parametrize("open_browser", [False, True])
-def test_serve_has_no_silent_fallback(tmp_path, monkeypatch, open_browser):
+def test_serve_answers_while_terminal_waits_without_silent_fallback(tmp_path, monkeypatch, open_browser):
     from contextlib import nullcontext
     from local_call_assistant.cli import build_pipeline
     from local_call_assistant.config import Config
@@ -330,12 +298,31 @@ def test_serve_has_no_silent_fallback(tmp_path, monkeypatch, open_browser):
     monkeypatch.setattr(app, "_add_recorder", lambda *a: None)
     monkeypatch.setattr(window.webbrowser, "open", pytest.fail)
     requests = []
-    monkeypatch.setattr(window, "terminal", lambda plain, fresh: requests.append((plain, fresh)))
+    asking, served, done = threading.Event(), threading.Event(), threading.Event()
+
+    def terminal(plain, fresh):
+        asking.set()
+        if served.wait(2):
+            requests.append((plain, fresh, threading.current_thread().daemon))
+        done.set()
+
+    def serve_forever():
+        if open_browser:
+            assert asking.wait(2)
+            served.set()
+            assert done.wait(2)
+        raise KeyboardInterrupt
+
+    server.serve_forever = serve_forever
+    monkeypatch.setattr(window, "terminal", terminal)
     monkeypatch.setattr(app.Gate, "new_code", lambda _: "invented")
     assert app.serve(config, build_pipeline(config), open_browser=open_browser) == 0
-    assert [plain for plain, _ in requests] == (["http://127.0.0.1:8200/"] if open_browser else [])
+    assert asking.is_set() == open_browser
     if open_browser:
-        assert requests[0][1]() == "http://127.0.0.1:8200/sign-in#invented"
+        assert len(requests) == 1
+        plain, fresh, daemon = requests[0]
+        assert daemon and plain == "http://127.0.0.1:8200/"
+        assert fresh() == "http://127.0.0.1:8200/sign-in#invented"
 
 
 @pytest.mark.parametrize("visible", [True, False])
@@ -351,21 +338,6 @@ def test_quit_reports_visibility_to_installer(monkeypatch, tmp_path, visible, sl
     monkeypatch.setattr(starter, "END_SECONDS", 0)
     result = starter.ask_to_end(Config(tmp_path), False, "this installation")
     assert result == ((11 if slow else 10) if visible else (9 if slow else 0))
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="exclusive Windows handles")
-def test_real_cleanup_defers_the_whole_profile_while_busy(tmp_path):
-    profile = tmp_path / "window"
-    folder = profile / "Default"
-    folder.mkdir(parents=True)
-    (profile / "Local State").touch()
-    (folder / "Preferences").touch()
-    with (folder / "History").open("wb"):
-        window.old_window.retry(tmp_path, started=True)
-        assert (folder / "Preferences").exists()
-        assert (profile / "Local State").exists()
-    window.old_window.retry(tmp_path)
-    assert not profile.exists()
 
 
 def test_windows_controls_are_restricted_before_navigation(monkeypatch):
@@ -487,7 +459,8 @@ def test_window_trial_and_setup_cannot_be_skipped():
     assert "if (Confirm-Choice $text) { Start-Process $script:Parts.Home }" in update
 
 
-def test_user_close_waits_once_and_can_be_cancelled(monkeypatch):
+@pytest.mark.parametrize("timeout", [False, True])
+def test_user_close_waits_once_and_can_be_cancelled(monkeypatch, timeout):
     now = [0.0]
     monkeypatch.setattr(page.time, "monotonic", lambda: now[0])
     events = []
@@ -518,7 +491,20 @@ def test_user_close_waits_once_and_can_be_cancelled(monkeypatch):
     accepted = True
     close()
     guard.poll()
-    assert events[-3:] == ["window.pageCloseQuestion()", "Close?", "closed"]
+    assert events[-3:] == ["window.pageCloseQuestion()", "Close?", "window.pageClosing()"]
+    task.Result = "false"
+    guard.poll()
+    assert "closed" not in events
+    assert events[-1] == "window.pageClosing.done"
+    if timeout:
+        task.IsCompleted = False
+        now[0] = 4.99
+        guard.poll()
+        assert "closed" not in events
+        now[0] = 5
+    else:
+        task.Result = "true"
+    guard.poll()
     assert events.count("closed") == 1
 
 
@@ -568,3 +554,16 @@ def test_windows_shortcuts_keep_editing_find_zoom_reload_print_and_close():
     for key in ("E", "L", "I", "C", "N"):
         assert blocked(key, ctrl=True, shift=True)
     assert blocked("F1") and blocked("F12")
+
+
+def test_notes_are_refused_inside_the_window_folders(tmp_path):
+    from local_call_assistant import settings
+    from local_call_assistant.config import Config
+
+    for name in ("window", "page-window"):
+        notes = tmp_path / name / "Notes"
+        notes.mkdir(parents=True)
+        with pytest.raises(settings.SettingsError):
+            settings.changes_from({"inbox": str(notes)}, Config(tmp_path))
+        with pytest.raises(settings.SettingsError):
+            settings.save(tmp_path, [settings.Change("obsidian", "inbox", str(notes))])

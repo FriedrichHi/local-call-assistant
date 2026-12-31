@@ -243,7 +243,7 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
         if name in ("remove_names", "web_remove_names") and type(value) is not bool:
             raise SettingsError("say yes or no")
         if value != now[name]:
-            change = _change(name, value)
+            change = _change(name, value, current.runtime_root)
             if name == "model" and not current.homeserver.enabled:
                 model = str(change.value)
                 if model not in KNOWN or not model_is_here(model):
@@ -252,7 +252,7 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     return changes
 
 
-def _change(name: str, value: Any) -> Change:
+def _change(name: str, value: Any, root: Path) -> Change:
     if name in ("remove_names", "web_remove_names"):
         return Change("privacy", name, value)
     if name in SWITCHES:
@@ -282,15 +282,19 @@ def _change(name: str, value: Any) -> Change:
         if value not in DEVICES:
             raise SettingsError("choose the graphics card, the processor, or automatic")
         return Change("transcription", "device", value)
-    return Change("obsidian", "inbox", _folder(value))
+    return Change("obsidian", "inbox", _folder(value, root))
 
 
-def _folder(text: str) -> str | None:
+def _folder(text: str, root: Path) -> str | None:
     if not text:
         return None
     path = Path(text).expanduser()
     if len(text) > MAX_PATH_CHARS or not path.is_absolute() or not path.is_dir():
         raise SettingsError("the folder for notes does not exist; give its full path")
+    for name in ("window", "page-window"):
+        folder = root / name
+        if path.is_relative_to(folder.absolute()) or path.resolve().is_relative_to(folder.resolve()):
+            raise SettingsError("choose a notes folder outside the program's window and page-window folders")
     return str(path)
 
 
@@ -335,6 +339,8 @@ def _checked(runtime_root: Path, text: str, changes: list[Change]) -> Config:
         found = section.get(change.key) if isinstance(section, dict) else object()
         if found != change.value:
             raise SettingsError(_BY_HAND)
+        if change.section == "obsidian" and change.key == "inbox" and found:
+            _folder(found, runtime_root)
     return config
 
 

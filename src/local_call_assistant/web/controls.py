@@ -393,6 +393,7 @@ class Controls:
                 "from_setup": self.setup.chosen() if self.setup is not None else {},
                 "where": {"recordings": str(now.runtime_root),
                           "settings": str(config_path(now.runtime_root)),
+                          "old_window": str(old) if (old := self._old_window()) else None,
                           "models": str(settings.model_cache()),
                           "parts": str(self.setup.parts) if self.setup is not None else None}}
 
@@ -615,9 +616,19 @@ class Controls:
                     logger.warning("the settings file could not be opened: %s", error.strerror)
         return {"file": str(path), "opened": opened}
 
-    def open_folder(self) -> dict[str, Any]:
-        """Show the folder with the recordings in Windows' own file window."""
-        folder = self.service.config.runtime_root
+    def _old_window(self) -> Path | None:
+        """The browser folder of earlier versions, if one was left here.
+
+        The program never deletes it: files of the user's own could be in there too.
+        """
+        folder = self.service.config.runtime_root / "window"
+        return folder if (folder / "Local State").is_file() else None
+
+    def open_folder(self, *, old_window: bool = False) -> dict[str, Any]:
+        """Show the folder with the recordings, or the old browser folder, in Windows' own file window."""
+        folder = self._old_window() if old_window else self.service.config.runtime_root
+        if folder is None:
+            raise RequestError("That folder is no longer there.", 404)
         opened = False
         with self._no_package():
             if os.name == "nt" and folder.is_dir():
@@ -934,8 +945,8 @@ def post_setup_finish(handler: Handler) -> None:
 
 
 def post_open_folder(handler: Handler) -> None:
-    handler._body()
-    handler._json(_controls(handler).open_folder())
+    old_window = handler._body().get("old_window") is True
+    handler._json(_controls(handler).open_folder(old_window=old_window))
 
 
 def get_file(handler: Handler, name: str) -> None:

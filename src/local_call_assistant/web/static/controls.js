@@ -64,11 +64,22 @@
   }
 
   // The native window asks before closing the form. Browsers and reloads use beforeunload.
+  let closingJob;
   window.pageCloseQuestion = () => {
+    closingJob = byId("recording").hidden ? "" : byId("recording").dataset.job;
     if (ended) return "";
     if (!byId("recording").hidden) return "The recording will be stopped and saved. Close the window?";
     const { changing, pending } = byId("package").dataset;
     return changing || pending ? "The call package is being changed. Close the window?" : "";
+  };
+  window.pageClosing = () => {
+    if (!closingJob) return true;
+    window.pageClosing.done = false;
+    ask("/api/recorder/stop", { job_id: closingJob }).then(() => { window.pageClosing.done = true; });
+    const message = byId("page-closing");
+    message.addEventListener("cancel", event => event.preventDefault());
+    message.showModal();
+    return false;
   };
   window.addEventListener("beforeunload", (event) => {
     if (!window.pageCloseQuestion()) return;

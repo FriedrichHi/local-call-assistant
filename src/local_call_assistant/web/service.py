@@ -107,6 +107,18 @@ class Service:
             self._process_if_allowed(manifest.job_id)
 
     # ----- reading -------------------------------------------------------
+    def overview_destinations(self, answer: Consent | None = None) -> str:
+        # A notes folder link could change between two lookups. Check the
+        # resolved path in the actual answer that will be saved.
+        return destinations_id("", answer.audio_destination if answer else self.config.audio_destination,
+                               answer.note_destination if answer else self.config.note_destination,
+                               answer.summary_destination if answer and answer.summary
+                               else self.config.summary_recipient, None)
+
+    def _check_overview(self, shown: str, answer: Consent | None) -> None:
+        if shown != self.overview_destinations(answer):
+            raise RequestError("A destination changed, so please check where the recording will go.", 409)
+
     def jobs(self) -> dict[str, Any]:
         working_on, waiting = self.worker.busy_with()
         damaged: list[str] = []
@@ -115,6 +127,7 @@ class Service:
         jobs.sort(key=lambda job: job["started_at"], reverse=True)
         return {"remove_names": current_privacy(self.config).remove_names,
                 "jobs": jobs, "damaged": damaged,
+                "destinations": self.overview_destinations(),
                 "transcription_enabled": self.config.transcription.enabled,
                 "live_enabled": self.config.live.enabled,
                 "audio_destination": self.config.audio_destination,
@@ -513,7 +526,7 @@ class Service:
     def start_recording(self, state: str, remark: str, summary: bool,
                         chosen: dict[str, str], live_help: str = "off",
                         live_help_note: str = "", sequence: str = "",
-                        *, question: Callable[[], bool] | None = None,
+                        *, question: Callable[[], bool] | None = None, shown: str = "",
                         summary_remove_names: bool = True, live_help_remove_names: bool = True,
                         web_remove_names: bool = True) -> str:
         with self._cards_lock:
@@ -523,6 +536,8 @@ class Service:
                 # The small window names no second computer and no notes folder, so a yes
                 # there allows neither. That work is held until the page has asked.
                 consent = replace(consent, audio_destination="", note_destination="")
+            else:
+                self._check_overview(shown, consent)
             choice = _live_help_choice(live_help)
             if choice is not LiveHelp.OFF:
                 web = web_remove_names is not False or current_privacy(self.config).web_remove_names
@@ -622,13 +637,15 @@ class Service:
 
     # ----- changing ------------------------------------------------------
     def import_upload(self, stream: BinaryIO, length: int, name: str, state: str, remark: str,
-                      summary: bool, modified_ms: float | None, *, summary_remove_names: bool = True) -> dict[str, Any]:
+                      summary: bool, modified_ms: float | None, *, shown: str = "",
+                      summary_remove_names: bool = True) -> dict[str, Any]:
         """Store an uploaded recording. ``state`` may be empty: it is then held."""
         suffix = Path(name).suffix.lower()
         if suffix not in AUDIO_EXTENSIONS:
             raise RequestError("this is not a recording the program can read "
                                f"({', '.join(sorted(AUDIO_EXTENSIONS))})", 415)
         consent = self._confirmation(state, remark, summary, summary_remove_names) if state else None
+        self._check_overview(shown, consent)
         self._check_size(length)
         # The name on disk is ours; the user's file name is only ever displayed.
         target = self.incoming / f"{uuid.uuid4().hex}{suffix}"

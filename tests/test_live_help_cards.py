@@ -150,14 +150,15 @@ def test_a_withdrawn_recording_cannot_get_live_help(service) -> None:
 
 def test_the_answer_can_come_with_the_start_of_the_recording(service) -> None:
     s, recorder = service.service, service.recorder
-    s.start_recording("everyone-agreed", "", False, {}, "already", "said before the call")
-    s.start_recording("only-me", "", False, {})
+    s.start_recording("everyone-agreed", "", False, {}, "already", "said before the call",
+                      shown=s.overview_destinations())
+    s.start_recording("only-me", "", False, {}, shown=s.overview_destinations())
     first, second = recorder.started
     assert (first.live_help, first.live_help_note) == (LiveHelp.ALREADY, "said before the call")
     assert first.live_help_at == first.at
     assert second.live_help is LiveHelp.OFF
     with pytest.raises(RequestError):
-        s.start_recording("only-me", "", False, {}, "sure", "")
+        s.start_recording("only-me", "", False, {}, "sure", "", shown=s.overview_destinations())
 
 
 def test_switched_on_in_settings_every_call_still_starts_without_live_help(tmp_path: Path) -> None:
@@ -179,7 +180,7 @@ def test_switched_on_in_settings_every_call_still_starts_without_live_help(tmp_p
                                     recent_lines=lambda job, seconds: ([], 0.0))
     made.call_claude = lambda *what: sent.append(what)
     for _ in range(2):  # a yes in the first call does not reach the second
-        job = made.start_recording("everyone-agreed", "", False, {})
+        job = made.start_recording("everyone-agreed", "", False, {}, shown=made.overview_destinations())
         assert made.spool.consent.get(job).live_help is LiveHelp.OFF
         for ask in (lambda: made.live_help_ask(job, None, []), lambda: made.live_help_web_words(job),
                     lambda: made.live_help_web(job, "Lofoten")):
@@ -644,7 +645,8 @@ def test_name_model_preloads_offline_and_failure_does_not_stop_recording(service
 
     monkeypatch.setattr(names, "LocalNameFinder", missing)
     if when == "record":
-        assert s.start_recording("everyone-agreed", "", False, {}, "already") == JOB
+        assert s.start_recording("everyone-agreed", "", False, {}, "already",
+                                 shown=s.overview_destinations()) == JOB
     else:
         _allow(s, "asked", "")
     assert entered.wait(1)
@@ -836,7 +838,8 @@ def test_withdrawal_drops_cards_and_the_retained_draft(service):
     s.recorder = desk.recorder
     try:
         job = s.start_recording("everyone-agreed", "", False, {}, "asked",
-                                sequence=s.recorder.status()["sequence"])
+                                sequence=s.recorder.status()["sequence"],
+                                shown=s.overview_destinations())
         assert draft._retain
         draft._received = RATE
         draft._lines = [Line("computer", 0, 1, "Invented")]
@@ -1096,7 +1099,8 @@ def test_old_page_and_stricter_settings_both_pin_the_strict_version(service):
         _allow(s, "asked", "", **shown)
         consent = s.spool.consent.get(JOB)
         assert consent.live_help_remove_names and consent.web_remove_names
-    s.start_recording("only-me", "", True, {}, "asked", summary_remove_names=True)
+    s.start_recording("only-me", "", True, {}, "asked", summary_remove_names=True,
+                      shown=s.overview_destinations())
     assert service.recorder.started[-1].summary_remove_names
     _privacy(s, True, True)
     _yes(s)
@@ -1169,7 +1173,8 @@ def test_client_overrides_default_but_not_send_or_web(service, strict):
 def test_strict_package_during_call_tightens_live_and_later_summary(service):
     s = service.service
     _privacy(s)
-    s.start_recording("only-me", "", False, {}, "asked", live_help_remove_names=False)
+    s.start_recording("only-me", "", False, {}, "asked", live_help_remove_names=False,
+                      shown=s.overview_destinations())
     initial = service.recorder.started[-1]
     assert not initial.call_remove_names
     # The fixture already owns JOB, so start a fresh job with this consent.
@@ -1273,7 +1278,8 @@ def test_start_uses_strict_package_even_without_a_summary_yes(service):
     path.write_text(path.read_text().replace("send = true", "remove_names = true"))
     _start_package(service)
     s.start_recording("only-me", "", False, {}, "asked",
-                      live_help_remove_names=False, web_remove_names=False)
+                      live_help_remove_names=False, web_remove_names=False,
+                      shown=s.overview_destinations())
     stored = service.recorder.started[-1]
     assert stored.live_help_remove_names and not stored.web_remove_names
     assert stored.call_remove_names and not stored.summary

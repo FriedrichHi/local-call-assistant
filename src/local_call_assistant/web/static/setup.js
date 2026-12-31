@@ -499,7 +499,11 @@
         el("dt", { text: "Recordings, transcripts and summaries" }), el("dd", {}, el("span", { class: "path", text: places.recordings }), " ", open),
         el("dt", { text: "Settings" }), el("dd", { class: "path", text: places.settings }),
         el("dt", { text: "Speech models" }), el("dd", {}, el("span", { class: "path", text: places.models }), " Other programs that use such models share this folder."),
-        places.parts && el("dt", { text: "Speech and recording parts" }), places.parts && el("dd", { class: "path", text: places.parts })),
+        places.parts && el("dt", { text: "Speech and recording parts" }), places.parts && el("dd", { class: "path", text: places.parts }),
+        places.old_window && el("dt", { text: "Browser folder of earlier versions" }),
+        places.old_window && el("dd", {}, el("span", { class: "path", text: places.old_window }), " ",
+          button("Open the old folder", () => { ask("/api/app/open-folder", { old_window: true }); }),
+          " No longer used. It can hold a synced copy of your browser history and passwords. If none of your own files are in it, you can delete it.")),
       el("p", { class: "soft", text: "The program does not encrypt these folders, so use the disk encryption of Windows." }),
       el("h3", { text: "What runs in the background" }),
       el("p", { text: endsWithWindow

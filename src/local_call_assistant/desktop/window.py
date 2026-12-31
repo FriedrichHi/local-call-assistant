@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
-from local_call_assistant.desktop import installed, old_window, update_files, window_engine
+from local_call_assistant.desktop import installed, update_files, window_engine
 
 TITLE = "Local Call Assistant"
 APP_ID = "FriedrichHi.LocalCallAssistant"
@@ -42,7 +42,10 @@ def terminal(address: str, fresh: Callable[[], str]) -> None:
     if not interactive():
         return
     try:
-        if input(f"{address}\nPress Enter to open the page in your browser ") == "":
+        print(f"{address}\nPress Enter to open the page in your browser ", end="", flush=True)
+        # input() holds the C stdin lock while waiting, hanging process exit
+        # on Ctrl+C even in a daemon thread. Read the terminal line directly.
+        if os.read(sys.stdin.fileno(), 4096) in (b"\n", b"\r\n"):
             webbrowser.open(fresh())
     except (EOFError, OSError):
         return
@@ -98,7 +101,6 @@ def _start(address: str, root: Path, cancelled: threading.Event) -> bool:
         threading.Thread(target=read, daemon=True).start()
         try:
             if answers.get(timeout=START_SECONDS) == b"started" and not cancelled.is_set():
-                old_window.retry(root, started=True)
                 return True
         except queue.Empty:
             pass

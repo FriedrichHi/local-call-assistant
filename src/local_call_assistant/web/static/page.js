@@ -92,6 +92,7 @@ const stateLine = (job) => {
 // ----- summaries ---------------------------------------------------------------
 
 let destinationText = "";
+let overviewDestinations = "";
 let summariesBy = null; // "Claude", or nothing when no service is switched on
 
 function setSummariesBy(name) {
@@ -242,6 +243,7 @@ function upload(file, question) {
     request.open("POST", "/api/import");
     request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     request.setRequestHeader("X-Modified", String(file.lastModified));
+    request.setRequestHeader("X-Destinations", overviewDestinations);
     request.setRequestHeader("X-Consent", question.answer());
     request.setRequestHeader("X-Remark", encodeURIComponent(question.remark()));
     request.setRequestHeader("X-Remove-Names", question.remove ? "yes" : "no");
@@ -272,6 +274,10 @@ async function submitAdd(event) {
   } catch (error) {
     byId("progress").hidden = true;
     byId("file").disabled = false;
+    if (error.status === 409) {
+      chooseFile();
+      await refresh();
+    }
     say(error.message, true);
   } finally {
     byId("add-button").disabled = false;
@@ -469,6 +475,7 @@ async function startRecording(event) {
   try {
     const selected = Object.fromEntries(sides.map(side => [side, byId(`device-${side}`).value]));
     await api("/api/recorder/start", {
+      destinations: overviewDestinations,
       sequence: recording.status.sequence, state: recording.question.answer(), remark: recording.question.remark(),
       summary: recording.question.summary(), ...displayed,
       live_help: recording.question.liveHelp(), live_help_note: recording.question.liveHelpNote(),
@@ -478,7 +485,12 @@ async function startRecording(event) {
       if (selected[side] && choices[side] === selected[side]) remember(side, selected[side]);
     }
   } catch (error) {
-    byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
+    if (error.status === 409) {
+      byId("record-message").textContent = error.message;
+      refresh();
+    } else {
+      byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
+    }
   } finally {
     recording.busy = false;
     byId("record-button").textContent = "Start recording";
@@ -1236,7 +1248,6 @@ async function refresh(force = false) {
   setSummariesBy(data.summaries_by);
   if (!jobId) defaultRemove = data.remove_names !== false;
   if (!jobId && !recording.status.name_choices) showWords("summary", defaultRemove);
-  if (!jobId && add.file && add.question.remove !== defaultRemove) chooseFile();
   const remote = data.audio_destination !== "local";
   byId("audio-en").textContent = remote ? `I will send the whole recording to my second computer (${data.audio_destination}) for transcription.` : "The recording stays with me.";
   byId("audio-de").textContent = remote ? `Ich sende die ganze Aufnahme zum Abschreiben an meinen zweiten Computer (${data.audio_destination}).` : "Die Aufnahme bleibt bei mir.";
@@ -1250,6 +1261,17 @@ async function refresh(force = false) {
     if (document.body.matches(".package-on, .package-unknown")) { concealOtherClients(); return; }
     showDetail(data);
   } else {
+    const changed = overviewDestinations !== data.destinations;
+    const reason = overviewDestinations ? "A destination changed, so please answer again." : "";
+    overviewDestinations = data.destinations;
+    if (add.file && (changed || add.question.remove !== defaultRemove)) {
+      chooseFile();
+      if (changed) say(reason);
+    }
+    if (changed && recording.status.state === "idle") {
+      askForRecording();
+      if (reason) setText("record-message", reason);
+    }
     byId("detail").replaceChildren(); // also stops its player
     showList(data);
   }

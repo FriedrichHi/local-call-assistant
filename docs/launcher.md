@@ -82,11 +82,14 @@ opens the log, `.call-assistant\logs\setup.log`.
     removes it too. This affects only your account.
 - **Quit:** the button at the top right ends it at once.
 - **During a recording**, Quit asks whether to stop and save first. Closing
-  the window asks too, with Cancel selected. If the page does not answer
-  within a second, the window closes. Use the icon to return.
-  After 30 seconds without a window the recording is
-  stopped and saved, as the [recorder](recording.md) always does. Update and Remove refuse
-  while a recording runs.
+  the Windows app window asks too, with Cancel selected. **OK** asks the
+  recorder to stop and save the call shown. The window waits up to five
+  seconds for a reply, then closes even if the request failed. If the page
+  takes more than a second to provide the question, the window closes
+  without asking.
+  Use the icon to return and check. After 30 seconds without any responding
+  page the [recorder](recording.md) stops and saves automatically. Update
+  and Remove refuse while a recording runs.
 - **While a transcript or summary is written**, Quit asks too. That work is tried again
   the next time, unless it was tried too often before.
 
@@ -104,8 +107,9 @@ usual browser with a [one-time sign-in code](page.md#signing-in).
 **Not now** opens nothing. External links say “opens in your browser”. Only an HTTPS
 link you activate can leave the window.
 
-The app keeps the window's data in `page-window` in your runtime folder. It
-tries to remove the old `window` profile after the first successful load.
+The app keeps the window's data in `page-window` in your runtime folder. The
+old `window` folder of earlier versions stays until you delete it. Settings
+shows it under **What runs and where**.
 [Privacy and consent](privacy-and-consent.md#the-page-on-windows) explains what
 could have synced and what goes to Microsoft. An installer update restores a
 window if the running program reported one. A hidden program stays hidden.

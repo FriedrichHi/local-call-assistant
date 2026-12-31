@@ -6,6 +6,7 @@ import errno
 import os
 import signal
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -91,7 +92,9 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
                     if sys.platform == "linux" and os.getenv("LCA_PAGE_WINDOW") == "1":
                         window.open_page(address, config.runtime_root)
                     else:
-                        window.terminal(address(sign_in=False), address)
+                        # Keep Ctrl+C and the server loop on the main thread.
+                        threading.Thread(target=window.terminal, args=(address(sign_in=False), address),
+                                         daemon=True).start()
 
             server.controls = controls = Controls(server, service, gate,
                                                   desktop=desktop is not None,

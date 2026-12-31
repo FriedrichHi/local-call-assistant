@@ -4,8 +4,8 @@
 lca serve
 ```
 
-This serves the page until you press Ctrl+C. In a terminal it prints the address
-and waits for Enter before opening your browser. Without a terminal, or with
+The printed address works while the browser question is open. Press Enter
+to open the page in your browser or Ctrl+C to stop the server. Without a terminal, or with
 `--no-browser`, nothing opens. On the page you can
 
 - record a call on this computer (Windows, see [recording](recording.md))
@@ -18,6 +18,11 @@ and waits for Enter before opening your browser. Without a terminal, or with
 A recording with confirmed consent is transcribed by itself when transcription is
 switched on (see [transcription](transcription.md)). One without it is stored and
 waits for you (see [privacy and consent](privacy-and-consent.md)).
+
+Before you start a recording or add a file, the page checks the second
+computer, notes folder and summary service against what you saw. If any
+changed, it clears the answers and shows the current settings. Check them
+and answer again. Your chosen file stays selected, including on a phone.
 
 The date shown is the file's own, which is normally when the recording ended.
 

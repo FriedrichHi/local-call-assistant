@@ -146,10 +146,15 @@ websites, extensions, password saving, autofill, SmartScreen for this local page
 and automatic WebView2 crash uploads are disabled. Crash information may still
 exist locally. No script on the page gets a Python or Windows interface.
 
-Previous versions used a browser profile called `window`. It could sync history
-and extensions. After the new page loads successfully, the program tries to
-delete that local profile. It leaves links and busy profiles alone and retries
-on a later start. That cannot undo an earlier sync or remove a remote copy.
+The old browser folder is `%LOCALAPPDATA%\local-call-assistant\window`
+by default, or `window` inside the runtime folder you chose with `LCA_HOME`.
+The app no longer uses that folder and never deletes it, because files of
+your own could be in it. **It can still hold synced browser data**, including
+history, passwords and extensions. To remove it, open Settings, then "What
+runs and where", and choose **Open the old folder**. Check it for files you
+want to keep, then delete the folder in Explorer. That cannot undo a sync or
+remove copies elsewhere. Settings refuses a new notes folder inside either
+`window` or `page-window`.
 
 ## What leaves this machine
 

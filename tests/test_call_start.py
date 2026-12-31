@@ -207,7 +207,7 @@ def test_window_answer_allows_only_what_the_window_named(tmp_path, answer, remot
         start=lambda consent, chosen, sequence, **more: given.append(consent) or "job")
 
     service.start_recording(answer, "", False, {}, question=lambda: True)
-    service.start_recording(answer, "", False, {})
+    service.start_recording(answer, "", False, {}, shown=service.overview_destinations())
     window, page = given
 
     assert window.confirmed and window.state.value == answer
@@ -244,7 +244,8 @@ def test_answer_uses_real_recorder_without_opening_it_in_advance(tmp_path, monke
             q.closed.set()
         if answer == "running":
             with recorder.visible():
-                service.start_recording("only-me", "", False, {}, sequence=recorder.status()["sequence"])
+                service.start_recording("only-me", "", False, {}, sequence=recorder.status()["sequence"],
+                                        shown=service.overview_destinations())
         if answer == "lost":
             q.alive = lambda: False
         if answer == "failed":

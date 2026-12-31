@@ -25,7 +25,7 @@ from pathlib import Path
 
 from local_call_assistant.call_programs import Choices
 from local_call_assistant.config import Config, config_path, load_config
-from local_call_assistant.desktop import installed, old_window, window
+from local_call_assistant.desktop import installed, window
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.app import (
     ALREADY_RUNNING, PAGE_LOCK_NAME, Desktop, serve,
@@ -155,7 +155,6 @@ def run(config: Config, home: Path | None, *, background: bool = False) -> int:
              "Nothing was started.\n\nWait until that is finished, then open it again.")
         return 1
     root, first, ports = config.runtime_root, True, []
-    old_window.retry(root)
     while True:
         state = root / STATE_FILE
         def started(port: int, state: Path = state) -> None:

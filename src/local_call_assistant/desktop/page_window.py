@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+CLOSE_WAIT_SECONDS = 5.0
 _FIELDS = {"address", "title", "icon", "data_folder", "app_id"}
 _commands: queue.SimpleQueue[str] = queue.SimpleQueue()
 _answered = False
@@ -249,7 +250,7 @@ class _CloseGuard:
                  user_reason: Any) -> None:
         self.view, self.close, self.confirm = view, close, confirm
         self.user_reason = user_reason
-        self.finished = self.pending = self.asking = False
+        self.finished = self.pending = self.asking = self.accepted = False
         self.task: Any = None
 
     def request(self, _: Any, event: Any) -> None:
@@ -269,24 +270,40 @@ class _CloseGuard:
     def poll(self) -> None:
         if self.finished or self.asking or not self.pending:
             return
-        question = None
+        reply = None
         if self.task is not None and time.monotonic() < self.deadline:
             if not self.task.IsCompleted:
                 return
             try:
-                question = json.loads(self.task.Result)
+                reply = json.loads(self.task.Result)
             except Exception:  # Faulted .NET task or no usable script result.
-                question = None
+                reply = None
         self.task = None
-        if isinstance(question, str) and question:
+        if self.accepted:
+            # ExecuteScriptAsync returns immediately for a JS promise. Poll the
+            # page's completion flag without sending the request twice.
+            if reply is False:
+                self._closing_script("window.pageClosing.done")
+                return
+        elif isinstance(reply, str) and reply:
             # A modal message box pumps timer events too.
             self.asking = True
-            accepted = self.confirm(question)
+            accepted = self.confirm(reply)
             self.asking = False
-            if not accepted:
+            if not accepted or self.finished:
                 self.pending = False
                 return
+            self.accepted = True
+            self.deadline = time.monotonic() + CLOSE_WAIT_SECONDS
+            self._closing_script("window.pageClosing()")
+            return
         self.finish()
+
+    def _closing_script(self, script: str) -> None:
+        try:
+            self.task = self.view.ExecuteScriptAsync(script)
+        except Exception:
+            self.finish()
 
     def finish(self) -> None:
         if not self.finished:
