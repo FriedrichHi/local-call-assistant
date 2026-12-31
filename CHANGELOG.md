@@ -4,6 +4,8 @@ There are no releases yet.
 
 ## Unreleased (0.2.0b9)
 
+- Click the words or the time to play a line. The line playing is shaded.
+
 - **A window of its own on Windows**. Local Call Assistant now has its own
   name and icon on the taskbar. It opens without starting your browser.
   According to Microsoft, with the settings we use, WebView2 does not sign

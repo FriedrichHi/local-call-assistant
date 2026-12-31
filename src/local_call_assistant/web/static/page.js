@@ -1123,8 +1123,52 @@ function confirmCard(job, act) {
 
 function playerCard(job) {
   if (job.status === "recording" || !job.confirmed) return null;
+  const marked = new Set();
+  function mark({target}) {
+    const list = byId("transcript");
+    if (!list || target !== byId("player")) return;
+    job.segments.forEach(({start, end}, index) => {
+      const now = !target.paused && start <= target.currentTime && target.currentTime < end;
+      if (now === marked.has(index)) return;
+      list.children[index].classList.toggle("playing", now);
+      if (now) marked.add(index);
+      else marked.delete(index);
+    });
+  }
   return el("audio", { id: "player", controls: true, preload: "metadata",
+    on: { play: mark, pause: mark, timeupdate: mark, ended: mark },
     src: `/api/jobs/${job.job_id}/audio` });
+}
+
+function transcriptLine(segment) {
+  const seek = () => playFrom(segment.start);
+  const selected = () => window.getSelection()?.isCollapsed === false;
+  let down, blocked;
+  function start(event) {
+    down = event;
+    blocked = selected(); // the browser may collapse the selection before click
+  }
+  function moved(event) {
+    if (down && (event.clientX !== down.clientX || event.clientY !== down.clientY)) blocked = true;
+  }
+  return el("li", {},
+    el("button", { type: "button", text: clock(segment.start), title: "Play from here",
+      on: { click: seek } }),
+    el("span", { text: segment.text, on: {
+      pointerdown: start, pointermove: moved, pointerup: moved,
+      // Some touch screens also have a mouse that sends only mouse events.
+      mousedown(event) { if (!down?.pointerType) start(event); },
+      mousemove(event) { if (!down?.pointerType) moved(event); },
+      mouseup(event) { if (!down?.pointerType) moved(event); },
+      // Touch releases the pointer before it sends the click.
+      pointerleave(event) { if (event.buttons) blocked = true; },
+      pointercancel() { blocked = true; },
+      click() {
+        if (!blocked && !selected()) seek();
+        down = undefined;
+        blocked = false;
+      },
+    } }));
 }
 
 function results(job, act) {
@@ -1147,10 +1191,7 @@ function results(job, act) {
   if (job.confirmed && !silent && (job.summaries_by || job.analysis)) parts.push(summaryCard(job, act));
   if (job.segments.length) {
     parts.push(el("section", {}, el("h2", { text: "Transcript" }),
-      el("ol", { class: "transcript" }, ...job.segments.map((segment) => el("li", {},
-        el("button", { type: "button", text: clock(segment.start), title: "Play from here",
-          on: { click: () => playFrom(segment.start) } }),
-        el("span", { text: segment.text }))))));
+      el("ol", { id: "transcript", class: "transcript" }, ...job.segments.map(transcriptLine))));
   } else if (job.stages.transcription.status === "done") {
     parts.push(el("p", { class: "hint", text: "No speech was found in this recording." }));
   }

@@ -646,3 +646,59 @@ test("a new overview clears both answers and a refused upload keeps the file", a
   assert.equal(run("add.file"), file);
   assert.equal(find("file").disabled, false);
 });
+
+test("text seeks except on selection or drag, with one time button and a quiet play mark", () => {
+  const {run, find} = page();
+  run(`
+    el = (tag, options, ...children) => ({tag, ...options, children});
+    let selected = false;
+    window.getSelection = () => ({isCollapsed: !selected});
+    const line = transcriptLine({start:3, end:5, text:"Some words"});
+  `);
+  const [button, span] = run("line.children");
+  assert.equal(button.tag, "button");
+  assert.equal(span.tag, "span");
+  assert.equal(span.tabindex, undefined);
+  const player = find("player");
+  player.play = async () => {};
+  const start = {clientX:10, clientY:10};
+  const click = () => span.on.click(start);
+  span.on.pointerdown(start);
+  span.on.pointermove({clientX:30, clientY:10});
+  click();
+  run("selected = true");
+  span.on.pointerdown(start);
+  run("selected = false");
+  click();
+  span.on.pointerdown(start);
+  run("selected = true");
+  click();
+  span.on.mousedown(start);
+  run("selected = false");
+  span.on.mouseup(start);
+  click();
+  assert.equal(player.currentTime, undefined);
+  span.on.pointerdown(start);
+  span.on.pointerup(start);
+  span.on.pointerleave({buttons:0}); // touch release comes before click
+  click();
+  assert.equal(player.currentTime, 3);
+  player.currentTime = 0;
+  click(); // a device that sends only a click
+  assert.equal(player.currentTime, 3);
+  player.currentTime = 0;
+  button.on.click();
+  assert.equal(player.currentTime, 3);
+  let marked;
+  find("transcript").children = [{classList:{toggle: (_, on) => marked = on}}];
+  const events = run("playerCard({confirmed:true,segments:[{start:3,end:5}]}).on");
+  events.play({target:player});
+  assert.equal(marked, true);
+  player.currentTime = 5;
+  events.timeupdate({target:player});
+  assert.equal(marked, false);
+  player.paused = true;
+  player.currentTime = 4;
+  events.pause({target:player});
+  assert.equal(marked, false);
+});
