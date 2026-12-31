@@ -29,6 +29,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -42,6 +43,8 @@ SSH_SAFETY_OPTIONS = (
     "-T",
     "-o", "BatchMode=yes",
     "-o", "ConnectTimeout=15",
+    "-o", "ServerAliveInterval=15",
+    "-o", "ServerAliveCountMax=3",
     "-o", "ForwardAgent=no",
     "-o", "ForwardX11=no",
     "-o", "ClearAllForwardings=yes",
@@ -57,10 +60,10 @@ SSH_CONNECTION_FAILED = 255
 EXIT_MESSAGES = {
     server.EXIT_USAGE: "the homeserver rejected the request",
     server.EXIT_MISMATCH: "the homeserver received different audio than was sent",
-    server.EXIT_BUSY: "the homeserver is busy with another transcription",
+    server.EXIT_BUSY: "The second computer is busy — try again later.",
     server.EXIT_TOO_LARGE: "the recording is too large for the homeserver",
-    server.EXIT_FAILED: "transcription failed on the homeserver",
-    SSH_CONNECTION_FAILED: "could not connect to the homeserver over SSH",
+    server.EXIT_FAILED: "The program on the second computer failed.",
+    SSH_CONNECTION_FAILED: "We could not connect to the second computer.",
 }
 
 
@@ -137,11 +140,33 @@ def _sha256_of(handle: BinaryIO) -> str:
     return digest.hexdigest()
 
 
+def _read_errors(stream: BinaryIO, tail: bytearray) -> None:
+    # Drain even very noisy servers without storing their output on disk.
+    limit = 8192
+    with stream:
+        while chunk := stream.read(limit):
+            tail.extend(chunk)
+            del tail[:-limit]
+
+
+def _connection_error(tail: bytearray) -> str:
+    # OpenSSH uses 255 for login failures, broken links and setup errors alike.
+    text = tail.lower()
+    if any(s in text for s in (b"permission denied", b"authentication failed",
+                                b"too many authentication failures", b"no supported authentication")):
+        return "We could not sign in to the second computer."
+    if any(s in text for s in (b"not responding", b"broken pipe", b"connection reset",
+                                b"connection closed", b"closed by remote host", b"client_loop: send disconnect",
+                                b"operation timed out", b"connection timed out")):
+        return ("The connection to the second computer was lost, "
+                "but your recording is safe here — try again.")
+    return EXIT_MESSAGES[SSH_CONNECTION_FAILED]
+
+
 def _run(command: list[str], audio: BinaryIO, timeout: float,
          context: StageContext | None = None) -> tuple[int, bytes]:
-    # stdout goes to a temporary file rather than memory; no pipes, so the
-    # timeout always holds. Its size is watched while ssh runs, so a server
-    # that keeps writing is stopped instead of filling the disk.
+    # Watch the size of stdout on disk while ssh runs. A separate reader
+    # drains stderr so waiting for output cannot defeat the deadline.
     with tempfile.TemporaryFile(prefix="lca-homeserver-") as output:
         try:
             # Serialize only launch with CLI withdrawal, never the network wait.
@@ -149,15 +174,21 @@ def _run(command: list[str], audio: BinaryIO, timeout: float,
                 if context:
                     context.require_consent()
                 process = subprocess.Popen(command, stdin=audio, stdout=output,
-                                           stderr=subprocess.DEVNULL)
+                                           stderr=subprocess.PIPE)
         except OSError:
             raise HomeserverError("ssh could not be started") from None
         try:
+            tail = bytearray()
+            reader = threading.Thread(target=_read_errors, args=(process.stderr, tail), daemon=True)
+            reader.start()
             code = _monitor(process, output, timeout)
         finally:
             if process.poll() is None:  # any early exit, Ctrl+C included: never leave ssh running
                 process.kill()
                 process.wait()
+        reader.join(timeout=1)  # an inherited pipe must not hold up the job
+        if code == SSH_CONNECTION_FAILED:
+            raise HomeserverError(_connection_error(tail))
         output.seek(0)
         return code, output.read()
 

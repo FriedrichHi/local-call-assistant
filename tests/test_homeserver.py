@@ -72,6 +72,7 @@ def test_transcript_comes_back_from_the_server(
     assert seen["stdin_sha256"] == recorded.sha256
     argv = seen["argv"]
     for option in ("BatchMode=yes", "ForwardAgent=no", "ClearAllForwardings=yes",
+                   "ServerAliveInterval=15", "ServerAliveCountMax=3",
                    "PermitLocalCommand=no", "RemoteCommand=none"):
         assert argv[argv.index(option) - 1] == "-o"
     assert argv[argv.index("--") + 1] == "homeserver"
@@ -119,6 +120,9 @@ def test_server_deadline_is_below_the_client_timeout() -> None:
     ("garbage", "not a valid transcript"),
     ("wrong-sha", "not a valid transcript"),
     ("exit:255", "could not connect"),
+    ("lost", "connection to the second computer was lost"),
+    ("login", "sign in"),
+    ("exit:6", "program on the second computer failed"),
     ("exit:4", "busy"),
     ("exit:7", "exit 7"),
 ])
@@ -583,3 +587,27 @@ def test_valid_homeserver_config(tmp_path: Path) -> None:
     (tmp_path / "config.toml").write_text(_toml(), encoding="utf-8")
     config = load_config(tmp_path).homeserver
     assert config.enabled and config.host == "hs" and config.ssh_command == "ssh"
+
+
+def test_retry_during_abandoned_work_keeps_audio_and_waits_for_server_lock(
+        spool: RecordingSpool, recorded: Manifest, fake_ssh: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from local_call_assistant.storage.filelock import JobLock
+    pipeline = _pipeline(spool)
+    job = recorded.job_id
+    monkeypatch.setenv("FAKE_SSH_MODE", "lost")
+    pipeline.process(job)
+    monkeypatch.setenv("FAKE_SSH_MODE", "serve")
+    cache = homeserver_server.cache_dir()
+    cache.mkdir(exist_ok=True, parents=True)
+    old = JobLock(cache / homeserver_server.LOCK_NAME)
+    assert old.acquire()
+    try:
+        pipeline.retry(job, "transcription")
+        stage = pipeline.process(job).stage("transcription")
+        assert "busy" in stage.attempts[-1].error and not stage.outputs
+        assert sha256_of(spool.path_of(recorded)) == recorded.sha256
+    finally:
+        old.release()
+    pipeline.retry(job, "transcription")
+    assert pipeline.process(job).stage("transcription").status is StageStatus.DONE

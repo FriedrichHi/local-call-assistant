@@ -702,3 +702,15 @@ test("text seeks except on selection or drag, with one time button and a quiet p
   events.pause({target:player});
   assert.equal(marked, false);
 });
+
+test("the recording row explains a lost connection and offers the existing retry", () => {
+  const {run} = page();
+  run(`
+    el = (tag, options, ...children) => ({tag, ...options, children});
+    const message = "The connection to the second computer was lost, but your recording is safe here — try again.";
+    const job = {confirmed:true, segments:[], stages:{analysis:{}, note:{},
+      transcription:{status:"failed", error:"HomeserverError: " + message}}};
+  `);
+  assert.equal(run("state(job)[0]"), run("message"));
+  assert.equal(run("results(job, f => f)[0].children.at(-1).text"), "Try again");
+});

@@ -31,6 +31,10 @@ if record:
         "argv": argv, "stdin_sha256": hashlib.sha256(data).hexdigest(), "stdin_bytes": len(data),
     }), encoding="utf-8")
 
+if mode in {"lost", "login"}:
+    print(SECRET_OUTPUT, "Permission denied (publickey)." if mode == "login" else
+          "Timeout, server machine not responding.", file=sys.stderr)
+    sys.exit(255)
 if mode == "garbage":
     print(f"not json {SECRET_OUTPUT}")
     sys.exit(0)

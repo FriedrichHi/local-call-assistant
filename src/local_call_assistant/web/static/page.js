@@ -66,6 +66,12 @@ const CONSENT = {
   deleted: "Being deleted",
 };
 
+function serverFailure(stage) {
+  const prefix = "HomeserverError: ";
+  return stage.status === "failed" && stage.error?.startsWith(prefix)
+    ? stage.error.slice(prefix.length) : "";
+}
+
 /** One line about a job: [text, style]. */
 function state(job) {
   const { transcription, analysis, note } = job.stages;
@@ -78,6 +84,7 @@ function state(job) {
   if (job.activity === "waiting") return ["Waiting its turn", "wait"];
   if (job.problem) return ["Something failed. Open for details.", "bad"];
   const failed = [transcription, analysis, note].find((stage) => stage.status === "failed");
+  if (serverFailure(transcription)) return [serverFailure(transcription), "bad"];
   if (failed) return ["Something failed. Open for details.", "bad"];
   if (transcription.status === "done") return ["Transcript ready", "done"];
   if (transcription.status === "skipped") return ["Stored. Transcription is switched off.", "wait"];
@@ -1180,7 +1187,7 @@ function results(job, act) {
     const stage = job.stages[name];
     if (stage.status !== "failed") continue;
     parts.push(el("div", { class: "card" },
-      el("p", { class: "error", text: `${label} failed: ${stage.error || "unknown reason"}` }),
+      !serverFailure(stage) && el("p", { class: "error", text: `${label} failed: ${stage.error || "unknown reason"}` }),
       el("button", { type: "button", text: "Try again",
         on: { click: act(() => api(`/api/jobs/${job.job_id}/retry`, { stage: name })) } })));
   }
