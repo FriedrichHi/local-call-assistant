@@ -5,6 +5,28 @@ downloads libraries, and using it downloads two models. Each has its own licence
 26 December 2026 against the installed packages, PyPI and the model pages; it is not legal
 advice.
 
+## Page window
+
+The Windows installer includes the x64 loader, Core and WinForms assemblies
+from Microsoft.Web.WebView2 **1.0.4443.33**. The source launcher gets them
+from NuGet. Microsoft's [BSD-style licence](../launcher/windows/WebView2-LICENSE.txt)
+and [notices](../launcher/windows/WebView2-NOTICE.txt) travel with them.
+The Evergreen WebView2 Runtime is a shared Microsoft installation with its
+own terms. We do not redistribute the runtime.
+
+Only the window helper needs pythonnet 3.2.1, clr_loader 0.3.1, cffi 2.0.0
+and pycparser 2.23 (MIT or BSD-style licences, see the wheel notices).
+The build and source setup use the same `requirements-window.txt` with
+wheel-only, hash-checked installation. The Windows host uses the WinForms
+control directly. It does not need pywebview, Bottle, proxy_tools or
+typing_extensions for the window. In particular, no Windows setup builds the
+source-only proxy_tools package. The speech packages have separate dependencies.
+
+The optional Linux development extra uses pywebview 6.2.1 (BSD), which
+imports Bottle, proxy_tools and typing_extensions. It uses the system GTK
+and WebKitGTK bindings. The test environment may need a locally prepared
+proxy_tools wheel. No Bottle server runs.
+
 ## Models
 
 | Model | For | Licence |

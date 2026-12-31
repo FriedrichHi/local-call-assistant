@@ -315,16 +315,15 @@ def test_closing_the_program_saves(desk: Desk) -> None:
 
 # ----- a recording is never invisible ----------------------------------------------------
 
-def test_without_a_page_it_is_opened_again_and_then_the_recording_stops(
+def test_without_a_page_the_recording_stops_without_opening_anything(
         desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(recorder_module, "REOPEN_PAGE_SECONDS", 0.3)
     monkeypatch.setattr(recorder_module, "ALONE_SECONDS", 1.0)
     job_id = desk.recorder.start(AGREED, {})
     time.sleep(0.8)
     assert desk.shown == []  # the page is open
     desk.close_page()
     time.sleep(0.6)
-    assert desk.shown == [1] and desk.recorder.status()["state"] == "recording"
+    assert desk.shown == [] and desk.recorder.status()["state"] == "recording"
     with desk.recorder.visible():  # it came back: nothing happens
         time.sleep(1.2)
         assert desk.recorder.status()["state"] == "recording"

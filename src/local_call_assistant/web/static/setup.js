@@ -147,7 +147,7 @@
       unfinished: "The setup was not finished the last time. What is already on this computer is used again.",
     }[state.reason];
     show(0, "Calls become transcripts, on your own computer",
-      el("p", { text: "The program is installed. To record calls and to write transcripts it still needs its speech parts and a speech model. They are not in the installer, so that you see what is downloaded before it happens." }),
+      el("p", { text: "The app opens in a window of its own only when you ask it to, and asks before it ever uses your browser. To record calls and to write transcripts it still needs its speech parts and a speech model. They are not in the installer, so that you see what is downloaded before it happens." }),
       why && el("p", { text: why }),
       el("ol", { class: "plain" },
         el("li", { text: "You choose a speech model." }),
@@ -277,7 +277,6 @@
       el("dt", { text: "Starts by itself" }), el("dd", { text: state.ends_with_window !== false
         ? "Nothing. The program runs while its window is open, and ends when its work is done."
         : "Nothing. Started this way, the program runs until you choose Quit." }),
-      el("dt", { text: "Opens in" }), el("dd", { text: "A Microsoft Edge window without tabs (or Chrome), and only when you open the program or answer its question. If you sign in to Windows with a Microsoft account, your browser extensions can read this page." }),
       el("dt", { text: "Leaves this computer" }), el("dd", { text: "Nothing from your calls, unless summaries, live help, a second computer, the page on your phone, or notes in a synced folder are switched on. This setup switches none of them on. Settings lets you choose whether to take names out." + connection }));
     show(2, "Summary",
       el("p", { class: "soft", text: "Nothing is downloaded before you choose the button below." }),
@@ -500,7 +499,11 @@
         el("dt", { text: "Recordings, transcripts and summaries" }), el("dd", {}, el("span", { class: "path", text: places.recordings }), " ", open),
         el("dt", { text: "Settings" }), el("dd", { class: "path", text: places.settings }),
         el("dt", { text: "Speech models" }), el("dd", {}, el("span", { class: "path", text: places.models }), " Other programs that use such models share this folder."),
-        places.parts && el("dt", { text: "Speech and recording parts" }), places.parts && el("dd", { class: "path", text: places.parts })),
+        places.parts && el("dt", { text: "Speech and recording parts" }), places.parts && el("dd", { class: "path", text: places.parts }),
+        places.old_window && el("dt", { text: "Browser folder of earlier versions" }),
+        places.old_window && el("dd", {}, el("span", { class: "path", text: places.old_window }), " ",
+          button("Open the old folder", () => { ask("/api/app/open-folder", { old_window: true }); }),
+          " No longer used. It can hold a synced copy of your browser history and passwords. If none of your own files are in it, you can delete it.")),
       el("p", { class: "soft", text: "The program does not encrypt these folders, so use the disk encryption of Windows." }),
       el("h3", { text: "What runs in the background" }),
       el("p", { text: endsWithWindow
@@ -508,8 +511,8 @@
         : "Nothing starts by itself. Started this way, the program keeps running when its window is closed, until you choose Quit. A recording is never cut off." }),
       el("h3", { text: "What leaves this computer" }),
       el("p", { text: "Nothing from your calls, unless you switch on summaries, live help, a second computer, the page on your phone, or notes in a folder that is synced. \"What leaves your computer\" on the main page lists what each of them sends." }),
-      el("p", { text: "Two connections carry nothing from your calls: pypi.org when the speech parts are downloaded, and huggingface.co when a speech model is downloaded and before each transcript, to ask whether the model is current." }),
-      el("p", {}, el("a", { href: PRIVACY, target: "_blank", rel: "noopener", text: "More about privacy and consent" })));
+      el("p", { text: "WebView2 sends diagnostic data to Microsoft according to your Windows setting. Downloads use pypi.org when the speech parts are downloaded, and huggingface.co when a speech model is downloaded and before each transcript, to ask whether the model is current." }),
+      el("p", {}, el("a", { href: PRIVACY, target: "_blank", rel: "noopener", text: "More about privacy and consent (opens in your browser)" })));
   }
 
   const where = () => whereBox(state.where, state.ends_with_window !== false);

@@ -17,12 +17,13 @@ which licence. Nothing is downloaded before you press **Yes, set it up**.
 |---|---|---|---|
 | uv, the program that fetches the other parts. Skipped if you have uv 0.12 or newer | 16 MB | [github.com/astral-sh/uv](https://github.com/astral-sh/uv), version 0.14.0, checksum checked | MIT or Apache-2.0 |
 | Python 3.14, a copy of its own. Skipped if you have Python 3.14; yours is used and not changed | about 25 MB | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), fetched by uv | Python licence (PSF) |
+| Window parts for the source launcher | size not measured | PyPI and NuGet | MIT and BSD-style |
 | Speech and recording parts: faster-whisper, CTranslate2, PyAV, ONNX Runtime, PyAudioWPatch, pypdf for PDF text and what they need, 26 packages | 92 MB | [pypi.org](https://pypi.org) | MIT, BSD and Apache-2.0. PyAV contains FFmpeg, which has LGPL and GPL parts |
 | Graphics card parts, only with an NVIDIA card: cuBLAS (772 MB on disk) | 553 MB | [pypi.org](https://pypi.org) | NVIDIA's own, **not open source** |
 | A Whisper speech model, the one you choose. Skipped if it is on the computer already | 75 MB to 2.9 GB | [huggingface.co/Systran](https://huggingface.co/Systran) | MIT |
 
 Every package is pinned to one version and checked against its checksum
-(`launcher/windows/requirements.txt` and `requirements-gpu.txt`). A file that differs is
+(`launcher/windows/requirements.txt`, `requirements-window.txt` and `requirements-gpu.txt`). A file that differs is
 not installed.
 
 **Graphics card.** An NVIDIA card is found by itself and tried out once at the end of the
@@ -80,20 +81,58 @@ opens the log, `.call-assistant\logs\setup.log`.
     `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Uninstalling
     removes it too. This affects only your account.
 - **Quit:** the button at the top right ends it at once.
-- **During a recording** nothing ends the program without asking. Quit asks whether to stop
-  and save the recording first. If you close the window, the recording goes on, the window
-  comes back after a few seconds, and after 30 seconds without a window the recording is
-  stopped and saved, as the [recorder](recording.md) always does. Update and Remove refuse
-  while a recording runs.
+- **During a recording**, Quit asks whether to stop and save first. Closing
+  the Windows app window asks too, with Cancel selected. **OK** asks the
+  recorder to stop and save the call shown. The window closes once the stop
+  is confirmed, and saving can go on after that. With no reply within four
+  seconds it closes only if the page shows that this recording is being
+  saved. Otherwise, or after an error, the window stays open and says that
+  the recording may still be running. Close
+  it again to leave without stopping. If the page itself no longer responds,
+  the window closes: after one second without a question, or five seconds
+  after **OK**.
+  Use the icon to return and check. After 30 seconds without any responding
+  page the [recorder](recording.md) stops and saves automatically. Update
+  and Remove refuse while a recording runs.
 - **While a transcript or summary is written**, Quit asks too. That work is tried again
   the next time, unless it was tried too often before.
 
-The window is Microsoft Edge (or Chrome) showing one page without tabs, with a browser
-profile of its own in the runtime folder. **That does not always keep it separate.** If you sign
-in to Windows with a Microsoft account, Edge can sign this profile in too and sync it. Then
-your Edge extensions can run in the window and read the page, and its addresses can go to
-your synced history. The addresses contain a random recording number, never a name or text.
-The consent rules are the same as with `lca serve`: see [privacy and consent](privacy-and-consent.md).
+## The page window
+
+The Windows app uses Microsoft WebView2. If it is already installed, there is
+nothing to do. Otherwise, when you first ask for the page, setup offers to
+install it for your account without administrator rights. Microsoft's 2 MB
+installer downloads the engine. We don't know the online size. Microsoft's full
+offline installer is about 295 MB. Programs share WebView2 and it stays when you
+remove Local Call Assistant. Declining skips the download.
+
+If the window cannot start, **Open in browser** opens the local address in your
+usual browser with a [one-time sign-in code](page.md#signing-in).
+**Not now** opens nothing. External links say “opens in your browser”. Only an HTTPS
+link you activate can leave the window.
+
+The app keeps the window's data in `page-window` in your runtime folder. The
+old `window` folder of earlier versions stays until you delete it. Settings
+shows it under **What runs and where**.
+[Privacy and consent](privacy-and-consent.md#the-page-on-windows) explains what
+could have synced and what goes to Microsoft. An installer update restores a
+window if the running program reported one. A hidden program stays hidden.
+Versions before beta 9 could not report a window. When updating one of
+those versions, the last page offers **Open Local Call Assistant now**.
+It is ticked if setup closed the program. Silent updates skip that question.
+
+### Other systems and the command line
+
+`lca serve` shows the address. In a terminal, press Enter to open it in your
+browser. Without a terminal or with `--no-browser`, it opens nothing. This
+also applies on Windows. The Mac window is **not tested, not promised**.
+
+The Linux window is off by default pending a desktop trial. For that trial use
+a Python environment that can import the distribution's GTK 3, PyGObject and
+WebKitGTK 4.1 bindings. Install `.[window]` and run
+`LCA_PAGE_WINDOW=1 lca serve` from a terminal. The optional helper uses
+pywebview 6.2.1 with an ephemeral WebKit context. It unregisters the script
+message channel and skips bridge injection. No Python methods are exposed.
 
 ## Settings on the page
 
@@ -145,7 +184,7 @@ Still only in the file, which Settings can open for you:
 Double-click `launcher\windows\Update Call Assistant.cmd`.
 
 - If you got the project with git, it closes the program (never during a recording),
-  fetches the new version and starts again. If the new version needs other packages, the
+  fetches the new version and waits for you to start it again. If the new version needs other packages, the
   window of the first start shows them and asks.
 - If you downloaded the project as a file, it cannot fetch by itself. It shows the four
   steps instead: close, download the newest version, unpack it over the folder, start.
@@ -187,7 +226,7 @@ internet and asks before it runs `Call Assistant.cmd`, *The publisher could not 
 verified. Are you sure you want to run this software?* Press **Run**. The scripts then run
 as usual, and the icons the setup makes do not ask.
 
-Not tried: Windows 10, a computer without Edge and Chrome, Windows on ARM, and a real call.
+The WebView2 window and missing-runtime setup still need Windows trials.
 
 ## For developers
 

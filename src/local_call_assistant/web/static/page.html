@@ -22,6 +22,10 @@
   <button id="app-settings" class="quiet" hidden>Settings</button>
   <button id="app-quit" class="quiet" hidden>Quit</button>
 </header>
+<dialog id="page-closing">
+  <p id="page-closing-text" role="status"></p>
+  <button id="page-closing-stay" hidden>Keep the window open</button>
+</dialog>
 <p id="app-notice" class="banner notice" role="status" hidden></p>
 <section id="update-line" aria-label="Program updates" hidden>
   <div id="update-question"></div>
@@ -42,7 +46,7 @@
     <button id="update-later" class="quiet">Later</button>
   </div>
   <p id="update-message" role="status"></p>
-  <a id="update-page" target="_blank" rel="noopener noreferrer">Release page</a>
+  <a id="update-page" target="_blank" rel="noopener noreferrer">Release page (opens in your browser)</a>
 </section>
 <div id="setup-note" class="note" hidden><p>Recording and transcripts are not set up yet.<span class="waits"> End the package for the call first, then set them up.</span></p><button type="button" id="setup-now">Set up now</button></div>
 <section id="recording" class="recording" aria-label="Recording in progress" hidden>
@@ -176,7 +180,7 @@
   <ol class="stages" id="setup-stages" aria-label="Setup"></ol>
   <h1 id="setup-title" tabindex="-1"></h1>
   <div role="status" id="setup-update-result"></div>
-  <a id="setup-release" target="_blank" rel="noopener noreferrer" hidden>Release page</a>
+  <a id="setup-release" target="_blank" rel="noopener noreferrer" hidden>Release page (opens in your browser)</a>
   <div id="setup-body"></div>
 </main>
 
@@ -235,7 +239,6 @@
     <p>GitHub: if you allow the daily look for new versions, or press Check for updates, the program asks GitHub for the newest version's description. Get the update downloads the installer from there. GitHub sees your internet address. Nothing from your calls and no number of yours is sent.</p>
     <p>The installer still lacks Authenticode. It is separate from the update signature. Even with it, Windows may show a warning.</p>
     <p><strong>Microsoft</strong> The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too.</p>
-    <p><strong>Edge</strong> Started from its icon on Windows, this page opens in a Microsoft Edge window without tabs (or Chrome). If you sign in to Windows with a Microsoft account, Edge can sign in there too. Then your browser extensions can read this page, and its addresses can go to your synced history. They contain a random recording number, never a name or text.</p>
     <p><strong>Optional scripts</strong> Test-RecorderInstaller.ps1 checks GitHub release information. Measure-LiveText.ps1 can copy invented calls over SCP and optionally download models.</p>
   </details>
 
@@ -510,7 +513,7 @@
         <p class="soft">GitHub sees your internet address. Nothing from your calls is sent. Changes here take effect right away.</p>
         <p id="update-info" role="status"></p>
       </div>
-      <a id="settings-release" target="_blank" rel="noopener noreferrer">Release page</a>
+      <a id="settings-release" target="_blank" rel="noopener noreferrer">Release page (opens in your browser)</a>
     </section>
   </form>
   <div class="stay">

@@ -26,6 +26,7 @@ function Get-Plan([string]$Model, $Card) {
     } else {
         $rows += @{ What = "Python $version (a copy of its own in this folder)"; Megabytes = $parts.Python.Megabytes; From = $parts.Python.From; Licence = $parts.Python.Licence }
     }
+    $rows += @{ What = 'Window (WebView2 control and pythonnet)'; Megabytes = 0; From = 'nuget.org and pypi.org'; Licence = 'BSD, MIT' }
     $rows += @{ What = 'Speech and recording parts (faster-whisper, PyAV, pypdf and others)'; Megabytes = $parts.Packages.Megabytes; From = $parts.Packages.From; Licence = $parts.Packages.Licence }
     if ($Card) {
         $rows += @{ What = 'Graphics card parts (NVIDIA cuBLAS)'; Megabytes = $parts.Gpu.Megabytes; From = $parts.Gpu.From; Licence = $parts.Gpu.Licence }
@@ -94,7 +95,7 @@ function Show-SetupWindow([string]$State) {
         return $label
     }
 
-    $title = New-Label 'Set up Call Assistant' 14 34
+    $title = New-Label 'Set up Call Assistant' 6 30
     $title.Font = New-Object System.Drawing.Font('Segoe UI', 15, [System.Drawing.FontStyle]::Bold)
 
     $reasons = @{
@@ -104,7 +105,7 @@ function Show-SetupWindow([string]$State) {
         broken  = 'The parts of Call Assistant are incomplete, so they have to be set up again.'
         ready   = 'Call Assistant is set up. You can set it up again here, for example to repair it.'
     }
-    [void](New-Label ($reasons[$State] + ' It records on this computer and writes the transcripts here too, unless your settings file names another computer of yours for that. For that it needs the parts below. Nothing is installed before you say yes.') 52 40)
+    [void](New-Label ("$name turns a call into a transcript on this computer, and into a short summary if you want one. The app opens in a window of its own only when you ask it to, and asks before it ever uses your browser. " + $reasons[$State]) 38 58)
 
     $list = New-Object System.Windows.Forms.ListView
     $list.Location = New-Object System.Drawing.Point(20, 98)
@@ -194,6 +195,7 @@ function Show-SetupWindow([string]$State) {
         foreach ($row in $ui.Rows) {
             $item = New-Object System.Windows.Forms.ListViewItem($row.What)
             $size = '-'
+            if ($row.What -like 'Window (*') { $size = 'Unknown' }
             if ($row.Megabytes -gt 0) { $size = Format-Size $row.Megabytes }
             [void]$item.SubItems.Add($size)
             [void]$item.SubItems.Add($row.From)
@@ -204,7 +206,7 @@ function Show-SetupWindow([string]$State) {
         }
         $ui.Disk = Get-DiskMegabytes $ui.Rows $card
         if ($download -gt 0) {
-            $total.Text = "To download: about $(Format-Size $download). Space needed on the disk: about $(Format-Size $ui.Disk)."
+            $total.Text = "About $(Format-Size $download) to download plus the window parts. Allow at least $(Format-Size $ui.Disk) on disk."
         } else {
             $total.Text = "Nothing large to download. Space needed on the disk: about $(Format-Size $ui.Disk)."
         }
@@ -321,6 +323,6 @@ function Show-SetupWindow([string]$State) {
 
     if ($ui.Phase -eq 'done') {
         if ($ui.Notice) { Show-Note $ui.Notice 'Warning' }
-        Start-App
+        if (Confirm-Choice 'Setup is finished. Open Local Call Assistant now?') { Start-App }
     }
 }

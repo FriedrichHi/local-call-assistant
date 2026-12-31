@@ -92,6 +92,7 @@ const stateLine = (job) => {
 // ----- summaries ---------------------------------------------------------------
 
 let destinationText = "";
+let overviewDestinations = "";
 let summariesBy = null; // "Claude", or nothing when no service is switched on
 
 function setSummariesBy(name) {
@@ -242,6 +243,7 @@ function upload(file, question) {
     request.open("POST", "/api/import");
     request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     request.setRequestHeader("X-Modified", String(file.lastModified));
+    request.setRequestHeader("X-Destinations", overviewDestinations);
     request.setRequestHeader("X-Consent", question.answer());
     request.setRequestHeader("X-Remark", encodeURIComponent(question.remark()));
     request.setRequestHeader("X-Remove-Names", question.remove ? "yes" : "no");
@@ -272,6 +274,10 @@ async function submitAdd(event) {
   } catch (error) {
     byId("progress").hidden = true;
     byId("file").disabled = false;
+    if (error.status === 409) {
+      chooseFile();
+      await refresh();
+    }
     say(error.message, true);
   } finally {
     byId("add-button").disabled = false;
@@ -303,8 +309,10 @@ function remembered(side) {
   catch { return null; } // private browsing can disable storage
 }
 
+const deviceId = /^[0-9a-f]{64}$/;
+
 function shareChoice(side, id) {
-  if (/^[0-9a-f]{64}$/.test(id)) api("/api/recorder/preference", { side, id }).catch(error => {
+  if (deviceId.test(id)) api("/api/recorder/preference", { side, id }).catch(error => {
     byId("device-error").textContent = error.message;
   });
 }
@@ -339,13 +347,15 @@ async function loadDevices() {
       if (before[side] !== choices[side]) continue;
       const select = byId(`device-${side}`);
       const devices = found[side];
-      const id = choices[side] || remembered(side);
+      const local = choices[side] || remembered(side);
+      const saved = found.preferences?.[side];
+      const id = local || (typeof saved === "string" && deviceId.test(saved) ? saved : null);
       const signature = JSON.stringify([devices, id]);
       if (select.dataset.list === signature) continue;
       // Preserve a selection made while this request was on its way.
       select.dataset.list = signature;
       const used = fillDevices(select, devices, id);
-      if (id && used?.id === id) shareChoice(side, id);
+      if (local && used?.id === local) shareChoice(side, local);
       byId(`fallback-${side}`).textContent = id && used?.id !== id
         ? (used ? `Your choice isn't available. Using ${used.name} instead.` : "Your choice isn't available.")
         : "";
@@ -465,6 +475,7 @@ async function startRecording(event) {
   try {
     const selected = Object.fromEntries(sides.map(side => [side, byId(`device-${side}`).value]));
     await api("/api/recorder/start", {
+      destinations: overviewDestinations,
       sequence: recording.status.sequence, state: recording.question.answer(), remark: recording.question.remark(),
       summary: recording.question.summary(), ...displayed,
       live_help: recording.question.liveHelp(), live_help_note: recording.question.liveHelpNote(),
@@ -474,7 +485,12 @@ async function startRecording(event) {
       if (selected[side] && choices[side] === selected[side]) remember(side, selected[side]);
     }
   } catch (error) {
-    byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
+    if (error.status === 409) {
+      byId("record-message").textContent = error.message;
+      refresh();
+    } else {
+      byId("record-message").textContent = `${error.message} Answer the question again to retry.`;
+    }
   } finally {
     recording.busy = false;
     byId("record-button").textContent = "Start recording";
@@ -585,6 +601,7 @@ function showRecording(status) {
   recording.disconnected = false;
   const running = RUNNING.includes(status.state);
   byId("recording").dataset.job = status.job_id || "";
+  byId("recording").dataset.state = status.state;
   if (status.job_id !== before.job_id || status.state === "saving") {
     for (const side of sides) if (pickers[side]) closePicker(side, false);
   }
@@ -859,7 +876,7 @@ function cardNode(card) {
         el("pre", { class: "sent", text: card.sent })),
       ...(card.results.length ? card.results.map((r) => el("p", {},
         el("strong", { text: r.title || r.url }), el("br"),
-        el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url }),
+        el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url + " (opens in your browser)" }),
         el("span", { class: "meta", text: r.date ? ` · ${r.date}` : "" }), el("br"),
         el("span", { text: r.line }))) : [el("p", { text: "No results." })]));
   }
@@ -1212,8 +1229,14 @@ let shownList = false;
 const answering = () => Boolean(byId("detail").querySelector("input[type=radio]:checked, .summary-choice:checked"))
   || Boolean(byId("confirm-remark")?.value);
 
+/** An open or unknown package hides the recordings, but a new one can still be started. */
+const recordingsHidden = () => ["package-on", "package-unknown"].some((name) => document.body.classList.contains(name));
+
 async function refresh(force = false) {
-  const jobId = location.hash.slice(1);
+  const hidden = recordingsHidden();
+  // The overview then, whatever the address says: it brings the destinations a start needs.
+  const wanted = () => (recordingsHidden() ? "" : location.hash.slice(1));
+  const jobId = wanted();
   let data;
   try {
     data = await api(jobId ? `/api/jobs/${jobId}` : "/api/jobs");
@@ -1222,7 +1245,7 @@ async function refresh(force = false) {
     if (jobId) location.hash = "";
     return;
   }
-  if (location.hash.slice(1) !== jobId) return; // moved on while waiting
+  if (wanted() !== jobId || recordingsHidden() !== hidden) return; // moved on while waiting
   // Redrawn only when something changed: a redraw would stop the player and
   // clear an answer that is being given.
   const now = jobId + JSON.stringify(data);
@@ -1232,7 +1255,6 @@ async function refresh(force = false) {
   setSummariesBy(data.summaries_by);
   if (!jobId) defaultRemove = data.remove_names !== false;
   if (!jobId && !recording.status.name_choices) showWords("summary", defaultRemove);
-  if (!jobId && add.file && add.question.remove !== defaultRemove) chooseFile();
   const remote = data.audio_destination !== "local";
   byId("audio-en").textContent = remote ? `I will send the whole recording to my second computer (${data.audio_destination}) for transcription.` : "The recording stays with me.";
   byId("audio-de").textContent = remote ? `Ich sende die ganze Aufnahme zum Abschreiben an meinen zweiten Computer (${data.audio_destination}).` : "Die Aufnahme bleibt bei mir.";
@@ -1243,9 +1265,19 @@ async function refresh(force = false) {
   byId("overview").hidden = Boolean(jobId);
   byId("detail").hidden = !jobId;
   if (jobId) {
-    if (document.body.matches(".package-on, .package-unknown")) { concealOtherClients(); return; }
     showDetail(data);
   } else {
+    const changed = overviewDestinations !== data.destinations;
+    const reason = overviewDestinations ? "A destination changed, so please answer again." : "";
+    overviewDestinations = data.destinations;
+    if (add.file && (changed || add.question.remove !== defaultRemove)) {
+      chooseFile();
+      if (changed) say(reason);
+    }
+    if (changed && recording.status.state === "idle") {
+      askForRecording();
+      if (reason) setText("record-message", reason);
+    }
     byId("detail").replaceChildren(); // also stops its player
     showList(data);
   }
@@ -1255,6 +1287,7 @@ async function refresh(force = false) {
 
 const PACKING_MS = 1000;
 const pack = { shown: "", timer: 0, generation: null, searches: 0, asked: 0, excluded: new Set(), where: "package" };
+let packageChanges = 0;
 const OPEN_STAGES = ["packing", "review", "searching"];
 
 /** Forget the results on screen, and any search still on its way. */
@@ -1291,6 +1324,15 @@ function unknownPackage() {
 
 async function loadPackage() {
   const asked = ++pack.asked;
+  const hidden = recordingsHidden();
+  try {
+    await readPackage(asked);
+  } finally {
+    if (hidden !== recordingsHidden()) refresh(); // the other view, without waiting for the next look
+  }
+}
+
+async function readPackage(asked) {
   let state;
   try {
     state = await api("/api/live-help");
@@ -1299,6 +1341,7 @@ async function loadPackage() {
     if (asked !== pack.asked) return;
     if ((error.status === 403 && error.message.startsWith("recording and live help are controlled")) || (error.status === 404 && error.message.startsWith("live help is switched off"))) {
       byId("package").hidden = true;
+      delete byId("package").dataset.changing;
       document.body.classList.remove("package-unknown", "package-on", "live-help");
     } else {
       unknownPackage();
@@ -1314,6 +1357,8 @@ async function loadPackage() {
   // Recordings are hidden while a package is open: their names can name other clients.
   document.body.classList.toggle("package-on", OPEN_STAGES.includes(state.stage));
   if (OPEN_STAGES.includes(state.stage)) concealOtherClients();
+  byId("package").dataset.changing = state.stage === "packing" || state.stage === "review"
+    || state.addition || state.everything?.stage === "reading" ? "1" : "";
   pack.searching = state.stage === "searching";
   const generation = state.generation ?? null;
   if (generation !== pack.generation) {
@@ -1332,10 +1377,15 @@ async function loadPackage() {
 }
 
 function packageAction(path, body) {
+  packageChanges++;
+  byId("package").dataset.pending = "1";
   if (path === "/api/live-help/pack") { pack.asked++; unknownPackage(); }
   return api(path, body).then((state) => { pack.shown = ""; byId("package-message").textContent = ""; return state; })
     .catch((error) => { byId("package-message").textContent = error.message; throw error; })
-    .finally(() => loadPackage());
+    .finally(async () => {
+      try { await loadPackage(); }
+      finally { if (--packageChanges === 0) delete byId("package").dataset.pending; }
+    });
 }
 
 function showPackage(state) {

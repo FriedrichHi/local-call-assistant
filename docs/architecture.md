@@ -21,7 +21,7 @@ All data lives outside the repository, in a per-user folder:
 Set `LCA_HOME` or pass `--home` to use another folder. Inside it:
 `recordings/` (audio), `manifests/` (one JSON per recording), `transcripts/`,
 `analysis/`, `consent/` (one JSON per recording), `incoming/` (uploads in
-progress), `locks/`, `page-key` and the optional `config.toml`.
+progress), `locks/`, `page-window/` (desktop engine data), `page-key` and the optional `config.toml`.
 
 ## Guarantees
 
@@ -80,7 +80,9 @@ change marker between the last old buffer and the first new one. Only this
 side settles at the cut and starts a fresh resampler. The other side keeps
 its timing history. The same stereo bytes go to the spool and the live draft.
 
-The local page stores only chosen device IDs in browser storage. Each ID
+The local page saves chosen device IDs in browser storage when available.
+The Windows recorder also keeps them in `sound-devices.json` for the
+call-start question and the next private window. Each ID
 hashes the Windows name and its occurrence number. Identical devices may
 trade places if Windows lists them in a different order. Device names and
 choices stay out of recordings and manifests.

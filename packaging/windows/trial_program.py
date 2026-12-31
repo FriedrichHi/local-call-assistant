@@ -1,7 +1,7 @@
 """Stands in for the open program while Test-Installer.ps1 tries an update and the removal.
 
 It is the real page of the program, with made-up sound in the place of the microphone and
-one recording that runs: a tone, confirmed as "only me". It opens no device and no window.
+one recording that runs: a tone, confirmed as "only me". It opens no device. The trial of an in-app update also opens the actual window.
 While it records, the file says each second "recording", the seconds recorded, the pieces
 of sound delivered and the bytes in its data folder, so the test sees that sound arrives
 and is written. If anything in it fails, the file says "failed" and why.
@@ -38,7 +38,7 @@ from local_call_assistant.capture import Device, OnAudio
 from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, load_config
 from local_call_assistant.desktop import (
-    first_start, starter, update_files, update_manifest, updates)
+    first_start, starter, update_files, update_manifest, updates, window)
 from local_call_assistant.web import app
 from local_call_assistant.web.controls import Controls
 from local_call_assistant.web.server import LOOPBACK
@@ -196,13 +196,18 @@ def record(config: Config, port: int, kept: dict[str, Any], says: Path, only_ope
         install = get_update(port, cookie, kept["updates"]) if "updates" in kept else None
         if only_open:
             if install:
+                answer, _ = starter._post(port, "/api/app/code", {}, cookie)
+                address = app.sign_in_address(port, str(answer["code"]))
+                if not window._start(address, config.runtime_root, threading.Event()):
+                    raise RuntimeError("The window for the update did not load.")
                 starter._post(port, "/api/app/updates", install, cookie)
             says.write_text("open", encoding="ascii")
         else:
             # The answer names the state it was given for, as the page's own answer does.
             sequence = kept["service"].recorder.status()["sequence"]
             starter._post(port, "/api/recorder/start",
-                          {"state": "only-me", "summary": False, "sequence": sequence}, cookie)
+                          {"state": "only-me", "summary": False, "sequence": sequence,
+                           "destinations": kept["service"].jobs()["destinations"]}, cookie)
             if install:
                 try:
                     starter._post(port, "/api/app/updates", install, cookie)
@@ -297,6 +302,7 @@ def _run(says: Path, only_open: bool) -> int:
     try:
         return app.serve(config, build_pipeline(config), open_browser=False, desktop=desktop)
     finally:
+        window.close(config.runtime_root)
         starter._remove_own(state)
 
 

@@ -109,6 +109,7 @@ class Page:
     def upload(self, data: bytes = AUDIO, name: str = "call.m4a", consent: str = "everyone-agreed",
                expect: int = 200, **headers: str):
         return self.json("POST", "/api/import", data, expect=expect, headers={
+            "X-Destinations": self.service.overview_destinations(),
             "X-File-Name": quote(name), "X-Consent": consent, **headers})
 
     def wait_for(self, job_id: str, condition, seconds: float = 20):
@@ -371,6 +372,7 @@ def test_refused_uploads_leave_nothing(page: Page, monkeypatch: pytest.MonkeyPat
 def test_an_upload_cut_off_halfway_leaves_nothing(page: Page) -> None:
     head = (f"POST /api/import HTTP/1.1\r\nHost: 127.0.0.1:{page.port}\r\n"
             f"Origin: http://127.0.0.1:{page.port}\r\nCookie: {page.cookie}\r\n"
+            f"X-Destinations: {page.service.overview_destinations()}\r\n"
             f"X-File-Name: call.m4a\r\nX-Consent: everyone-agreed\r\n"
             f"Content-Length: 1000000\r\n\r\n").encode()
     with socket.create_connection(("127.0.0.1", page.port), timeout=10) as raw:
@@ -600,7 +602,8 @@ def test_without_a_recorder_the_page_says_why(page: Page) -> None:
     with _follow(page) as stream:
         assert _read_line(page, stream) == {"state": "unavailable", "message": "Windows only"}
     for action in ("start", "pause", "resume", "stop"):
-        answer = page.json("POST", f"/api/recorder/{action}", {"state": "only-me"}, expect=409)
+        answer = page.json("POST", f"/api/recorder/{action}",
+                           {"state": "only-me", "destinations": page.service.overview_destinations()}, expect=409)
         assert answer["error"] == "Windows only"
 
 
@@ -677,9 +680,10 @@ def test_recording_is_started_with_a_fresh_answer(page: Page) -> None:
     page.json("POST", "/api/recorder/start", {"microphone": 5}, expect=400)
     page.json("POST", "/api/recorder/start", {"state": "only-me", "summary": "yes"}, expect=400)
     assert recorder.calls == []
+    shown = page.json("GET", "/api/jobs")["destinations"]
     page.json("POST", "/api/recorder/start",
-              {"state": "everyone-agreed", "remark": "Anna", "microphone": "m", "computer": ""})
-    page.json("POST", "/api/recorder/start", {"state": "only-me", "summary": True})
+              {"destinations": shown, "state": "everyone-agreed", "remark": "Anna", "microphone": "m", "computer": ""})
+    page.json("POST", "/api/recorder/start", {"destinations": shown, "state": "only-me", "summary": True})
     assert recorder.calls == [("everyone-agreed", "Anna", False, {"microphone": "m"}),
                               ("only-me", "", True, {})]
     assert page.json("GET", "/api/recorder/devices")["microphone"] == [

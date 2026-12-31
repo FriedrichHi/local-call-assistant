@@ -228,9 +228,9 @@ foreach ($spot in 'Programs', 'DesktopDirectory') {
 }
 $shown = Get-ItemProperty -LiteralPath $Key
 Assert ($shown.DisplayVersion -match '^\d+\.\d+\.\d+\.\d+$') "Windows shows four numbers as the version ($($shown.DisplayVersion))"
-if ((Split-Path -Leaf $Setup) -eq 'LocalCallAssistant-0.2.0b3-Setup.exe') {
-    Assert ($shown.DisplayVersion -eq '0.2.0.33') 'Windows lists beta 3 as 0.2.0.33'
-    Assert ([version]$shown.DisplayVersion -gt [version]'0.2.0.32') 'beta 3 updates beta 2'
+if ((Split-Path -Leaf $Setup) -eq 'LocalCallAssistant-0.2.0b9-Setup.exe') {
+    Assert ($shown.DisplayVersion -eq '0.2.0.39') 'Windows lists beta 9 as 0.2.0.39'
+    Assert ([version]$shown.DisplayVersion -gt [version]'0.2.0.38') 'beta 9 updates beta 8'
 }
 Assert ($shown.DisplayName -eq $Bundle.Name) "Windows shows the name ($($shown.DisplayName))"
 Assert (((Get-ChildItem -LiteralPath $App -Force | ForEach-Object Name | Sort-Object) -join ',') -eq 'program,unins000.dat,unins000.exe') 'the folder has the program and its removal, nothing else'
@@ -241,6 +241,9 @@ $paths = & $Python -B -c 'import sys; print("\n".join(sys.path))'
 Assert (-not ($paths | Where-Object { $_ -and -not $_.StartsWith($App, [StringComparison]::OrdinalIgnoreCase) })) 'this Python looks for code only in the program folder'
 $found = & $Python -B -c 'from local_call_assistant.desktop import installed; print(installed.program_folder())'
 Assert ($found -eq $App) "the program knows where the installer put it ($found)"
+
+# First-start setup has to work with just what the installer brought.
+Invoke-Checked $Python @('-B', (Join-Path $PSScriptRoot 'trial_window.py'))
 
 # The speech parts, as the first start downloads them: fixed versions, every file checked.
 Invoke-Checked (Join-Path $Program 'uv\uv.exe') @('pip', 'install', '--python', $Python, '--target', $Parts,
@@ -358,6 +361,13 @@ function Assert-OpenedAgain([string]$Log, [string]$AnswerFile) {
     $script:Reopened = @()
     $state = Join-Path $env:LCA_HOME 'app.json'
     Assert-Said $Log 'so it is opened again' 'the installer opened it again'
+    if ($Log -ne (Join-Path $env:LOCALAPPDATA 'LocalCallAssistant-Updates\install.log')) {
+        Assert-Said $Log 'Restoring in the background' 'a hidden program stayed hidden'
+        # No watcher is configured for these trials, so --background exits.
+        Start-Sleep -Seconds 3
+        Assert (-not (Get-Started)) 'no page process was left behind'
+        return
+    }
     $deadline = (Get-Date).AddSeconds(30)
     while (-not $script:Reopened -and (Get-Date) -lt $deadline) {
         $script:Reopened = @(Get-Started | Where-Object { $_.ProcessName -eq 'pythonw' })
@@ -372,9 +382,12 @@ function Assert-OpenedAgain([string]$Log, [string]$AnswerFile) {
     if ($Log -eq (Join-Path $env:LOCALAPPDATA 'LocalCallAssistant-Updates\install.log')) {
         Invoke-Checked $Python @('-B', (Join-Path $PSScriptRoot 'trial_program.py'), 'reopened')
     }
+    $deadline = (Get-Date).AddSeconds(60)
+    while (-not (Get-Started | Where-Object { $_.MainWindowTitle -eq 'Local Call Assistant' }) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    Assert ([bool](Get-Started | Where-Object { $_.MainWindowTitle -eq 'Local Call Assistant' })) 'the visible window returned'
     # Asked to end the way the installer asks, it says that it ends, and ends.
     $asked = Wait-Ended (Start-Process -FilePath (Join-Path $Program 'python\pythonw.exe') -ArgumentList '-B', '-m', 'local_call_assistant.desktop', '--quit', '--answer', ('"{0}"' -f $AnswerFile) -PassThru)
-    Assert ($asked -eq 0 -and (Get-Content -LiteralPath $AnswerFile -Raw).Trim() -eq '0') "asked to end, it answers that it ends (exit code $asked)"
+    Assert ($asked -eq 10 -and (Get-Content -LiteralPath $AnswerFile -Raw).Trim() -eq '10') "asked to end, it answers that it ends (exit code $asked)"
     foreach ($one in $script:Reopened) {
         Assert ($one.WaitForExit(60000) -and $one.ExitCode -eq 0) 'and it ended by itself, without an error'
     }

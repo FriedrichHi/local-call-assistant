@@ -405,3 +405,28 @@ test("the two name switches start on and save independently", async () => {
   await page.save();
   assert.deepEqual(page.sent, [{remove_names:false}, {web_remove_names:false}]);
 });
+
+test("the old browser folder is named with a button only while it is there", async () => {
+  const script = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/setup.js"), "utf8");
+  const made = (tag) => ({ tag, attrs: {}, children: [], textContent: "", handlers: {},
+    setAttribute(key, value) { this.attrs[key] = value; }, append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; }, addEventListener(event, fn) { this.handlers[event] = fn; }, focus() {} });
+  const window = { scrollTo() {} };
+  const sent = [];
+  const elements = {};
+  vm.runInNewContext(script, { window, sessionStorage: { getItem() {} },
+    document: { getElementById: (id) => elements[id] ||= made("div"), createElement: made,
+      body: { classList: { contains: () => false, add() {} }, matches: () => false } },
+    fetch: async (address, options) => {
+      if (options?.body) sent.push([address, JSON.parse(options.body)]);
+      return { status: 404, json: async () => ({}) };
+    } });
+  const walk = (node) => [node, ...(node.children || []).flatMap(walk)];
+  const nodes = (old_window) => walk(window.callAssistant.where({ recordings: "R", settings: "S", models: "M", old_window }, true));
+  assert.ok(!nodes(null).some((node) => node.textContent === "Open the old folder"));
+  const shown = nodes("R/window");
+  assert.ok(shown.some((node) => node.textContent === "R/window"));
+  shown.find((node) => node.textContent === "Open the old folder").handlers.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent, [["/api/app/open-folder", { old_window: true }]]);
+});

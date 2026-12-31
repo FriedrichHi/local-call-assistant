@@ -96,7 +96,7 @@ def _service(root, provider="claude", *, live_help=False):
 def _upload(s, shown=False, state="only-me"):
     data = b"invented"
     return s.import_upload(io.BytesIO(data), len(data), "clip.wav", state, "", True, None,
-                           summary_remove_names=shown)["job_id"]
+                           summary_remove_names=shown, shown=s.overview_destinations())["job_id"]
 
 
 @pytest.mark.parametrize("provider", ["claude", "hermes"])
@@ -237,7 +237,8 @@ path = "{folder.as_posix()}"
     choices = s.recorder_status()["name_choices"]
     assert choices["summary_remove_names"] is choices["live_help_remove_names"]
     job = s.start_recording("only-me", "", summary, {},
-                            summary_remove_names=choices["summary_remove_names"] if shown is None else shown)
+                            summary_remove_names=choices["summary_remove_names"] if shown is None else shown,
+                            shown=s.overview_destinations())
     s.spool.append(job, b"\x00\x01" * 16000)
     s.spool.finalize(job)
     s.live_help.end(state["generation"])

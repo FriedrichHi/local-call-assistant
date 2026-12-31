@@ -78,7 +78,7 @@ UninstallAppTitle={#AppName}
 SetupWindowTitle=Install %1
 UninstallAppFullTitle=Remove %1
 WelcomeLabel1=Calls become transcripts, on your own computer
-WelcomeLabel2={#AppName} turns a call into a transcript on this computer, and into a short summary if you want one. It records nothing until you have confirmed that everyone in the call agreed, or that only you can be heard.%n%nThis only puts the program here. The first time you open it, it shows what it still needs for transcripts and asks before it downloads anything.
+WelcomeLabel2={#AppName} turns a call into a transcript on this computer, and into a short summary if you want one. The app opens in a window of its own only when you ask it to, and asks before it ever uses your browser. It records nothing until you have confirmed that everyone in the call agreed, or that only you can be heard.%n%nThis only puts the program here. The first time you open it, it shows what it still needs for transcripts and asks before it downloads anything.
 WizardSelectTasks=Icons
 SelectTasksDesc=Where do you want to open {#AppName} from?
 SelectTasksLabel2=It gets one in the Start menu, unless there is already something else with this name.
@@ -123,11 +123,11 @@ Source: "{#Stage}\{#Manifest}"; Flags: dontcopy
 [Icons]
 ; Never over an icon of that name that is not ours, and removed by the code below only
 ; while it is still ours.
-Name: "{userprograms}\{#AppName}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-m local_call_assistant.desktop"; WorkingDir: "{app}"; IconFilename: "{app}\program\call-assistant.ico"; Comment: "Turns a call into a transcript on this computer"; Flags: uninsneveruninstall; Check: MayPutIcon('{userprograms}')
-Name: "{userdesktop}\{#AppName}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-m local_call_assistant.desktop"; WorkingDir: "{app}"; IconFilename: "{app}\program\call-assistant.ico"; Comment: "Turns a call into a transcript on this computer"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: MayPutIcon('{userdesktop}')
+Name: "{userprograms}\{#AppName}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-m local_call_assistant.desktop"; WorkingDir: "{app}"; IconFilename: "{app}\program\call-assistant.ico"; AppUserModelID: "FriedrichHi.LocalCallAssistant"; Comment: "Turns a call into a transcript on this computer"; Flags: uninsneveruninstall; Check: MayPutIcon('{userprograms}')
+Name: "{userdesktop}\{#AppName}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-m local_call_assistant.desktop"; WorkingDir: "{app}"; IconFilename: "{app}\program\call-assistant.ico"; AppUserModelID: "FriedrichHi.LocalCallAssistant"; Comment: "Turns a call into a transcript on this computer"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: MayPutIcon('{userdesktop}')
 
 [Run]
-Filename: "{app}\program\python\pythonw.exe"; Parameters: "-m local_call_assistant.desktop"; WorkingDir: "{app}"; Description: "Open {#AppName} now"; Flags: postinstall nowait skipifsilent; Check: MayOpenNow
+Filename: "{app}\program\python\pythonw.exe"; Parameters: "-m local_call_assistant.desktop"; WorkingDir: "{app}"; Description: "Open {#AppName} now"; Flags: postinstall nowait skipifsilent unchecked; Check: MayOpenNow
 
 [InstallDelete]
 ; What Inno Setup leaves when it is cut off while it copies itself.
@@ -159,6 +159,8 @@ const
   StillRecording = 3;
   StillWorking = 4;
   StillEnding = 9;
+  WindowEnded = 10;
+  WindowEnding = 11;
   // Nothing of this installation was open, so nothing was ended.
   NotOpen = 8;
   NoAnswer = -1;
@@ -205,7 +207,7 @@ var
   // WasUpdate: a version was in its place when the new one came. LeftOver: what a first
   // installation that did not work brought could not all be deleted again.
   // Unproven: what is in the place was left by an earlier run and does not load.
-  Began, Reached, WasOpen, OpenedAgain, NameLost, Damaged, WasUpdate, LeftOver, Unproven: Boolean;
+  Began, Reached, WasOpen, HadWindow, CheckOpenNow, OpenedAgain, NameLost, Damaged, WasUpdate, LeftOver, Unproven: Boolean;
   // How Windows listed the program before this began (Remember).
   WasListed, HadVersion, HadNumbers: Boolean;
   OldVersion: String;
@@ -675,6 +677,7 @@ end;
 
 procedure OpenAgain();
 var
+  Args: String;
   Code: Integer;
 begin
   // The program was open and this closed it: it is opened again, also when nothing came
@@ -689,7 +692,13 @@ begin
   LetGo();
   // -B: what this starts writes nothing next to the code or the speech parts, so that
   // after an update that did not happen everything is as it was, byte for byte.
-  OpenedAgain := Exec(Part('\python\pythonw.exe'), '-B -m local_call_assistant.desktop', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
+  Args := '-B -m local_call_assistant.desktop';
+  if not HadWindow then
+  begin
+    Args := Args + ' --background';
+    Log('Restoring in the background without a window.');
+  end;
+  OpenedAgain := Exec(Part('\python\pythonw.exe'), Args, ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
   if OpenedAgain then
     Log('The program was open before, so it is opened again.')
   else
@@ -858,6 +867,10 @@ begin
   Code := AskToEnd();
   // Only a program that this closed is opened again afterwards. One that took the
   // request and is gone a little later was closed by this too.
+  // Before beta 9, a running program could not say whether its page was open.
+  HadWindow := (Code = WindowEnded) or (Code = WindowEnding);
+  if Code = WindowEnded then Code := 0;
+  if Code = WindowEnding then Code := StillEnding;
   WasOpen := (Code = 0) or (Code = StillEnding);
   if Code = StillRecording then
     Result := 'A recording is running.' + Gap + 'Nothing was changed, and the recording goes on.' + Gap + 'Stop and save the recording in {#AppName}, then ' + Again + '.'
@@ -1132,6 +1145,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Update: Boolean;
+  Previous, FirstWithWindow: Int64;
 begin
   if CurStep <> ssPostInstall then
     Exit;
@@ -1141,6 +1155,14 @@ begin
   WasUpdate := Update;
   if ChangeOver() then
   begin
+    // Let Finish open the page once. Leave silent updates and rollbacks alone.
+    if WasOpen and (not HadWindow) and (not WizardSilent) and HadVersion
+        and StrToVersion(OldVersion, Previous) and StrToVersion('0.2.0.39', FirstWithWindow)
+        and (ComparePackedVersion(Previous, FirstWithWindow) < 0) then
+    begin
+      CheckOpenNow := True;
+      WasOpen := False;
+    end;
     // What stays of the version before, the next run takes away (Repair).
     Discard(Part(Before));
     Discard(Part(Going));
@@ -1184,7 +1206,7 @@ begin
         SuppressibleMsgBox('The new version could not take its place, so the version from before is still there and works as it did.' + Gap + 'Your recordings and settings were not changed.' + Gap + 'Start this installer again. If it happens again, restart the computer first.', mbError, MB_OK, IDOK);
     end;
   end;
-  // From here on the program may start again. It was open before, so it is opened again.
+  // Release the lock before either OpenAgain or the last page starts the program.
   LetGo();
   OpenAgain();
 end;
@@ -1201,6 +1223,8 @@ begin
     else
       WizardForm.ReadyMemo.ScrollBars := ssNone;
   end;
+  if (CurPageID = wpFinished) and CheckOpenNow and (WizardForm.RunList.Items.Count > 0) then
+    WizardForm.RunList.Checked[0] := True;
   if (CurPageID = wpFinished) and (ExitCode <> 0) then
   begin
     // It has just been told why. This page must not say that all went well.
@@ -1294,7 +1318,7 @@ begin
   if FileExists(Part('\python\python.exe')) then
     Existing := 'There is already a version here' + NewLine +
       Space + 'It is replaced. Your recordings, transcripts and settings stay.' + NewLine +
-      Space + 'When you choose Install, it closes if it is open, and opens again afterwards.' + NewLine +
+      Space + 'If the program is open, Install closes it. You may be asked whether to open it again.' + NewLine +
       Space + 'If it records a call or is at work on one, the update stops and changes nothing.' + NewLine + NewLine;
   Result := Existing +
     'What' + NewLine +

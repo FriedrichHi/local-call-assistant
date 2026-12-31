@@ -47,7 +47,7 @@ def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tup
 
 
 def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
-    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 21
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 22
     page.server.controls = Controls(page.server, page.service, page.server.gate)
     host = PUBLIC.removeprefix("https://")
     _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},
@@ -76,7 +76,7 @@ def test_settings_say_what_the_default_is_and_where_things_are_kept(
     shown = page.json("GET", "/api/app/settings")
     assert set(shown["defaults"]) == set(shown["values"])
     assert shown["where"] == {"recordings": str(page.root),
-                              "settings": str(config_path(page.root)),
+                              "settings": str(config_path(page.root)), "old_window": None,
                               "models": str(settings.model_cache()), "parts": None}
     assert shown["setup"] is False and shown["ends_with_window"] is False
     assert shown["from_setup"] == {}  # no setup chose anything: the defaults are the start
@@ -116,6 +116,58 @@ def test_only_the_folder_with_the_recordings_is_opened(
     answer = page.json("POST", "/api/app/open-folder", {"folder": "C:/", "path": "C:/"})
     assert answer == {"folder": str(page.root), "opened": os.name == "nt"}
     assert opened == ([page.root] if os.name == "nt" else [])
+
+
+def test_the_old_browser_folder_is_shown_and_opened_but_never_touched(
+        page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    with_controls(page, monkeypatch)
+    opened: list[Path] = []
+    monkeypatch.setattr(controls_module.os, "startfile", opened.append, raising=False)
+    old = page.root / "window"
+    old.mkdir()
+    (old / "notes.txt").write_text("mine", encoding="utf-8")
+    # A folder that only has the name is nobody's old browser folder.
+    assert page.json("GET", "/api/app/settings")["where"]["old_window"] is None
+    page.json("POST", "/api/app/open-folder", {"old_window": True}, expect=404)
+    (old / "Local State").touch()
+    assert page.json("GET", "/api/app/settings")["where"]["old_window"] == str(old)
+    answer = page.json("POST", "/api/app/open-folder", {"old_window": True, "path": "C:/"})
+    assert answer == {"folder": str(old), "opened": os.name == "nt"}
+    assert opened == ([old] if os.name == "nt" else [])
+    assert (old / "notes.txt").read_text(encoding="utf-8") == "mine" and (old / "Local State").exists()
+
+
+@pytest.mark.parametrize(("path", "held", "refuses"), [
+    ("/api/app/settings/notice", "needs_attention", False),
+    ("/api/app/settings/trial", "trial", True),
+])
+def test_only_work_someone_asked_for_holds_up_an_update(
+        page: Page, monkeypatch: pytest.MonkeyPatch, path: str, held: str, refuses: bool) -> None:
+    # The page asks for the reminder by itself while it loads. Install pressed in
+    # that moment was refused with "Wait for the current work to finish."
+    controls, _ = with_controls(page, monkeypatch)
+    begun, go_on = threading.Event(), threading.Event()
+
+    def slow(config):
+        begun.set()
+        go_on.wait(10)
+        return "" if held == "trial" else False
+
+    monkeypatch.setattr(controls_module.checks, held, slow)
+    asking = threading.Thread(target=page.json, args=("POST", path, {}))
+    asking.start()
+    try:
+        assert begun.wait(10)
+        assert (path in controls._requests) == refuses
+        if refuses:
+            with pytest.raises(controls_module.updates.Refused):
+                controls.admit_update(final=True)
+        else:
+            controls.admit_update(final=True)
+        assert controls.updates.phase == ("" if refuses else "updating")
+    finally:
+        go_on.set()
+        asking.join(10)
 
 
 class Desk:
@@ -373,9 +425,9 @@ def test_nothing_ends_the_program_while_it_records(
 def test_no_recording_starts_once_the_program_is_on_its_way_out(
         page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[tuple] = []
-    page.service.start_recording = lambda *chosen: started.append(chosen) or "a-job"
+    page.service.start_recording = lambda *chosen, shown: started.append(chosen) or "a-job"
     with_controls(page, monkeypatch)
-    start = {"state": "only-me", "remark": "", "summary": False}
+    start = {"state": "only-me", "remark": "", "summary": False, "destinations": page.service.overview_destinations()}
     assert page.json("POST", "/api/recorder/start", start) == {"job_id": "a-job"}
     page.json("POST", "/api/app/quit", {})  # nothing runs, so it ends: decided
     refused = page.json("POST", "/api/recorder/start", start, expect=409)

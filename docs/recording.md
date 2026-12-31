@@ -228,7 +228,7 @@ These checks still need real Windows devices.
 2. Repeat, this time muting for a full minute after the first 15 seconds.
    Keep receiving sound. Try a quiet minute too. Check whether a notice
    appears. If it does, choose **Keep recording**. Repeat in Teams if available.
-3. Close Firefox first. Let the recorder open its page in Firefox. Join a
+3. Close Firefox first. Use `lca serve` and press Enter to open the page in Firefox. Join a
    call in another tab, leave after 15 seconds and rejoin during the
    countdown. Check that the notice disappears and the gap is in the file.
    Leave again, type in another window and check that the reminder stays
@@ -280,8 +280,7 @@ recording open. Otherwise it stops and saves. In a pause that minute doesn't run
 
 ## Good to know
 
-- **Keep the page open.** It may be behind other windows. If you close it, it is
-  opened again. If no page is open, or the browser has frozen it, for about half a
+- **Keep the page open.** It may be behind other windows. If you close it, use the icon to open it again. If no page is open, or the browser has frozen it, for about half a
   minute, the recording is stopped and saved. The page cannot tell whether you are
   looking at it: stop the recording when the conversation is over.
 - **Pause** leaves that time out of the file. Use it when someone joins, until you

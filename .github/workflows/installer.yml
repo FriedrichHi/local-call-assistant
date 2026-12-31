@@ -6,11 +6,13 @@ on:
   pull_request:
     paths:
       - packaging/windows/**
+      - launcher/windows/Window-Parts.ps1
       - launcher/windows/Parts.psd1
       - launcher/windows/requirements*.txt
       - launcher/windows/call-assistant.ico
       - src/**
       - tests/test_installer.py
+      - tests/test_page_window.py
       - tests/test_desktop.py
       - tests/test_first_start.py
       - tests/test_controls.py
@@ -36,7 +38,7 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m pip install -e ".[test]"
-      - run: python -m pytest -q -rs tests/test_installer.py tests/test_desktop.py tests/test_first_start.py tests/test_controls.py
+      - run: python -m pytest -q -rs tests/test_page_window.py tests/test_installer.py tests/test_desktop.py tests/test_first_start.py tests/test_controls.py
       - name: Build
         shell: pwsh
         run: ./packaging/windows/Build-Installer.ps1 -Out dist -Work build/installer -WithFailingVariant

@@ -40,6 +40,11 @@ class Feed:
         self.release()
 
 
+def _valid_choice(side: str, device: object) -> bool:
+    return (side in ("microphone", "computer") and isinstance(device, str)
+            and re.fullmatch("[0-9a-f]{64}", device) is not None)
+
+
 class Calls:
     def __init__(self, service: Service, show_page: Callable[[], None]) -> None:
         self.service, self.show_page = service, show_page
@@ -55,13 +60,14 @@ class Calls:
         self.device_lock = threading.Lock()
         try:
             saved = json.loads(self.preferences.read_text(encoding="utf-8"))
-            self.last = saved if isinstance(saved, dict) else {}
+            self.last = ({side: device for side, device in saved.items() if _valid_choice(side, device)}
+                         if isinstance(saved, dict) else {})
         except (OSError, ValueError):
             self.last = {}
         self.window_failed = False
 
     def remember(self, side: str, device: str) -> None:
-        if side not in ("microphone", "computer") or not re.fullmatch("[0-9a-f]{64}", device):
+        if not _valid_choice(side, device):
             raise ValueError
         with self.device_lock:
             if self.last.get(side) != device:

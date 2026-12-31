@@ -28,7 +28,7 @@ from local_call_assistant.config import Config, config_path, load_config
 from local_call_assistant.desktop import installed, window
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.app import (
-    ALREADY_RUNNING, PAGE_LOCK_NAME, Desktop, serve, sign_in_address,
+    ALREADY_RUNNING, PAGE_LOCK_NAME, Desktop, serve,
 )
 from local_call_assistant.web.auth import KEY_FILE_NAME
 from local_call_assistant.web.controls import RECORDING, RESTART
@@ -47,6 +47,8 @@ ENDED, STILL_RECORDING, STILL_WORKING, NO_ANSWER = 0, 3, 4, 5
 # It took the request to end and has not ended within END_SECONDS: it is on its way out.
 # For whoever asked, that is a program they closed, not one that does not answer.
 STILL_ENDING = 9
+# Only for the installer, correspond to 0 and 9 with a live window.
+WINDOW_ENDED, WINDOW_ENDING = 10, 11
 # For an installer only: nothing it installed was open, so nothing was ended. It opens
 # the program again afterwards only if this ended it.
 NOT_OPEN = 8
@@ -54,6 +56,7 @@ NOT_OPEN = 8
 QUIT_SECONDS = 60.0
 # What the launcher installed, by the name it is recorded under.
 REQUIREMENTS = (("requirements_sha256", "requirements.txt"),
+                ("window_requirements_sha256", "requirements-window.txt"),
                 ("gpu_requirements_sha256", "requirements-gpu.txt"))
 
 
@@ -200,7 +203,9 @@ def bring_up(config: Config) -> int:
     while True:
         port = running_port(config)
         try:
-            code = _new_code(config, port)
+            cookie = _sign_in(config, port)
+            key = (config.runtime_root / KEY_FILE_NAME).read_text(encoding="ascii").strip()
+            _post(port, "/api/app/show", {"key": key}, cookie)
         except (OSError, Refused):
             if time.monotonic() >= deadline:
                 tell(f"{NAME} is already running but does not answer.\n\nWait a moment and "
@@ -209,9 +214,6 @@ def bring_up(config: Config) -> int:
                 return 1
             time.sleep(RETRY_SECONDS)
             continue
-        if not window.bring_to_front(config.runtime_root):
-            address = sign_in_address(port, code) if code else f"http://{LOOPBACK}:{port}/"
-            window.open_page(address, config.runtime_root)
         return 0
 
 
@@ -222,17 +224,6 @@ def running_port(config: Config) -> int:
     except (OSError, ValueError, KeyError, TypeError):
         return config.page.port
     return port if type(port) is int and 0 < port < 65536 else config.page.port
-
-
-def _new_code(config: Config, port: int) -> str | None:
-    """A code that signs a new window in. None from a version that has no such codes."""
-    cookie = _sign_in(config, port)
-    try:
-        return str(_post(port, "/api/app/code", {}, cookie)[0]["code"])
-    except Refused as refused:
-        if refused.status == 404:
-            return None
-        raise
 
 
 def _sign_in(config: Config, port: int) -> str:
@@ -278,8 +269,9 @@ def ask_to_end(config: Config, anyway: bool, only: str | None = None) -> int:
     if only is not None and _started_from(config) != only:
         return NOT_OPEN
     try:
-        _post(running_port(config), "/api/app/quit", {"anyway": anyway},
-              _sign_in(config, running_port(config)))
+        answer, _ = _post(running_port(config), "/api/app/quit", {"anyway": anyway},
+                          _sign_in(config, running_port(config)))
+        visible = only is not None and answer.get("window") is True
     except Refused as refused:
         if refused.status == 409:
             return STILL_RECORDING if refused.answer.get("reason") == RECORDING else STILL_WORKING
@@ -289,9 +281,9 @@ def ask_to_end(config: Config, anyway: bool, only: str | None = None) -> int:
     deadline = time.monotonic() + END_SECONDS
     while _is_running(config):
         if time.monotonic() >= deadline:
-            return STILL_ENDING  # it said yes; only a request it did not take is NO_ANSWER
+            return WINDOW_ENDING if visible else STILL_ENDING
         time.sleep(RETRY_SECONDS)
-    return ENDED
+    return WINDOW_ENDED if visible else ENDED
 
 
 def _is_running(config: Config) -> bool:

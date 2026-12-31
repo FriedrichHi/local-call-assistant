@@ -1,156 +1,171 @@
-"""The page in a window of its own.
-
-Edge (or Chrome) can show one page without tabs and address bar. It gets a browser
-profile of its own in the runtime folder. That is not a wall: where Windows is signed in
-with a Microsoft account, Edge signs this profile in too, and brings the user's extensions
-and history sync with it. Without either browser the page opens as a tab
-in the default browser.
-
-That profile is also how the window is found again: the browser that runs with it keeps
-a hidden window named after the profile folder, and the windows of that browser are the
-ones of this page. A window of another copy of the program, with another runtime folder,
-is never touched, whatever its title.
-"""
-
+"""The server owns the page process and both ends of its lifetime."""
 from __future__ import annotations
 
+import json
 import os
+import queue
 import subprocess
+import sys
+import threading
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
-PROFILE_DIR = "window"
-BROWSER_WINDOW_CLASS = "Chrome_WidgetWin_1"
-# The hidden window by which a second start of the browser finds the first one.
-PROFILE_WINDOW_CLASS = "Chrome_MessageWindow"
-HWND_MESSAGE = -3
-WINDOW_SIZE = "1040,900"
-SW_RESTORE = 9
-WM_CLOSE = 0x0010
-# The browsers this program started, to end them with it (see close).
-_started: list[subprocess.Popen[bytes]] = []
+from local_call_assistant.desktop import installed, update_files, window_engine
 
-
-def browser() -> Path | None:
-    """Edge, which every Windows has, or else Chrome."""
-    if os.name != "nt":
-        return None
-    roots = [os.environ.get(name) for name in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
-    for relative in (r"Microsoft\Edge\Application\msedge.exe",
-                     r"Google\Chrome\Application\chrome.exe"):
-        for root in filter(None, roots):
-            candidate = Path(root) / relative
-            if candidate.is_file():
-                return candidate
-    return None
+TITLE = "Local Call Assistant"
+APP_ID = "FriedrichHi.LocalCallAssistant"
+START_SECONDS = 40
+_lock = threading.RLock()
+_children: dict[Path, subprocess.Popen[bytes]] = {}
+_pending: dict[Path, threading.Event] = {}
 
 
-def profile(runtime_root: Path) -> Path:
-    return runtime_root / PROFILE_DIR
+def _icon() -> Path:
+    if sys.platform == "linux":
+        return Path(__file__).resolve().parents[1] / "web/static/icon.svg"
+    base = installed.program_folder()
+    folder = base / "program" if base else installed.app_folder() / installed.LAUNCHER
+    return folder / "call-assistant.ico"
 
 
-def open_page(address: str, runtime_root: Path) -> None:
-    """Open the page in its own window, in front."""
-    program = browser()
-    if program is None:
-        webbrowser.open(address)
+def interactive() -> bool:
+    return bool(sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty())
+
+
+class Address(Protocol):
+    def __call__(self, *, sign_in: bool = True) -> str: ...
+
+
+def terminal(address: str, fresh: Callable[[], str]) -> None:
+    if not interactive():
         return
-    _started.append(subprocess.Popen(
-        [str(program), f"--app={address}", f"--user-data-dir={profile(runtime_root)}",
-         f"--window-size={WINDOW_SIZE}", "--no-first-run", "--no-default-browser-check",
-         "--hide-crash-restore-bubble"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    try:
+        print(f"{address}\nPress Enter to open the page in your browser ", end="", flush=True)
+        # input() holds the C stdin lock while waiting, hanging process exit
+        # on Ctrl+C even in a daemon thread. Read the terminal line directly.
+        if os.read(sys.stdin.fileno(), 4096) in (b"\n", b"\r\n"):
+            webbrowser.open(fresh())
+    except (EOFError, OSError):
+        return
 
 
-def bring_to_front(runtime_root: Path) -> bool:
-    """Put an open window of the page in front. False if there is none."""
-    windows = _page_windows(runtime_root)
-    if not windows:
+def _send(child: subprocess.Popen[bytes], message: str) -> bool:
+    if child.poll() is not None or not child.stdin:
         return False
-    user32 = _user32()
-    if user32.IsIconic(windows[0]):
-        user32.ShowWindow(windows[0], SW_RESTORE)
-    user32.SetForegroundWindow(windows[0])
-    return True
-
-
-def close(runtime_root: Path) -> None:
-    """Close the page's windows and end the browser that showed them, when the program ends.
-
-    Edge keeps running in the background after its last window is closed, so the one
-    this program started is ended here. If the window was taken over by a browser that
-    ran with this profile already (left over from a crash), its windows are asked to
-    close instead.
-    """
-    if not _started:
-        return  # this program opened no window
-    running = [process for process in _started if process.poll() is None]
-    _started.clear()
-    for process in running:
-        process.terminate()
-    if not running:
-        for window in _page_windows(runtime_root):
-            _user32().PostMessageW(window, WM_CLOSE, 0, 0)
-
-
-def _user32():  # noqa: ANN202 - a ctypes library, Windows only
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.FindWindowExW.restype = wintypes.HWND
-    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR,
-                                     wintypes.LPCWSTR]
-    return user32
-
-
-def _page_windows(runtime_root: Path) -> list[int]:
-    """The visible windows of the browser that runs with this program's profile."""
-    if os.name != "nt":
-        return []
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = _user32()
-    owner = _browser_process(user32, profile(runtime_root))
-    if owner is None:
-        return []
-    found: list[int] = []
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def look_at(window: int, _: int) -> bool:
-        # Only our profile’s browser. Its untitled helper windows are not the page.
-        if (user32.IsWindowVisible(window) and _class_of(user32, window) == BROWSER_WINDOW_CLASS
-                and _process_of(user32, window) == owner
-                and user32.GetWindowTextLengthW(window) > 0):
-            found.append(window)
+    try:
+        child.stdin.write((message + "\n").encode())
+        child.stdin.flush()
         return True
-
-    user32.EnumWindows(look_at, 0)
-    return found
-
-
-def _browser_process(user32: object, profile_folder: Path) -> int | None:
-    """The process of the browser that has this profile open, if one has."""
-    from ctypes import wintypes
-
-    marker = user32.FindWindowExW(wintypes.HWND(HWND_MESSAGE), None, PROFILE_WINDOW_CLASS,
-                                  str(profile_folder))
-    return _process_of(user32, marker) if marker else None
+    except (OSError, ValueError):
+        return False
 
 
-def _process_of(user32: object, window: int) -> int:
-    import ctypes
-    from ctypes import wintypes
+def _stop(child: subprocess.Popen[bytes]) -> None:
+    _send(child, "close")
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+    if child.stdin:
+        child.stdin.close()
+    if child.stdout:
+        child.stdout.close()
 
-    process = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
-    return process.value
+
+def _start(address: str, root: Path, cancelled: threading.Event) -> bool:
+    data = root.absolute() / "page-window"
+    data.mkdir(mode=0o700, exist_ok=True)
+    update_files.ordinary(data, directory=True)
+    command = [sys.executable, "-I", "-B", str(Path(__file__).with_name("page_window.py"))]
+    request = dict(address=address, title=TITLE, icon=str(_icon()), data_folder=str(data),
+                   app_id=APP_ID)
+    answers: queue.Queue[bytes] = queue.Queue()
+    with _lock:
+        if cancelled.is_set():
+            return False
+        child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        _children[root] = child
+
+    def read() -> None:
+        try:
+            answers.put(child.stdout.readline(32).strip())
+        except (ValueError, OSError):
+            answers.put(b"failed")
+
+    if _send(child, json.dumps(request)):
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            if answers.get(timeout=START_SECONDS) == b"started" and not cancelled.is_set():
+                return True
+        except queue.Empty:
+            pass
+    with _lock:
+        if _children.get(root) is child:
+            del _children[root]
+            _stop(child)
+    return False
 
 
-def _class_of(user32: object, window: int) -> str:
-    import ctypes
+def is_open(root: Path) -> bool:
+    with _lock:
+        return root not in _pending and root in _children and _children[root].poll() is None
 
-    text = ctypes.create_unicode_buffer(256)
-    user32.GetClassNameW(window, text, len(text))
-    return text.value
+
+def opening(root: Path) -> bool:
+    with _lock:
+        return root in _pending
+
+
+def bring_to_front(root: Path) -> bool:
+    with _lock:
+        return is_open(root) and _send(_children[root], "front")
+
+
+def _show(address: Address, root: Path, cancelled: threading.Event) -> None:
+    try:
+        windows = sys.platform == "win32"
+        linux = sys.platform == "linux" and os.getenv("LCA_PAGE_WINDOW") == "1"
+        try:
+            if linux or (windows and window_engine.ready(_icon())):
+                if _start(address(), root, cancelled):
+                    return
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass  # the only fallback is the explicit question below
+        if cancelled.is_set():
+            return
+        if windows:
+            if window_engine.ask(window_engine.BROWSER, "Open in browser", _icon()):
+                if not cancelled.is_set():
+                    webbrowser.open(address())
+        else:
+            terminal(address(sign_in=False), address)
+    finally:
+        with _lock:
+            if _pending.get(root) is cancelled:
+                del _pending[root]
+
+
+def open_page(address: Address, runtime_root: Path) -> None:
+    # Serve requests while the engine starts and the page signs in.
+    if sys.platform != "win32" and not interactive():
+        return
+    with _lock:
+        if opening(runtime_root) or bring_to_front(runtime_root):
+            return
+        if runtime_root in _children:
+            _stop(_children.pop(runtime_root))
+        cancel = _pending[runtime_root] = threading.Event()
+        threading.Thread(target=_show, args=(address, runtime_root, cancel), daemon=True).start()
+
+
+def close(root: Path) -> None:
+    with _lock:
+        if root in _pending:
+            _pending.pop(root).set()
+        if root in _children:
+            _stop(_children.pop(root))

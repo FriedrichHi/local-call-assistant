@@ -51,6 +51,7 @@ function Get-Paths {
         Log             = Join-Path $setup 'logs\setup.log'
         Progress        = Join-Path $setup 'logs\progress.jsonl'
         Requirements    = Join-Path $PSScriptRoot 'requirements.txt'
+        WindowRequirements = Join-Path $PSScriptRoot 'requirements-window.txt'
         GpuRequirements = Join-Path $PSScriptRoot 'requirements-gpu.txt'
         Icon            = Join-Path $PSScriptRoot 'call-assistant.ico'
     }
@@ -219,6 +220,8 @@ function Get-SetupState {
         }
     }
     if ($marker.requirements_sha256 -ne (Get-Sha256 $p.Requirements)) { return 'changed' }
+    if (-not $marker.PSObject.Properties['window_requirements_sha256'] -or
+        $marker.window_requirements_sha256 -ne (Get-Sha256 $p.WindowRequirements)) { return 'changed' }
     if ($marker.gpu_requirements_sha256 -ne (Get-Sha256 $p.GpuRequirements)) { return 'changed' }
     return 'ready'
 }
@@ -377,6 +380,8 @@ function Set-AppShortcuts([bool]$Desktop, [bool]$StartMenu) {
             $link.IconLocation = $p.Icon + ',0'
             $link.Description = 'Record or import a call and transcribe it on this computer'
             $link.Save()
+            & $p.Python -B -m local_call_assistant.desktop.shortcut_id $file
+            if ($LASTEXITCODE -ne 0) { throw 'Could not set the shortcut identity.' }
             $made[$place] = $file
         } elseif (Test-OwnShortcut $file) {
             Remove-Item -LiteralPath $file -Force

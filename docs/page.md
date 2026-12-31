@@ -4,7 +4,9 @@
 lca serve
 ```
 
-This opens a page on this computer and runs until you press Ctrl+C. There you can
+The printed address works while the browser question is open. Press Enter
+to open the page in your browser or Ctrl+C to stop the server. Without a terminal, or with
+`--no-browser`, nothing opens. On the page you can
 
 - record a call on this computer (Windows, see [recording](recording.md))
 - add a recording: choose the file, say whether everyone agreed, done
@@ -17,6 +19,12 @@ A recording with confirmed consent is transcribed by itself when transcription i
 switched on (see [transcription](transcription.md)). One without it is stored and
 waits for you (see [privacy and consent](privacy-and-consent.md)).
 
+Before you start a recording or add a file, the page checks the second
+computer, notes folder and summary service against what you saw. If any
+changed, it clears the answers and shows the current settings. Check them
+and answer again. Your chosen file stays selected, including on a phone.
+Saving settings on the same page can reload it. Then choose the file again.
+
 The date shown is the file's own, which is normally when the recording ended.
 
 ## Microphone and speakers
@@ -24,11 +32,11 @@ The date shown is the file's own, which is normally when the recording ended.
 On Windows the form shows both names. The list refreshes when you come back
 to the window or open a list. No microphone opens before you agree.
 
-This browser remembers the IDs of devices you chose and used. If a choice
-is missing, the page names the Windows default it will use instead. An
-untouched default follows Windows. The program also keeps the last device
-IDs locally in `sound-devices.json` for the start question. Clearing browser
-data clears the browser copy only.
+The program keeps the IDs of devices you chose and used in
+`sound-devices.json` on this computer. The page uses the choice saved in
+your browser first. If there is none, as in a new private window, it uses
+the program's copy. If the device is missing, the page names the Windows
+default it will use instead. An untouched default follows Windows.
 
 During a recording, **Change** beside either level lets you
 [switch devices](recording.md#change-a-device), even while paused. Device
@@ -38,7 +46,7 @@ names and controls are only available on the recording computer.
 
 In **Settings → Calls**, **When a call starts** is **Do nothing** until
 you choose **Ask me**. A small window asks once and leaves your typing
-where it is. Either yes starts recording and opens the page. **Not this
+where it is. Either yes starts recording and requests the page. **Not this
 call** skips it. The program stays running while start questions are on.
 Open it again and choose **Quit** to end it.
 
@@ -70,8 +78,12 @@ They cannot be recovered. **Record again** asks for consent again.
 
 ## Signing in
 
-The browser that `lca serve` opens is signed in by itself, with a link that works
-once and for one minute. Any other browser asks for the page key:
+The app signs its own window in through a private pipe. If you choose
+**Open in browser** or press Enter in the terminal, the app opens your
+browser with a fresh code in the address. It works once, for one minute.
+The page removes the code from the address before signing in. The terminal
+shows only the plain address. For a device you open the page on yourself,
+use the page key.
 
 ```bash
 lca page-key             # shows it

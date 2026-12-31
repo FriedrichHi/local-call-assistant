@@ -402,3 +402,29 @@ def test_cli_summary_on_is_checked_under_the_lock(spool, recorded, monkeypatch):
     monkeypatch.setattr(RecordingSpool, "set_summary", delayed)
     assert cli.main(["summary", recorded.job_id, "--on"]) == 2
     assert not spool.consent.get(recorded.job_id).summary
+
+
+def test_overview_binds_upload_and_manual_start_before_read_or_capture(tmp_path):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from local_call_assistant.config import ObsidianConfig
+    from local_call_assistant.web.service import RequestError
+
+    original = Config(tmp_path, obsidian=ObsidianConfig(tmp_path / "first"))
+    worker = SimpleNamespace(busy_with=lambda: (None, []))
+    service = Service(original, build_pipeline(original), worker)
+    service.recorder = SimpleNamespace(start=lambda *args: pytest.fail("opened a device"))
+    shown = service.jobs()["destinations"]
+    stream = BytesIO(b"audio")
+    for config in (replace(original, obsidian=ObsidianConfig(tmp_path / "other")),
+                   replace(original, homeserver=HomeserverConfig(True, "second")),
+                   replace(original, claude=ClaudeConfig(True))):
+        service.config = config
+        assert service.jobs()["destinations"] != shown
+        for fields in ({}, {"shown": shown}):
+            with pytest.raises(RequestError) as upload:
+                service.import_upload(stream, 5, "clip.wav", "only-me", "", True, None, **fields)
+            with pytest.raises(RequestError) as start:
+                service.start_recording("only-me", "", True, {}, **fields)
+            assert upload.value.status == start.value.status == 409
+            assert stream.tell() == 0
