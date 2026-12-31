@@ -8,9 +8,9 @@ const source = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant
 const html = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/page.html"), "utf8");
 
 const FILE = {
-  values: { call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
+  values: { mark_speakers: false, call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
-  defaults: { call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
+  defaults: { mark_speakers: false, call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
   models: [{ name: "small", megabytes: 464, about: "good", here: true }],
   live_model: { name: "small", megabytes: 464, here: true },
@@ -46,7 +46,7 @@ async function openWindow(change = {}, desktop = false) {
   const find = (id) => {
     if (!elements.has(id)) {
       const select = ["set-model", "set-language", "set-device", "set-call_end", "claude-choice"].includes(id);
-      const box = /^set-(transcription|live|summaries|live_help|remove_names|web_remove_names|icon-.*)$/.test(id);
+      const box = /^set-(mark_speakers|transcription|live|summaries|live_help|remove_names|web_remove_names|icon-.*)$/.test(id);
       elements.set(id, Object.assign(made(select ? "SELECT" : "INPUT"), { type: box ? "checkbox" : "" }));
     }
     return elements.get(id);
@@ -429,4 +429,12 @@ test("the old browser folder is named with a button only while it is there", asy
   shown.find((node) => node.textContent === "Open the old folder").handlers.click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sent, [["/api/app/open-folder", { old_window: true }]]);
+});
+
+test("speaker marks start off and save independently of live text", async () => {
+  const page = await openWindow();
+  assert.equal(page.find("set-mark_speakers").checked, false);
+  page.turn("mark_speakers", true);
+  await page.save();
+  assert.deepEqual(page.sent, [{mark_speakers:true}]);
 });

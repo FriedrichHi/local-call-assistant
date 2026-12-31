@@ -91,7 +91,8 @@ ONLY_IN_FILE = (
 
 
 # What the program does when the file says nothing, for the "Default" marks of the page.
-DEFAULTS = {"call_start": Config.call_start, "call_end": Config.call_end,
+DEFAULTS = {"mark_speakers": TranscriptionConfig().mark_speakers,
+            "call_start": Config.call_start, "call_end": Config.call_end,
             "transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
             "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
             "live": LiveConfig().enabled, "summaries": ClaudeConfig().enabled,
@@ -123,6 +124,7 @@ def describe(config: Config) -> dict[str, Any]:
         "session_watch": os.name == "nt",
         "values": {
             "call_start": config.call_start, "call_end": config.call_end,
+            "mark_speakers": transcription.mark_speakers,
             "transcription": transcription.enabled, "model": str(transcription.model),
             "language": transcription.language or "", "device": str(transcription.device),
             "live": config.live.enabled, "summaries": config.claude.enabled,
@@ -240,7 +242,7 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     for name, value in body.items():
         if name not in now:
             raise SettingsError("the page cannot change this setting")
-        if name in ("remove_names", "web_remove_names") and type(value) is not bool:
+        if name in ("remove_names", "web_remove_names", "mark_speakers") and type(value) is not bool:
             raise SettingsError("say yes or no")
         if value != now[name]:
             change = _change(name, value, current.runtime_root)
@@ -255,6 +257,8 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
 def _change(name: str, value: Any, root: Path) -> Change:
     if name in ("remove_names", "web_remove_names"):
         return Change("privacy", name, value)
+    if name == "mark_speakers":
+        return Change("transcription", name, value)
     if name in SWITCHES:
         if not isinstance(value, bool):
             raise SettingsError("say yes or no")

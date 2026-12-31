@@ -447,7 +447,7 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
         page: Page, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     made, ends = with_controls(page, monkeypatch, desktop=True)
     shown = page.json("GET", "/api/app/settings")
-    assert shown["values"] == {"transcription": True, "model": "small", "language": "",
+    assert shown["values"] == {"mark_speakers": False, "transcription": True, "model": "small", "language": "",
                                "device": "auto", "live": False, "summaries": False,
                                "remove_names": True, "web_remove_names": True,
                                "live_help": False, "inbox": "", "call_start": "off", "call_end": "auto"}

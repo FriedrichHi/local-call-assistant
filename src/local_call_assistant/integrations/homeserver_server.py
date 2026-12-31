@@ -45,6 +45,7 @@ from local_call_assistant.transcription import (
 )
 
 PROTOCOL = 1
+SIDES_OPTION = "LCA_MARK_SPEAKERS=1"
 EXIT_OK, EXIT_USAGE, EXIT_MISMATCH, EXIT_BUSY, EXIT_TOO_LARGE, EXIT_FAILED = 0, 2, 3, 4, 5, 6
 MAX_AUDIO_BYTES = 4 * 1024 ** 3
 CHUNK_BYTES = 1024 * 1024
@@ -128,7 +129,8 @@ def _validated(args: argparse.Namespace) -> TranscriptionConfig:
         raise ValueError("timeout")
     return TranscriptionConfig(enabled=True, model=args.model, device=args.device,
                                compute_type=args.compute_type,
-                               cpu_compute_type=args.compute_type, language=args.language)
+                               cpu_compute_type=args.compute_type, language=args.language,
+                               mark_speakers=os.environ.get("LCA_MARK_SPEAKERS") == "1")
 
 
 def _arm_deadline(seconds: float) -> None:

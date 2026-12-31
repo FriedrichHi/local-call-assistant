@@ -45,6 +45,11 @@ class TranscriptionConfig:
     compute_type: str = "default"
     cpu_compute_type: str = "int8"
     language: str | None = None
+    mark_speakers: bool = False
+
+    def __post_init__(self) -> None:
+        if type(self.mark_speakers) is not bool:
+            raise ValueError("[transcription] mark_speakers must be true or false")
 
 
 @dataclass(frozen=True)

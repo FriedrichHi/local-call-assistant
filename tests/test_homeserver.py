@@ -611,3 +611,28 @@ def test_retry_during_abandoned_work_keeps_audio_and_waits_for_server_lock(
         old.release()
     pipeline.retry(job, "transcription")
     assert pipeline.process(job).stage("transcription").status is StageStatus.DONE
+
+
+@pytest.mark.parametrize("mode,side", [("serve", "Them"), ("old", None)])
+def test_sides_use_one_checked_upload_even_to_old_server(
+        spool, fake_ssh, monkeypatch, mode, side):
+    monkeypatch.setenv("FAKE_SSH_MODE", mode)
+    job = spool.start(sample_rate=16000, channels=2, consent=AGREED)
+    spool.append(job.job_id, b"\x00\x00\x01\x00" * 16000)
+    job = spool.finalize(job.job_id)
+    config = TranscriptionConfig(enabled=True, mark_speakers=True)
+    result = transcribe_remote(_config(), config, spool.path_of(job), job.sha256, _resolve,
+                               homeserver.StageContext(spool, job, spool.path_of(job)))
+    assert result.segments[0].side == side
+    assert json.loads(fake_ssh.read_text())["stdin_sha256"] == job.sha256
+
+
+def test_remote_speaker_request_needs_known_channels(spool, recorded, fake_ssh):
+    context = homeserver.StageContext(spool, recorded, spool.path_of(recorded))
+    config = TranscriptionConfig(enabled=True, mark_speakers=True)
+    for source, channels in [("session", 1), ("ingest", 2)]:
+        recorded.source_kind, recorded.channels = source, channels
+        result = transcribe_remote(_config(), config, context.audio_path, recorded.sha256,
+                                   _resolve, context)
+        assert result.segments[0].side is None
+        assert "LCA_MARK_SPEAKERS" not in fake_ssh.read_text()

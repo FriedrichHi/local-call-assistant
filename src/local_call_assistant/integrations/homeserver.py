@@ -37,7 +37,9 @@ from typing import Any, BinaryIO
 from local_call_assistant.config import HomeserverConfig, TranscriptionConfig
 from local_call_assistant.integrations import homeserver_server as server
 from local_call_assistant.processing import StageContext, StageSkipped
-from local_call_assistant.transcription import Transcript, transcript_from_dict, write_transcript
+from local_call_assistant.transcription import (
+    Transcript, for_recording, transcript_from_dict, write_transcript,
+)
 
 SSH_SAFETY_OPTIONS = (
     "-T",
@@ -94,12 +96,16 @@ def build_command(ssh: str, config: HomeserverConfig, transcription: Transcripti
               "--timeout", str(remote_timeout(config))]
     if transcription.language:
         remote += ["--language", transcription.language]
+    # Older servers ignore the environment setting and read the same audio once.
+    if transcription.mark_speakers:
+        remote = ["env", server.SIDES_OPTION, *remote]
     return [ssh, *SSH_SAFETY_OPTIONS, "--", config.host, shlex.join(remote)]
 
 
 def transcribe_remote(config: HomeserverConfig, transcription: TranscriptionConfig,
                       audio_path: Path, sha256: str, resolve=resolve_ssh,
                       context: StageContext | None = None) -> Transcript:
+    transcription = for_recording(transcription, context)
     command = build_command(resolve(config.ssh_command), config, transcription, sha256)
     with open(audio_path, "rb", buffering=0) as audio:
         # The opened object must be the regular file that passed the spool's
@@ -119,7 +125,10 @@ def transcribe_remote(config: HomeserverConfig, transcription: TranscriptionConf
         code, output = _run(command, audio, config.timeout_seconds, context)
     if code != 0:
         raise HomeserverError(EXIT_MESSAGES.get(code, f"homeserver transcription failed (exit {code})"))
-    return _parse(output, sha256)
+    result = _parse(output, sha256)
+    if not transcription.mark_speakers and any(line.side for line in result.segments):
+        raise HomeserverError("the homeserver returned unexpected speaker marks")
+    return result
 
 
 def homeserver_handler(transcription: TranscriptionConfig, config: HomeserverConfig,
