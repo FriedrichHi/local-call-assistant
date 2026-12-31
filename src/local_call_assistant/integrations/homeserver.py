@@ -62,10 +62,10 @@ SSH_CONNECTION_FAILED = 255
 EXIT_MESSAGES = {
     server.EXIT_USAGE: "the homeserver rejected the request",
     server.EXIT_MISMATCH: "the homeserver received different audio than was sent",
-    server.EXIT_BUSY: "The second computer is busy — try again later.",
+    server.EXIT_BUSY: "The second computer is busy. Try again later.",
     server.EXIT_TOO_LARGE: "the recording is too large for the homeserver",
     server.EXIT_FAILED: "The program on the second computer failed.",
-    SSH_CONNECTION_FAILED: "We could not connect to the second computer.",
+    SSH_CONNECTION_FAILED: "This computer could not connect to the second computer.",
 }
 
 
@@ -163,12 +163,14 @@ def _connection_error(tail: bytearray) -> str:
     text = tail.lower()
     if any(s in text for s in (b"permission denied", b"authentication failed",
                                 b"too many authentication failures", b"no supported authentication")):
-        return "We could not sign in to the second computer."
+        return "This computer could not sign in to the second computer."
+    if b"connect to host" in text:  # there never was a connection to lose
+        return EXIT_MESSAGES[SSH_CONNECTION_FAILED]
     if any(s in text for s in (b"not responding", b"broken pipe", b"connection reset",
                                 b"connection closed", b"closed by remote host", b"client_loop: send disconnect",
                                 b"operation timed out", b"connection timed out")):
         return ("The connection to the second computer was lost, "
-                "but your recording is safe here — try again.")
+                "but your recording is safe here. Try again.")
     return EXIT_MESSAGES[SSH_CONNECTION_FAILED]
 
 

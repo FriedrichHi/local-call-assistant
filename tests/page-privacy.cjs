@@ -663,30 +663,23 @@ test("text seeks except on selection or drag, with one time button and a quiet p
   assert.equal(span.tabindex, undefined);
   const player = find("player");
   player.play = async () => {};
-  const start = {clientX:10, clientY:10};
-  const click = () => span.on.click(start);
-  span.on.pointerdown(start);
-  span.on.pointermove({clientX:30, clientY:10});
-  click();
-  run("selected = true");
-  span.on.pointerdown(start);
+  const at = (x) => ({clientX:x, clientY:10});
+  span.on.mousedown(at(10)); // dragged over the words
+  span.on.click(at(30));
+  run("selected = true"); // a click that only drops an old selection
+  span.on.mousedown(at(10));
   run("selected = false");
-  click();
-  span.on.pointerdown(start);
+  span.on.click(at(10));
+  span.on.mousedown(at(10)); // a double click selects a word
   run("selected = true");
-  click();
-  span.on.mousedown(start);
+  span.on.click(at(10));
   run("selected = false");
-  span.on.mouseup(start);
-  click();
   assert.equal(player.currentTime, undefined);
-  span.on.pointerdown(start);
-  span.on.pointerup(start);
-  span.on.pointerleave({buttons:0}); // touch release comes before click
-  click();
+  span.on.mousedown(at(10)); // the hand moved a little
+  span.on.click(at(12));
   assert.equal(player.currentTime, 3);
   player.currentTime = 0;
-  click(); // a device that sends only a click
+  span.on.click(at(10)); // a device that sends only a click
   assert.equal(player.currentTime, 3);
   player.currentTime = 0;
   button.on.click();
@@ -709,7 +702,7 @@ test("the recording row explains a lost connection and offers the existing retry
   const {run} = page();
   run(`
     el = (tag, options, ...children) => ({tag, ...options, children});
-    const message = "The connection to the second computer was lost, but your recording is safe here — try again.";
+    const message = "The connection to the second computer was lost, but your recording is safe here. Try again.";
     const job = {confirmed:true, segments:[], stages:{analysis:{}, note:{},
       transcription:{status:"failed", error:"HomeserverError: " + message}}};
   `);

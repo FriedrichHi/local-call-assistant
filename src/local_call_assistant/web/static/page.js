@@ -1147,33 +1147,23 @@ function playerCard(job) {
     src: `/api/jobs/${job.job_id}/audio` });
 }
 
+const DRAG_PIXELS = 5; // a hand moves a little during an ordinary click
+
 function transcriptLine(segment) {
   const seek = () => playFrom(segment.start);
   const selected = () => window.getSelection()?.isCollapsed === false;
-  let down, blocked;
-  function start(event) {
-    down = event;
-    blocked = selected(); // the browser may collapse the selection before click
-  }
-  function moved(event) {
-    if (down && (event.clientX !== down.clientX || event.clientY !== down.clientY)) blocked = true;
-  }
+  let down = null;
   return el("li", {},
     el("button", { type: "button", text: clock(segment.start), title: "Play from here",
       on: { click: seek } }),
     el("span", { text: segment.text, on: {
-      pointerdown: start, pointermove: moved, pointerup: moved,
-      // Some touch screens also have a mouse that sends only mouse events.
-      mousedown(event) { if (!down?.pointerType) start(event); },
-      mousemove(event) { if (!down?.pointerType) moved(event); },
-      mouseup(event) { if (!down?.pointerType) moved(event); },
-      // Touch releases the pointer before it sends the click.
-      pointerleave(event) { if (event.buttons) blocked = true; },
-      pointercancel() { blocked = true; },
-      click() {
-        if (!blocked && !selected()) seek();
-        down = undefined;
-        blocked = false;
+      // A tap sends this too, right before its click. The browser drops an old selection in between.
+      mousedown(event) { down = { x: event.clientX, y: event.clientY, selected: selected() }; },
+      click(event) {
+        const dragged = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_PIXELS;
+        const kept = down?.selected || selected();
+        down = null;
+        if (!dragged && !kept) seek();
       },
     } }));
 }
