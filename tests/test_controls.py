@@ -158,6 +158,7 @@ def test_only_work_someone_asked_for_holds_up_an_update(
     asking.start()
     try:
         assert begun.wait(10)
+        assert (path in controls._requests) == refuses
         if refuses:
             with pytest.raises(controls_module.updates.Refused):
                 controls.admit_update(final=True)
