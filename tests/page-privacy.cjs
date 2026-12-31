@@ -692,6 +692,15 @@ test("text seeks except on selection or drag, with one time button and a quiet p
   player.currentTime = 0;
   button.on.click();
   assert.equal(player.currentTime, 3);
+  span.on.click(at(10)); // the time of another line right after: only that one plays
+  run('transcriptLine({start:42, end:44, text:"Later"}).children[0].on.click(); settle()');
+  assert.equal(player.currentTime, 42);
+  span.on.click(at(10)); // another recording was opened meanwhile
+  run('const find = document.getElementById; const other = {play() { throw Error("must stay quiet"); }};');
+  run('document.getElementById = (id) => id === "player" ? other : find(id); settle()');
+  assert.equal(run("other.currentTime"), undefined);
+  run('document.getElementById = find');
+  player.currentTime = 3;
   let marked;
   find("transcript").children = [{classList:{toggle: (_, on) => marked = on}}];
   const events = run("playerCard({confirmed:true,segments:[{start:3,end:5}]}).on");

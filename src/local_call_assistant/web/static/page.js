@@ -1149,12 +1149,12 @@ function playerCard(job) {
 
 const DRAG_PIXELS = 5; // a hand moves a little during an ordinary click
 const DOUBLE_CLICK_MS = 300; // a second click selects the word instead of playing
+let waitingToPlay = 0; // one for the whole page: whatever plays next replaces it
 
 function transcriptLine(segment) {
   const seek = () => playFrom(segment.start);
   const selected = () => window.getSelection()?.isCollapsed === false;
   let down = null;
-  let waiting = 0;
   return el("li", {},
     el("button", { type: "button", text: clock(segment.start), title: "Play from here",
       on: { click: seek } }),
@@ -1165,8 +1165,10 @@ function transcriptLine(segment) {
         const dragged = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_PIXELS;
         const kept = down?.selected || selected();
         down = null;
-        clearTimeout(waiting);
-        if (!dragged && !kept) waiting = setTimeout(() => { if (!selected()) seek(); }, DOUBLE_CLICK_MS);
+        clearTimeout(waitingToPlay);
+        if (dragged || kept) return;
+        const player = byId("player"); // gone or another one if the page moved on meanwhile
+        waitingToPlay = setTimeout(() => { if (player && byId("player") === player && !selected()) seek(); }, DOUBLE_CLICK_MS);
       },
     } }));
 }
@@ -1221,6 +1223,7 @@ function summaryCard(job, act) {
 }
 
 function playFrom(seconds) {
+  clearTimeout(waitingToPlay);
   const player = byId("player");
   player.currentTime = seconds;
   player.play().catch(() => {});
