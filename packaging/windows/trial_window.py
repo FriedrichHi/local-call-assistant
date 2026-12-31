@@ -79,7 +79,8 @@ def run(root: Path) -> None:
     assert job.job_id
     gate = Gate(load_or_create_key(root))
     before = processes()
-    blocked, signed_in = threading.Event(), threading.Event()
+    blocked, signed_in, stayed = threading.Event(), threading.Event(), threading.Event()
+    seen: list[str] = []
 
     class Outside(server.Handler):
         def do_GET(self) -> None:
@@ -94,8 +95,12 @@ def run(root: Path) -> None:
 
         def observe(handler: server.Handler, method: str) -> None:
             original(handler, method)
-            if handler.path == "/api/jobs?still-here" and gate.is_session(handler._cookie()):
-                signed_in.set()
+            seen.append(f"{method} {handler.path}")  # invented data only
+            if gate.is_session(handler._cookie()):
+                if handler.path == "/api/jobs?signed-in":
+                    signed_in.set()
+                elif handler.path == "/api/jobs?still-here":
+                    stayed.set()
 
         server.Handler._checked = observe
         server.STATIC["page.js"] += f"""
@@ -103,6 +108,7 @@ def run(root: Path) -> None:
   const timer = setInterval(() => {{
     if (!document.querySelector('#jobs a[href="#{job.job_id}"]')) return;
     clearInterval(timer);
+    fetch('/api/jobs?signed-in');
     const link = document.createElement('a');
     link.href = 'http://127.0.0.1:{other.server_port}/outside';
     link.click();
@@ -116,7 +122,16 @@ def run(root: Path) -> None:
             assert window._start(sign_in_address(page.server_port, gate.new_code()), root,
                                  threading.Event()), "WebView2 did not load the signed-in page"
             child = window._children[root]
-            assert signed_in.wait(15) and not blocked.is_set()
+            signed_in.wait(15)
+            stayed.wait(15)
+            print("Window running:", child.poll() is None, "| signed in:", signed_in.is_set(),
+                  "| page stayed after the outside link:", stayed.is_set(),
+                  "| outside page reached:", blocked.is_set(), flush=True)
+            if not (signed_in.is_set() and stayed.is_set()):
+                print("Requests:", *seen, sep="\n  ", flush=True)
+            assert not blocked.is_set(), "The window loaded an outside page"
+            assert signed_in.is_set(), "The page did not list the recording"
+            assert stayed.is_set(), "The page did not go on after the outside link"
             check_form(root, child.pid)
             time.sleep(30)
             snapshot = processes()
