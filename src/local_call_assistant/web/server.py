@@ -226,7 +226,8 @@ class Handler(BaseHTTPRequestHandler):
         controls = getattr(self.server, "controls", None)
         if (controls and method == "POST" and path not in (
                 "/api/app/updates", "/api/app/quit", "/api/sign-in", "/api/sign-out",
-                "/api/recorder/answer")):
+                "/api/recorder/answer",
+                "/api/app/settings/notice")):  # the page asks by itself; nobody waits for it
             with controls.work(path):
                 route.handler(self, *match.groups())
         else:
