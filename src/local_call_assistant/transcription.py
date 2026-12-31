@@ -57,6 +57,7 @@ class Transcript:
     model: str
     device: str
     compute_type: str
+    used_terms: bool = False
 
     @property
     def text(self) -> str:
@@ -124,10 +125,17 @@ class FasterWhisperBackend:
                 return self._sides(model, source, device, compute_type)
             collected, info = self._decode(model, source)
         return Transcript(language=info.language, duration=info.duration, segments=collected,
-                          model=self.config.model, device=device, compute_type=compute_type)
+                          model=self.config.model, device=device, compute_type=compute_type,
+                          used_terms=bool(self.config.terms))
 
     def _decode(self, model: Any, source: Any, side: str | None = None) -> tuple[list[Segment], Any]:
-        segments, info = model.transcribe(source, language=self.config.language, vad_filter=True)
+        options: dict[str, Any] = {}
+        if self.config.terms:
+            # 1.2.1 budgets hints and previous text separately. Together they
+            # can fill the whole prompt before the next words can be decoded.
+            options.update(hotwords=", ".join(self.config.terms), condition_on_previous_text=False)
+        segments, info = model.transcribe(source, language=self.config.language, vad_filter=True,
+                                          **options)
         return [Segment(s.start, s.end, s.text, side) for s in segments], info
 
     def _sides(self, model: Any, source: str | BinaryIO, device: str, compute_type: str) -> Transcript:
@@ -136,10 +144,13 @@ class FasterWhisperBackend:
         rate = 16000
         left, right = decode_audio(source, sampling_rate=rate, split_stereo=True)
         languages = set()
+        used_terms = False
 
         def read(samples: Any, side: str) -> list[Segment]:
+            nonlocal used_terms
             if not samples.any():  # a missing channel is padded with zeros
                 return []
+            used_terms = bool(self.config.terms)
             lines, info = self._decode(model, samples, side)
             if lines:
                 languages.add(info.language)
@@ -147,7 +158,8 @@ class FasterWhisperBackend:
 
         lines = merge_sides(read(left, "You"), read(right, "Them"))
         language = languages.pop() if len(languages) == 1 else self.config.language
-        return Transcript(language, len(left) / rate, lines, self.config.model, device, compute_type)
+        return Transcript(language, len(left) / rate, lines, self.config.model, device,
+                          compute_type, used_terms)
 
 
 def cublas_dir() -> str | None:
@@ -207,6 +219,7 @@ def transcription_handler(config: TranscriptionConfig,
 
 def transcript_to_dict(transcript: Transcript) -> dict[str, Any]:
     return {
+        **({"used_terms": True} if transcript.used_terms else {}),
         "language": transcript.language, "duration": transcript.duration,
         "model": transcript.model, "device": transcript.device,
         "compute_type": transcript.compute_type,

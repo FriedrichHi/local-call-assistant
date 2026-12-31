@@ -36,6 +36,7 @@ test("a failed package poll keeps other clients hidden and stops old audio", asy
   const {find, classes, run} = page();
   find("settings").open = true;
   find("set-inbox").value = "private";
+  find("set-terms").value = "Vulori";
   find("detail").replaceChildren("old");
   await run("api = async () => { throw Error() }; loadPackage()");
   assert.ok(classes.has("package-unknown"));
@@ -43,6 +44,7 @@ test("a failed package poll keeps other clients hidden and stops old audio", asy
   assert.deepEqual(find("detail").children, []);
   assert.equal(find("settings").open, false);
   assert.equal(find("set-inbox").value, "");
+  assert.equal(find("set-terms").value, "");
 });
 
 for (const action of ["off", "hide"]) {

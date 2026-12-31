@@ -92,3 +92,18 @@ whole line matches. Short or uncertain repeats may stay. A summary can now
 include words that were hard to hear when both sides spoke at once. The
 filter gets the words from both sides without the marks. Ask still uses
 the live text.
+
+## Names and terms
+
+In Settings, enter one name or term per line and choose **Save**. The list
+starts empty. You can enter up to 40 lines of 60 characters each. Put the
+most important ones first. A long list may be cut short, especially in
+languages where a word takes many pieces. The list does not set the language.
+English-only models still write English. To leave room for hints, the model
+starts each new stretch of audio without the words from the last one.
+
+The list stays in the settings file on this computer. Only final transcripts
+made here use it. It does not go to the second computer or into live text.
+A listed word can appear even when nobody said it. If it appears in the
+transcript, the usual filter checks it before a summary. The transcript
+file records whether hints were used, without copying the list.

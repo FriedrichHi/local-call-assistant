@@ -8,9 +8,9 @@ const source = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant
 const html = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/page.html"), "utf8");
 
 const FILE = {
-  values: { mark_speakers: false, call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
+  values: { terms: "", mark_speakers: false, call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
-  defaults: { mark_speakers: false, call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
+  defaults: { terms: "", mark_speakers: false, call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
   models: [{ name: "small", megabytes: 464, about: "good", here: true }],
   live_model: { name: "small", megabytes: 464, here: true },
@@ -437,4 +437,12 @@ test("speaker marks start off and save independently of live text", async () => 
   page.turn("mark_speakers", true);
   await page.save();
   assert.deepEqual(page.sent, [{mark_speakers:true}]);
+});
+
+test("only typed terms go back to Settings", async () => {
+  const page = await openWindow();
+  assert.equal(page.find("set-terms").value, "");
+  page.pick("terms", "Vulori\nLumo");
+  await page.save();
+  assert.deepEqual(page.sent, [{terms:"Vulori\nLumo"}]);
 });

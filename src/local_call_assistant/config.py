@@ -37,6 +37,19 @@ COMPUTE_TYPES = frozenset({"default", "auto", "int8", "int8_float32", "int8_floa
                            "int8_bfloat16", "int16", "float16", "bfloat16", "float32"})
 
 
+MAX_TERMS = 40
+MAX_TERM_CHARS = 60
+
+
+def checked_terms(entries: object) -> tuple[str, ...]:
+    if not isinstance(entries, (tuple, list)) or len(entries) > MAX_TERMS:
+        raise ValueError(f"Enter up to {MAX_TERMS} names and terms.")
+    if any(not isinstance(word, str) or not word.strip() or not word.isprintable()
+           or len(word) > MAX_TERM_CHARS for word in entries):
+        raise ValueError(f"Use one name or term per line, up to {MAX_TERM_CHARS} characters.")
+    return tuple(entries)
+
+
 @dataclass(frozen=True)
 class TranscriptionConfig:
     enabled: bool = False
@@ -46,8 +59,10 @@ class TranscriptionConfig:
     cpu_compute_type: str = "int8"
     language: str | None = None
     mark_speakers: bool = False
+    terms: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "terms", checked_terms(self.terms))
         if type(self.mark_speakers) is not bool:
             raise ValueError("[transcription] mark_speakers must be true or false")
 

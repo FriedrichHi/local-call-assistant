@@ -636,3 +636,12 @@ def test_remote_speaker_request_needs_known_channels(spool, recorded, fake_ssh):
                                    _resolve, context)
         assert result.segments[0].side is None
         assert "LCA_MARK_SPEAKERS" not in fake_ssh.read_text()
+
+
+def test_local_terms_never_reach_ssh(spool, recorded, fake_ssh):
+    config = TranscriptionConfig(enabled=True, terms=("Vulori",))
+    context = homeserver.StageContext(spool, recorded, spool.path_of(recorded))
+    outputs = homeserver_handler(config, _config(), _resolve)(context)
+    request = json.loads(fake_ssh.read_text())
+    assert "Vulori" not in str(request) and request["stdin_sha256"] == recorded.sha256
+    assert "used_terms" not in (spool.root / outputs["transcript_json"]).read_text()

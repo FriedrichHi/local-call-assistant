@@ -1358,6 +1358,7 @@ function concealOtherClients() {
   byId("overview").hidden = false;
   if (byId("settings").open) byId("settings").close();
   byId("set-inbox").value = "";
+  byId("set-terms").value = "";
   byId("settings-file").textContent = "";
   shown = "";
 }

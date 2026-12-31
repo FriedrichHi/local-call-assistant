@@ -53,7 +53,7 @@ body:has(#recording:not([hidden])) #update-line { display: none; }
 
 #list-window { overflow-wrap: anywhere; scroll-padding: 1.5rem; }
 #list-window fieldset { min-width: 0; border-left: 3px solid var(--rule); padding-left: .8rem; }
-#list-window textarea {
+#set-terms, #list-window textarea {
   display: block; width: 100%; margin-top: .4rem; resize: vertical; font: inherit;
   color: inherit; background: var(--surface); border: 1px solid var(--soft);
   border-radius: 4px; padding: .4rem .7rem;

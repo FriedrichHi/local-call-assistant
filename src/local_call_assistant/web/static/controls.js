@@ -123,7 +123,7 @@
 
   /** The choices of the form, by the names the program knows them by. */
   const fields = {
-    mark_speakers: "set-mark_speakers",
+    mark_speakers: "set-mark_speakers", terms: "set-terms",
     transcription: "set-transcription", model: "set-model", language: "set-language",
     remove_names: "set-remove_names", web_remove_names: "set-web_remove_names",
     device: "set-device", live: "set-live", summaries: "set-summaries",
@@ -279,6 +279,7 @@
     const mine = Object.fromEntries([...touched].filter((name) => name in fields).map((name) => [name, valueOf(name)]));
     known = data;
     const values = { ...data.values, ...mine };
+    byId("set-terms").value = values.terms || "";
     byId("set-mark_speakers").checked = values.mark_speakers;
     byId("set-transcription").checked = values.transcription;
     // What is on this computer says nothing when another computer writes the transcripts.
