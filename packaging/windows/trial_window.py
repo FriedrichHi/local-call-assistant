@@ -84,6 +84,8 @@ def run(root: Path) -> None:
 
     class Outside(server.Handler):
         def do_GET(self) -> None:
+            print("Outside request:", self.path, self.headers.get("Sec-Purpose"),
+                  self.headers.get("Sec-Fetch-Dest"), flush=True)
             blocked.set()
             self._send(b"unexpected navigation", "text/plain")
 

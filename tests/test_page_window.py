@@ -374,13 +374,26 @@ def test_windows_controls_are_restricted_before_navigation(monkeypatch):
             self.fire = lambda args: callback(None, args)
             return self
 
+    filters = []
     core = SimpleNamespace(Settings=SimpleNamespace(), NavigationStarting=Event(), ContextMenuRequested=Event(),
+                           AddWebResourceRequestedFilter=lambda *given: filters.append(given),
+                           WebResourceRequested=Event(), Environment=SimpleNamespace(
+                               CreateWebResourceResponse=lambda *given: given),
                            FrameNavigationStarting=Event(), PermissionRequested=Event(),
                            LaunchingExternalUriScheme=Event(), DownloadStarting=Event(),
                            NewWindowRequested=Event(), BasicAuthenticationRequested=Event())
     monkeypatch.setitem(sys.modules, "Microsoft.Web.WebView2.Core", SimpleNamespace(
-        CoreWebView2PermissionState=SimpleNamespace(Deny="denied")))
+        CoreWebView2PermissionState=SimpleNamespace(Deny="denied"),
+        CoreWebView2WebResourceContext=SimpleNamespace(All="every kind"),
+        CoreWebView2WebResourceRequestSourceKinds=SimpleNamespace(All="every source")))
     page._restrict(core, ADDRESS)
+    assert filters == [("*", "every kind", "every source")]
+    for uri, ours in ((ORIGIN + "/static/page.js", True), ("https://example.org/", False),
+                      ("http://127.0.0.1:1/outside", False), ("http://localhost:8123/", False)):
+        args = SimpleNamespace(Request=SimpleNamespace(Uri=uri), Response=None)
+        core.WebResourceRequested.fire(args)
+        assert (args.Response is None) == ours
+        assert ours or args.Response[1] == 403
     assert core.Settings.AreBrowserAcceleratorKeysEnabled
     assert core.Settings.AreDefaultContextMenusEnabled
 

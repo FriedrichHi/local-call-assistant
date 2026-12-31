@@ -148,7 +148,15 @@ def _shortcut(_: Any, event: Any) -> None:
 
 
 def _restrict(core: Any, address: str) -> None:
-    from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState
+    from Microsoft.Web.WebView2.Core import (
+        CoreWebView2PermissionState, CoreWebView2WebResourceContext as Context,
+        CoreWebView2WebResourceRequestSourceKinds as Sources)
+
+    def request(_: Any, event: Any) -> None:
+        # WebView2 may already send the request of a navigation while the handler
+        # below decides, even if it cancels. Answered here, nothing leaves.
+        if not same_origin(address, event.Request.Uri):
+            event.Response = core.Environment.CreateWebResourceResponse(None, 403, "Blocked", "")
 
     def navigate(_: Any, event: Any) -> None:
         event.Cancel = not same_origin(address, event.Uri)
@@ -165,6 +173,8 @@ def _restrict(core: Any, address: str) -> None:
     def cancel(_: Any, event: Any) -> None:
         event.Cancel = True
 
+    core.AddWebResourceRequestedFilter("*", Context.All, Sources.All)
+    core.WebResourceRequested += request
     core.NavigationStarting += navigate
     core.FrameNavigationStarting += navigate
     core.NewWindowRequested += popup
