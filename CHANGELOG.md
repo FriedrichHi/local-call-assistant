@@ -31,6 +31,8 @@ There are no releases yet.
   selected unless you save settings on the same page.
 - You can use the address printed by `lca serve` while the browser question
   is still open. Press Enter to open the browser.
+- A reminder the page asks for by itself no longer makes an update say "Wait
+  for the current work to finish."
 
 - A late yes from another page or the command line can no longer undo a
   newer refusal. Continue works only for the pause you saw.

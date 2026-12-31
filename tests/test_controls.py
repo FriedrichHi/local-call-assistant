@@ -137,6 +137,39 @@ def test_the_old_browser_folder_is_shown_and_opened_but_never_touched(
     assert (old / "notes.txt").read_text(encoding="utf-8") == "mine" and (old / "Local State").exists()
 
 
+@pytest.mark.parametrize(("path", "held", "refuses"), [
+    ("/api/app/settings/notice", "needs_attention", False),
+    ("/api/app/settings/trial", "trial", True),
+])
+def test_only_work_someone_asked_for_holds_up_an_update(
+        page: Page, monkeypatch: pytest.MonkeyPatch, path: str, held: str, refuses: bool) -> None:
+    # The page asks for the reminder by itself while it loads. Install pressed in
+    # that moment was refused with "Wait for the current work to finish."
+    controls, _ = with_controls(page, monkeypatch)
+    begun, go_on = threading.Event(), threading.Event()
+
+    def slow(config):
+        begun.set()
+        go_on.wait(10)
+        return "" if held == "trial" else False
+
+    monkeypatch.setattr(controls_module.checks, held, slow)
+    asking = threading.Thread(target=page.json, args=("POST", path, {}))
+    asking.start()
+    try:
+        assert begun.wait(10)
+        assert (path in controls._requests) == refuses
+        if refuses:
+            with pytest.raises(controls_module.updates.Refused):
+                controls.admit_update(final=True)
+        else:
+            controls.admit_update(final=True)
+        assert controls.updates.phase == ("" if refuses else "updating")
+    finally:
+        go_on.set()
+        asking.join(10)
+
+
 class Desk:
     """Stands in for the live-help desk: the stage it is in, and its lock."""
 
