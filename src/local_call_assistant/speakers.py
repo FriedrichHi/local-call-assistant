@@ -181,3 +181,45 @@ def label_lines(segments: Iterable[Segment], turns: Iterable[Turn]) -> list[int 
             best = max(totals.values())
             labels[i] = next(k for k, v in totals.items() if isclose(v, best, abs_tol=1e-12))
     return labels
+
+
+def _pieces(line: Segment, labels: list[int | None]) -> Iterator[Segment]:
+    from local_call_assistant.transcription import Segment
+
+    words = line.words
+    if not words or "".join(w.text for w in words) != line.text:
+        yield line
+        return
+    first, start, offset = 0, line.start, 0
+    previous = None
+    for i, current in enumerate(labels):
+        if current is None:
+            continue
+        if previous is not None and current != previous and first + 2 <= i <= len(words) - 2:
+            boundary = (words[i - 1].end + words[i].start) / 2
+            piece = "".join(w.text for w in words[first:i])
+            if (boundary - start >= 0.6 - 1e-9 and line.end - boundary >= 0.6 - 1e-9
+                    and len(piece.split()) >= 2 and len(line.text[offset + len(piece):].split()) >= 2):
+                yield Segment(start, boundary, piece, line.side, continued=first > 0)
+                offset += len(piece)
+                first, start = i, boundary
+        previous = current
+    yield Segment(start, line.end, line.text[offset:], line.side, continued=first > 0)
+
+
+def split_lines(lines: list[Segment], turns: list[Turn], *, them_only: bool = False) -> list[Segment]:
+    """Use word overlap for cuts, then total overlap for each resulting label."""
+    from dataclasses import replace
+
+    labels = label_lines((word for line in lines for word in line.words), turns)
+    pieces = []
+    offset = 0
+    for line in lines:
+        end = offset + len(line.words)
+        if them_only and line.side != "Them":
+            pieces.append(line)
+        else:
+            pieces.extend(_pieces(line, labels[offset:end]))
+        offset = end
+    return [line if them_only and line.side != "Them" else replace(line, speaker=label)
+            for line, label in zip(pieces, label_lines(pieces, turns))]

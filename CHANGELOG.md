@@ -4,6 +4,7 @@ There are no releases yet.
 
 ## Unreleased (0.2.0b10)
 
+- **Tell voices apart** in Settings adds speaker numbers to final transcripts. Play a sample and name each voice for that recording. This is off by default.
 - Click the words or the time to play a line. The line playing is shaded.
 - If the connection to the second computer drops, the recording stays here. Open it and choose **Try again**.
 - Turn on **Mark who spoke: You / Them** in Settings (it is off at first) to see which words came from the microphone and which came from the computer.

@@ -233,7 +233,8 @@
     <p><strong>Second computer</strong> With remote transcription enabled and approved, SSH carries the complete audio or video file, checksum, model, language and processing options to the configured host.</p>
     <p><strong>Plane</strong> Packing, Search everything and lca package can send your API key, workspace and project IDs and requests for ticket pages and optional comments to Plane. These requests contain no call text.</p>
     <p><strong>Cloud storage</strong> Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw.</p>
-    <p><strong>Signed-in devices</strong> Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete.</p>
+    <p><strong>Signed-in devices</strong> Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, speaker names, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, name speakers, change summaries, withdraw and delete.</p>
+    <p><strong>Speaker model</strong> Only the Download button under Voices in Settings contacts GitHub and its release file hosts for the model. GitHub sees your internet address. No recording, words or speaker names go with the request.</p>
     <p><strong>Hugging Face</strong> Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download speech models and the name model when you ask. A summary after a call or its preview can also download the name model. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login.</p>
     <p><strong>Windows setup and updates</strong> Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates from the source folder contact the configured Git remote or GitHub for the project page and ZIP.</p>
     <p>GitHub: if you allow the daily look for new versions, or press Check for updates, the program asks GitHub for the newest version's description. Get the update downloads the installer from there. GitHub sees your internet address. Nothing from your calls and no number of yours is sent.</p>
@@ -365,6 +366,17 @@
       <p class="soft">This can take up to twice as long. It skips files you add.</p>
       <div class="more" id="more-mark_speakers" hidden><p>You means the microphone. Them means sound from the computer. Older versions on a second computer leave these marks out.</p></div>
       <p class="default" id="default-mark_speakers"></p>
+    </section>
+    <section class="setting" data-setting="speakers">
+      <div class="head"><h3 id="label-speakers">Voices</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-speakers" aria-label="More about voices">i</button></div>
+      <label class="check"><input id="set-speakers" type="checkbox" disabled> <span>Tell voices apart: Speaker 1, 2, 3</span></label>
+      <p class="soft">Works on this computer for up to 8 voices. This step sends nothing and stores no voice profile. It can be wrong when people talk over each other.</p>
+      <div class="more" id="more-speakers" hidden><p>With You / Them, only Them gets speaker numbers. You can name each voice on the recording’s page. The model comes from GitHub.</p></div>
+      <button id="speakers-download" type="button">Download (68 MB to download, 104 MB on disk)</button>
+      <progress id="speakers-progress" aria-label="Speaker model download" hidden></progress>
+      <button id="speakers-cancel" type="button" hidden>Cancel</button>
+      <p id="speakers-state" role="status"></p>
+      <p class="default" id="default-speakers"></p>
     </section>
     <section class="setting" data-setting="terms">
       <div class="head"><h3 id="label-terms">Names and terms</h3><button type="button" class="info" aria-expanded="false" aria-controls="more-terms" aria-label="More about names and terms">i</button></div>

@@ -1134,6 +1134,10 @@ function playerCard(job) {
   function mark({target}) {
     const list = byId("transcript");
     if (!list || target !== byId("player")) return;
+    if (target.currentTime >= target.sampleEnd) {
+      target.sampleEnd = undefined;
+      target.pause();
+    }
     job.segments.forEach(({start, end}, index) => {
       const now = !target.paused && start <= target.currentTime && target.currentTime < end;
       if (now === marked.has(index)) return;
@@ -1182,6 +1186,50 @@ function transcriptLine(segment) {
     } }));
 }
 
+function voiceFields(job, items) {
+  if (!job.voices?.length) return null;
+  const rows = job.voices.map((voice) => {
+    const { speaker, seconds, sample } = voice;
+    const label = `Speaker ${speaker + 1}`;
+    function apply() {
+      job.segments.forEach((segment, i) => {
+        if (segment.speaker !== speaker) return;
+        const words = segment.text.slice(label.length);
+        items[i].children[1].textContent = (voice.name || label) + words;
+      });
+    }
+    apply();
+    const status = el("small", { role: "alert" });
+    const field = el("input", { type: "text", class: "speaker-name", placeholder: label,
+      "aria-label": label, maxlength: 60, value: voice.name, autocomplete: "off", spellcheck: "false",
+      disabled: job.activity === "working" });
+    field.addEventListener("blur", async () => {
+      if (voice.name === field.value) return;
+      status.textContent = "";
+      field.disabled = true;
+      try {
+        await api(`/api/jobs/${job.job_id}/speaker`, {
+          revision: job.transcript_revision, speaker, name: field.value,
+        });
+        voice.name = field.value = field.value.trim();
+        apply();
+        if (field.isConnected && shown.startsWith(job.job_id)) shown = job.job_id + JSON.stringify(job);
+      } catch (error) {
+        field.value = voice.name;
+        status.textContent = error.message;
+      } finally {
+        field.disabled = false;
+      }
+    });
+    return el("div", { class: "voice-row" }, field, el("small", { text: clock(Math.round(seconds)) }),
+      el("button", { type: "button", text: sample ? "Play voice" : "No solo turn",
+        "aria-label": sample ? `Play ${label}` : `No solo turn for ${label}`,
+        disabled: !sample, on: { click: () => playFrom(...sample) } }), status);
+  });
+  return el("div", {}, ...rows, el("p", { class: "hint",
+    text: "If one person got two numbers, give both the same name. Names stay with this recording." }));
+}
+
 function results(job, act) {
   const parts = [];
   if (job.problem) {
@@ -1200,9 +1248,11 @@ function results(job, act) {
   }
   const silent = job.stages.transcription.status === "done" && !job.segments.length;
   if (job.confirmed && !silent && (job.summaries_by || job.analysis)) parts.push(summaryCard(job, act));
+  if (job.speaker_notice) parts.push(el("p", { class: "hint", text: job.speaker_notice }));
   if (job.segments.length) {
-    parts.push(el("section", {}, el("h2", { text: "Transcript" }),
-      el("ol", { id: "transcript", class: "transcript" }, ...job.segments.map(transcriptLine))));
+    const items = job.segments.map(transcriptLine);
+    parts.push(el("section", {}, el("h2", { text: "Transcript" }), voiceFields(job, items),
+      el("ol", { id: "transcript", class: "transcript" }, ...items)));
   } else if (job.stages.transcription.status === "done") {
     parts.push(el("p", { class: "hint", text: "No speech was found in this recording." }));
   }
@@ -1231,8 +1281,9 @@ function summaryCard(job, act) {
     !on && job.summaries_by && el("button", { type: "button", text: `Let ${job.summaries_by} write a summary`, on: { click: change(true) } }));
 }
 
-function playFrom(seconds) {
+function playFrom(seconds, end) {
   const player = byId("player");
+  player.sampleEnd = end;
   player.currentTime = seconds;
   player.play().catch(() => {});
 }
@@ -1302,7 +1353,8 @@ async function refresh(force = false) {
   // clear an answer that is being given.
   const now = jobId + JSON.stringify(data);
   if (now === shown) return;
-  if (!force && jobId && shown.startsWith(jobId) && answering()) return;
+  if (!force && jobId && shown.startsWith(jobId) && (answering()
+      || (data.confirmed && document.activeElement?.matches?.(".speaker-name")))) return;
   shown = now;
   setSummariesBy(data.summaries_by);
   if (!jobId) defaultRemove = data.remove_names !== false;

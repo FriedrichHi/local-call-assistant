@@ -151,7 +151,7 @@ def _example(route) -> str:
 
 
 def test_the_route_table_is_what_the_tests_below_walk_through() -> None:
-    assert len(ROUTES) == 40
+    assert len(ROUTES) == 41
     assert {_example(r) for r in ROUTES if r.public} == {
         "/sign-in", "/api/sign-in", "/static/sign-in.js", "/static/page.css", "/static/icon.svg"}
 

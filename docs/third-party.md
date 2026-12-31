@@ -19,7 +19,11 @@ profile and numbers speakers in order of first speech.
 
 The engine takes a local ONNX export of
 [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)
-(OpenMDW-1.1). The model is supplied separately. The engine does not download it.
+(OpenMDW-1.1). Settings offers the separate
+[sherpa-onnx int8 export](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-nemotron-3-diarization-int8-2026-12-21.tar.bz2)
+from GitHub. Only **Download** fetches it. The app checks the archive and
+the single ONNX file against the sizes and SHA-256 hashes in
+[`speaker_model.py`](../src/local_call_assistant/speaker_model.py).
 
 ## Page window
 
@@ -59,7 +63,7 @@ They are downloaded from Hugging Face to your computer and are not part of this 
 | [pypdf](https://github.com/py-pdf/pypdf) 7.4.2 | PDF text for call packages, included in Windows setup and optional with the `documents` extra | BSD-3-Clause |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with CTranslate2 | transcription | MIT |
 | [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause for its own code. The ready-made Linux package of version 18.1.1 contains FFmpeg with the video encoders x264 and x265, which are under the GPL |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name model | MIT |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name and speaker models | MIT |
 | [tokenizers](https://github.com/huggingface/tokenizers), [huggingface-hub](https://github.com/huggingface/huggingface_hub) | the name model and downloads | Apache-2.0 |
 | [NumPy](https://github.com/numpy/numpy) | audio and numbers | BSD-3-Clause and others |
 | [PyAudioWPatch](https://github.com/s0d3s/PyAudioWPatch) | recording on Windows | Apache-2.0 |

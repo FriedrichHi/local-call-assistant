@@ -24,7 +24,7 @@ from local_call_assistant.models import Manifest, PROCESSABLE_STATUSES, StageSta
 from local_call_assistant.processing import DESTINATION_HELD, STAGE_ORDER, Pipeline
 from local_call_assistant.storage.ingest import AUDIO_EXTENSIONS, ingest_file
 from local_call_assistant.storage.spool import RecordingSpool
-from local_call_assistant.transcription import load_segments
+from local_call_assistant.web import voices
 from local_call_assistant.web.worker import Worker
 
 from local_call_assistant.integrations import claude_cli
@@ -156,25 +156,26 @@ class Service:
         result["summary_allowed"] = consent is not None and consent.summary
         result["segments"], result["analysis"], result["sent"] = [], None, None
         if consent is not None and consent.confirmed:
-            result["segments"], result["analysis"] = self._results(manifest)
+            self._results(manifest, result)
             if consent.summary:
                 result["sent"] = self._sent(job_id)
             else:  # a clean-up that is not finished yet
                 result["analysis"] = None
         return result
 
-    def _results(self, manifest: Manifest) -> tuple[list[dict[str, Any]], str | None]:
-        root, segments, analysis = self.spool.root, [], None
+    def _results(self, manifest: Manifest, result: dict[str, Any]) -> None:
+        root = self.spool.root
         transcription, analysed = manifest.stage("transcription"), manifest.stage("analysis")
         try:
             if transcription.status is StageStatus.DONE:
-                segments = [{"start": s.start, "end": s.end, "text": s.display}
-                            for s in load_segments(root, transcription.outputs)]
+                result.update(voices.transcript(root, manifest))
             if analysed.status is StageStatus.DONE:
-                analysis = (root / analysed.outputs["analysis_markdown"]).read_text(encoding="utf-8")
+                result["analysis"] = (root / analysed.outputs["analysis_markdown"]).read_text(encoding="utf-8")
         except FileNotFoundError:
             pass  # withdrawn or deleted while we were reading
-        return segments, analysis
+
+    def rename_speaker(self, job_id: str, revision: str, speaker: int, name: str) -> None:
+        voices.rename(self.spool, job_id, revision, speaker, name)
 
     def _sent(self, job_id: str) -> str | None:
         """Exactly what the service that writes summaries was given."""

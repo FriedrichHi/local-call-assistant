@@ -123,7 +123,7 @@
 
   /** The choices of the form, by the names the program knows them by. */
   const fields = {
-    mark_speakers: "set-mark_speakers", terms: "set-terms",
+    mark_speakers: "set-mark_speakers", speakers: "set-speakers", terms: "set-terms",
     transcription: "set-transcription", model: "set-model", language: "set-language",
     remove_names: "set-remove_names", web_remove_names: "set-web_remove_names",
     device: "set-device", live: "set-live", summaries: "set-summaries",
@@ -281,6 +281,7 @@
     const values = { ...data.values, ...mine };
     byId("set-terms").value = values.terms || "";
     byId("set-mark_speakers").checked = values.mark_speakers;
+    byId("set-speakers").checked = Boolean(values.speakers);
     byId("set-transcription").checked = values.transcription;
     // What is on this computer says nothing when another computer writes the transcripts.
     const where = (model) => (data.transcription_elsewhere ? ""
@@ -322,6 +323,7 @@
     showCalls(data, keep);
     showPrograms(data.claude, keep);
     showDownload(data.download);
+    showSpeakers(data.speakers);
     notes(data);
     byId("set-inbox").value = values.inbox;
     byId("settings-rest").replaceChildren(...data.only_in_file.map((text) => {
@@ -470,6 +472,9 @@
   }
 
   function cannotSave() {
+    if (valueOf("speakers") && !known.speakers?.ready && differs("speakers")) {
+      return "Download the speaker model before saving.";
+    }
     if (known.transcription_elsewhere || !differs("model")) return "";
     if (speech.running && speech.model === valueOf("model")) return "Wait for the try-out before saving.";
     if (picked()?.here && speech.unchecked?.includes(valueOf("model"))) return "Try the model again before saving or choose another.";
@@ -591,6 +596,7 @@
     fill(answer);
     if (!byId("settings").open) byId("settings").showModal();
     if (answer.download.running) showDownload(answer.download);
+    if (answer.speakers?.running) showSpeakers(answer.speakers);
     if (answer.speech?.running) showSpeech(answer.speech);
   }
 
@@ -734,6 +740,45 @@
     const { status, answer } = await ask(helpPath + "notice", {});
     if (status === 200) byId("help-warning").hidden = !answer.warn;
   }
+
+  let speakerPoll, speakerRequest = 0;
+  function showSpeakers(state = {}) {
+    clearTimeout(speakerPoll);
+    known.speakers = state;
+    const field = byId("set-speakers");
+    field.disabled = !state.ready && !known.values.speakers;
+    byId("speakers-download").hidden = Boolean(state.ready || state.running);
+    const progress = byId("speakers-progress");
+    progress.hidden = byId("speakers-cancel").hidden = !state.running;
+    write("speakers-state", state.message || "");
+    if (state.running && byId("settings").open) {
+      progress.max = 100;
+      progress.value = state.percent;
+      speakerPoll = setTimeout(() => speakerDownload(), 750);
+    }
+  }
+
+  async function speakerDownload(body) {
+    clearTimeout(speakerPoll);
+    byId("speakers-download").disabled = byId("speakers-cancel").disabled = true;
+    const mine = ++speakerRequest;
+    const { status, answer } = await ask(helpPath + "speakers", body);
+    if (mine !== speakerRequest) return;
+    byId("speakers-download").disabled = byId("speakers-cancel").disabled = false;
+    if (status !== 200) {
+      write("speakers-state", answer.error || "Could not check the speaker download.");
+      if (known.speakers.running && byId("settings").open) speakerPoll = setTimeout(() => speakerDownload(), 1500);
+      return;
+    }
+    if (body) asked += 1;
+    showSpeakers(answer);
+    noteModel();
+    marks();
+  }
+
+  byId("settings").addEventListener("close", () => { clearTimeout(speakerPoll); });
+  byId("speakers-download").addEventListener("click", () => speakerDownload({}));
+  byId("speakers-cancel").addEventListener("click", () => speakerDownload({ cancel: known.speakers.run }));
 
   function showDownload(state) {
     clearTimeout(poll);

@@ -23,7 +23,7 @@ models are English only. Other languages come out wrong even with detection on.
 We do not recommend `large-v3-turbo`. It was fast in our test below but repeated
 whole sentences. These six have no times for the call used in setup.
 
-If you set a missing model in the file, the next transcript or live text can
+If you set a missing Whisper model in the file, the next transcript or live text can
 download it from Hugging Face without asking again. Later runs
 ask there whether it is still current, and download a newer one if there is one;
 `HF_HUB_OFFLINE=1` in the environment stops that.
@@ -92,6 +92,51 @@ whole line matches. Short or uncertain repeats may stay. A summary can now
 include words that were hard to hear when both sides spoke at once. The
 filter gets the words from both sides without the marks. Ask still uses
 the live text.
+
+## Tell voices apart
+
+In **Settings → Voices**, choose **Download** (68 MB from GitHub, 104 MB
+on disk). Then turn on **Tell voices apart: Speaker 1, 2, 3** and save.
+This sets `speakers = true` under `[transcription]`. It starts off. Neither
+turning it on in the file nor making a transcript starts the download.
+
+The app checks the model size and SHA-256 before each use. After transcription
+it listens locally for changes of voice. With **You / Them** on a two-channel
+call recorded here, **You** stays and only **Them** gets numbers. Otherwise
+it listens to the mix. It leaves out numbers if it finds just one voice.
+If the model is missing or fails, the page explains why the transcript has
+no numbers.
+
+Local transcripts can split at word boundaries. Each new piece needs at
+least two words and 0.6 seconds. Without matching word times, including
+transcripts from a second computer, a whole line gets one number. This can
+miss a change in the middle. The speaker step sends nothing.
+
+On the recording page, **Play voice** plays the longest stretch the person
+spoke alone, if there is one. The time beside the field includes overlaps.
+Enter a name and leave the field to change all their lines. Clear it to
+restore the number. If one person got two numbers, give both the same name.
+The text file and note keep the numbers. Summaries get the words without
+these labels or names.
+
+The app keeps turn times and numbers in the transcript. Names stay in a
+separate file beside it for this recording only. A new transcript, withdrawal
+or deletion removes the names. The app saves no voice sample, profile or
+embedding and never tries to recognise anyone across calls.
+
+### How often it was right
+
+For turns of two seconds or longer in invented calls with two to four people
+and little overlap, the model picked the right person 98–100% of the time in
+German and 92–100% in English. In an invented one-hour English call with four
+people it was 86%. In real meetings it got 89–91% right, falling
+to 81–83% with 27% overlap. These figures measure turns with known boundaries.
+Short replies and lines containing two voices can be harder.
+
+It sometimes invented an extra speaker, including nine seconds in a
+one-person German call and a fifth person in some four-person English calls.
+It merged two people in one real meeting. It can tell at most eight voices
+apart.
 
 ## Names and terms
 

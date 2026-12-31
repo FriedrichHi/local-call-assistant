@@ -90,6 +90,7 @@ class Controls:
         # this lock, so that nothing starts between "nothing is running" and the end.
         self._lock = threading.RLock()
         self.download = download.name_download()
+        self.speakers = download.SpeakerDownload(service.config.runtime_root)
         self.speech = download.SpeechDownload(self._call_work)
         self._checking = False
         self._selections = choices.Picks()
@@ -237,6 +238,7 @@ class Controls:
                 return
             self.updates.close()
             self.download.cancel()
+            self.speakers.cancel()
             self.speech.cancel()
             self.outcome = outcome
         threading.Thread(target=self._shut_down, name="lca-end", daemon=True).start()
@@ -268,7 +270,8 @@ class Controls:
                             self._end(CLOSED)
 
     def _downloading(self) -> bool:
-        return self.download.state()["running"] or self.speech.state()["running"]
+        return (self.download.state()["running"] or self.speech.state()["running"]
+                or self.speakers.running())
 
     def _call_work(self) -> bool:
         # The recorder can already say idle just before it queues the transcript.
@@ -292,12 +295,13 @@ class Controls:
                 or self.setup is not None and self.setup.running()):
             raise RequestError("Finish the recording or setup first.", 409)
 
-    def start_download(self) -> dict[str, Any]:
+    def start_download(self, *, speakers: bool = False) -> dict[str, Any]:
+        task = self.speakers if speakers else self.download
         with self._lock:
             self._before_call()
-            reserved = self.download.reserve()
+            reserved = task.reserve()
         # Outside the lock: a slow disk must not hold up a recording.
-        return self.download.launch() if reserved else self.download.state()
+        return task.launch() if reserved else task.state()
 
     def start_speech(self, model: str, *, try_only: bool = False) -> dict[str, Any]:
         if not isinstance(model, str) or model not in settings.DOWNLOADABLE:
@@ -387,7 +391,7 @@ class Controls:
                 "watch_failed": bool(calls and (calls.window_failed or calls.watcher and calls.watcher.failed)),
                 "startup": call_background.enabled(),
                 "claude": self._choices(now), "download": self.download.state(),
-                "speech": self.speech.state(),
+                "speech": self.speech.state(), "speakers": self.speakers.state(),
                 "needs_restart": self._runs_on_older(now),
                 "setup": self.setup is not None, "ends_with_window": self.ends_with_window,
                 "from_setup": self.setup.chosen() if self.setup is not None else {},
@@ -877,16 +881,18 @@ def post_check(handler: Handler, action: str) -> None:
     handler._json(_controls(handler).check(action))
 
 
-def get_download(handler: Handler) -> None:
-    handler._json(_controls(handler).download.state())
+def get_download(handler: Handler, kind: str = "download") -> None:
+    controls = _controls(handler)
+    handler._json((controls.speakers if kind == "speakers" else controls.download).state())
 
 
-def post_download(handler: Handler) -> None:
+def post_download(handler: Handler, kind: str = "download") -> None:
     body, controls = handler._body(), _controls(handler)
     if not body:
-        handler._json(controls.start_download())
+        handler._json(controls.start_download(speakers=kind == "speakers"))
     elif set(body) == {"cancel"} and _is_number(body["cancel"]):
-        handler._json(controls.download.cancel(body["cancel"]))
+        task = controls.speakers if kind == "speakers" else controls.download
+        handler._json(task.cancel(body["cancel"]))
     else:
         raise RequestError("the request is malformed")
 
@@ -967,8 +973,8 @@ ROUTE_SPECS = (
     ("POST", "/api/app/settings/sources", post_sources, True),
     ("POST", "/api/app/settings/open-file", post_open_settings_file, True),
     ("POST", r"/api/app/settings/(check|trial|notice)", post_check, True),
-    ("GET", "/api/app/settings/download", get_download, True),
-    ("POST", "/api/app/settings/download", post_download, True),
+    ("GET", r"/api/app/settings/(download|speakers)", get_download, True),
+    ("POST", r"/api/app/settings/(download|speakers)", post_download, True),
     ("GET", "/api/app/settings/speech", get_speech, True),
     ("POST", "/api/app/settings/speech", post_speech, True),
     ("POST", "/api/app/shortcuts", post_shortcuts, True),
