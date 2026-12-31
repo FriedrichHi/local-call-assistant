@@ -228,9 +228,9 @@ foreach ($spot in 'Programs', 'DesktopDirectory') {
 }
 $shown = Get-ItemProperty -LiteralPath $Key
 Assert ($shown.DisplayVersion -match '^\d+\.\d+\.\d+\.\d+$') "Windows shows four numbers as the version ($($shown.DisplayVersion))"
-if ((Split-Path -Leaf $Setup) -eq 'LocalCallAssistant-0.2.0b9-Setup.exe') {
-    Assert ($shown.DisplayVersion -eq '0.2.0.39') 'Windows lists beta 9 as 0.2.0.39'
-    Assert ([version]$shown.DisplayVersion -gt [version]'0.2.0.38') 'beta 9 updates beta 8'
+if ((Split-Path -Leaf $Setup) -eq 'LocalCallAssistant-0.2.0b10-Setup.exe') {
+    Assert ($shown.DisplayVersion -eq '0.2.0.40') 'Windows lists beta 10 as 0.2.0.40'
+    Assert ([version]$shown.DisplayVersion -gt [version]'0.2.0.39') 'beta 10 updates beta 9'
 }
 Assert ($shown.DisplayName -eq $Bundle.Name) "Windows shows the name ($($shown.DisplayName))"
 Assert (((Get-ChildItem -LiteralPath $App -Force | ForEach-Object Name | Sort-Object) -join ',') -eq 'program,unins000.dat,unins000.exe') 'the folder has the program and its removal, nothing else'
