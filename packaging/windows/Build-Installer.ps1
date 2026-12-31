@@ -106,6 +106,9 @@ New-Item -ItemType Directory -Path (Join-Path $stage 'uv') | Out-Null
 Copy-Item -LiteralPath (Join-Path $unpacked 'uv.exe') -Destination (Join-Path $stage 'uv')
 Copy-Item -Path (Join-Path $PSScriptRoot 'licenses\uv-LICENSE-*.txt') -Destination (Join-Path $stage 'uv')
 
+. (Join-Path $Root 'launcher\windows\Window-Parts.ps1')
+Install-WindowParts (Join-Path $stage 'uv\uv.exe') (Join-Path $stage 'python\python.exe')
+
 # The program, without anything Python wrote next to it.
 Copy-Item -LiteralPath (Join-Path $Root 'src\local_call_assistant') -Destination (Join-Path $stage 'app\local_call_assistant') -Recurse
 Get-ChildItem -LiteralPath (Join-Path $stage 'app') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force

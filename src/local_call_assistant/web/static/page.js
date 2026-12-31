@@ -303,8 +303,10 @@ function remembered(side) {
   catch { return null; } // private browsing can disable storage
 }
 
+const deviceId = /^[0-9a-f]{64}$/;
+
 function shareChoice(side, id) {
-  if (/^[0-9a-f]{64}$/.test(id)) api("/api/recorder/preference", { side, id }).catch(error => {
+  if (deviceId.test(id)) api("/api/recorder/preference", { side, id }).catch(error => {
     byId("device-error").textContent = error.message;
   });
 }
@@ -339,13 +341,15 @@ async function loadDevices() {
       if (before[side] !== choices[side]) continue;
       const select = byId(`device-${side}`);
       const devices = found[side];
-      const id = choices[side] || remembered(side);
+      const local = choices[side] || remembered(side);
+      const saved = found.preferences?.[side];
+      const id = local || (typeof saved === "string" && deviceId.test(saved) ? saved : null);
       const signature = JSON.stringify([devices, id]);
       if (select.dataset.list === signature) continue;
       // Preserve a selection made while this request was on its way.
       select.dataset.list = signature;
       const used = fillDevices(select, devices, id);
-      if (id && used?.id === id) shareChoice(side, id);
+      if (local && used?.id === local) shareChoice(side, local);
       byId(`fallback-${side}`).textContent = id && used?.id !== id
         ? (used ? `Your choice isn't available. Using ${used.name} instead.` : "Your choice isn't available.")
         : "";
@@ -856,7 +860,7 @@ function cardNode(card) {
         el("pre", { class: "sent", text: card.sent })),
       ...(card.results.length ? card.results.map((r) => el("p", {},
         el("strong", { text: r.title || r.url }), el("br"),
-        el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url }),
+        el("a", { href: r.url, rel: "noopener noreferrer", target: "_blank", text: r.url + " (opens in your browser)" }),
         el("span", { class: "meta", text: r.date ? ` · ${r.date}` : "" }), el("br"),
         el("span", { text: r.line }))) : [el("p", { text: "No results." })]));
   }
@@ -1249,6 +1253,7 @@ async function refresh(force = false) {
 
 const PACKING_MS = 1000;
 const pack = { shown: "", timer: 0, generation: null, searches: 0, asked: 0, excluded: new Set(), where: "package" };
+let packageChanges = 0;
 const OPEN_STAGES = ["packing", "review", "searching"];
 
 /** Forget the results on screen, and any search still on its way. */
@@ -1293,6 +1298,7 @@ async function loadPackage() {
     if (asked !== pack.asked) return;
     if ((error.status === 403 && error.message.startsWith("recording and live help are controlled")) || (error.status === 404 && error.message.startsWith("live help is switched off"))) {
       byId("package").hidden = true;
+      delete byId("package").dataset.changing;
       document.body.classList.remove("package-unknown", "package-on", "live-help");
     } else {
       unknownPackage();
@@ -1308,6 +1314,8 @@ async function loadPackage() {
   // Recordings are hidden while a package is open: their names can name other clients.
   document.body.classList.toggle("package-on", OPEN_STAGES.includes(state.stage));
   if (OPEN_STAGES.includes(state.stage)) concealOtherClients();
+  byId("package").dataset.changing = state.stage === "packing" || state.stage === "review"
+    || state.addition || state.everything?.stage === "reading" ? "1" : "";
   pack.searching = state.stage === "searching";
   const generation = state.generation ?? null;
   if (generation !== pack.generation) {
@@ -1326,10 +1334,15 @@ async function loadPackage() {
 }
 
 function packageAction(path, body) {
+  packageChanges++;
+  byId("package").dataset.pending = "1";
   if (path === "/api/live-help/pack") { pack.asked++; unknownPackage(); }
   return api(path, body).then((state) => { pack.shown = ""; byId("package-message").textContent = ""; return state; })
     .catch((error) => { byId("package-message").textContent = error.message; throw error; })
-    .finally(() => loadPackage());
+    .finally(async () => {
+      try { await loadPackage(); }
+      finally { if (--packageChanges === 0) delete byId("package").dataset.pending; }
+    });
 }
 
 function showPackage(state) {

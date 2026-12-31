@@ -2,7 +2,19 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0b8)
+## Unreleased (0.2.0b9)
+
+- **A window of its own on Windows**. Local Call Assistant now has its own
+  name and icon on the taskbar. It opens without starting your browser.
+  According to Microsoft, with the settings we use, WebView2 does not sign
+  you in with your Windows account or load your browser extensions.
+- The app asks before it ever uses your browser. If WebView2 is missing,
+  the app also asks before installing it.
+- After the new window works for the first time, the app deletes its old browser
+  profile. It can hold synced browser data. If the files are busy, the app
+  tries again later. This cannot remove copies already synced elsewhere.
+- The app remembers your microphone and speakers. It asks before closing
+  during a recording and no longer reopens a page you closed on purpose.
 
 - **Older recordings**. Before sending audio to a second computer or writing
   a transcript to a notes folder, the program asks once about unfinished
@@ -11,9 +23,6 @@ There are no releases yet.
   them again so you can decide.
 - **Pause**. Continue leaves out sound still waiting from the pause, even
   after a device change. Allow a fifth of a second before speaking again.
-- **What opens**. Setup, the page and the README say that the program's page
-  opens in an Edge window, and that Edge can sign in there and bring your
-  extensions.
 - **Live help**. The yes buttons show what happens to names. Web needs
   fresh search words after a change of consent and tells you when it sent
   private words you confirmed. Adding a folder clears earlier cards if it
@@ -89,11 +98,11 @@ There are no releases yet.
   See what each call can read and what Ask may send before saving. New sources stay
   hidden until sorted. Windows also has a folder picker.
 - **Change microphones or speakers during a Windows recording**, even while
-  paused. Both names appear before you start. This browser remembers devices
+  paused. Both names appear before you start. The app remembers devices
   you chose and used. If both devices stop, you have a minute to choose another
   before the recorder stops and saves.
-- Settings shows the version. The installer calls this one 0.2.0b3, and an older installer
-  does not replace it: to go back, remove it first. Recordings, transcripts and settings stay;
+- Settings shows the version. An older installer does not replace a newer version.
+  To go back, remove it first. Recordings, transcripts and settings stay;
   the speech parts are downloaded again.
 - Check live help before a call in Settings. The check runs here. Trying Claude with
   an invented sentence takes a separate press and counts towards your Claude use.

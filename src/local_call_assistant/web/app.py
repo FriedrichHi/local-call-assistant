@@ -7,14 +7,13 @@ import os
 import signal
 import sys
 import time
-import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import FrameType
 
 from local_call_assistant.capture import CaptureError, system_backend
 from local_call_assistant.config import Config
-from local_call_assistant.desktop import call_background, first_start, installed
+from local_call_assistant.desktop import call_background, first_start, installed, window
 from local_call_assistant.processing import Pipeline
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.web.auth import Gate, load_or_create_key
@@ -43,7 +42,7 @@ class Desktop:
     And the program ends by itself: with its window, with Quit, or to start again with
     new settings.
     """
-    open_url: Callable[[str], None]
+    open_url: Callable[[window.Address], None]
     started: Callable[[int], None] = lambda port: None  # the page is up, on this port
     port: int | None = None  # the port of the round before, when it starts again in place
     outcome: str | None = None  # why the page ended, set when serve returns
@@ -77,16 +76,34 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         gate = Gate(load_or_create_key(config.runtime_root))
         with _page_server(config, service, gate, desktop) as server:
             port = server.server_address[1]
-            open_url = webbrowser.open if desktop is None else desktop.open_url
+            moved = desktop is not None and desktop.port not in (None, port)
+            restore = moved and window.is_open(config.runtime_root)
+
+            def show() -> None:
+                def address(*, sign_in: bool = True) -> str:
+                    if not sign_in:
+                        return f"http://{LOOPBACK}:{port}/"
+                    return sign_in_address(port, gate.new_code())
+
+                if desktop:
+                    desktop.open_url(address)
+                elif open_browser:
+                    if sys.platform == "linux" and os.getenv("LCA_PAGE_WINDOW") == "1":
+                        window.open_page(address, config.runtime_root)
+                    else:
+                        window.terminal(address(sign_in=False), address)
+
             server.controls = controls = Controls(server, service, gate,
                                                   desktop=desktop is not None,
                                                   notice=_port_notice(config, port),
                                                   setup=setup)
+            if desktop:
+                controls.show_page = show
             service.prepare()
             if setup is not None and setup.held:
                 service.no_recorder_reason = first_start.NOT_SET_UP
             else:
-                _add_recorder(service, lambda: _open_page(gate, port, open_url))
+                _add_recorder(service, show)
             if desktop and desktop.background and not (service.calls and service.calls.watcher):
                 return 0  # no recording backend, so nothing can watch for calls
             worker.start()
@@ -98,11 +115,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
                     call_background.tray(service.calls.show_page, service.calls.watcher.cancel)
                 elif config.page.public_origin is None:  # other devices use it without a window
                     controls.watch()
-            # Also when it starts again in place on another port: the window that is
-            # open only knows the old one (the starter closes it).
-            moved = desktop is not None and desktop.port not in (None, port)
-            if open_browser or moved:
-                _open_page(gate, port, open_url)
+            if open_browser or restore:
+                show()
             server.serve_forever()
         if desktop is not None:
             desktop.outcome = controls.outcome
@@ -117,6 +131,8 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         print("stopped")
         return 0
     finally:
+        if desktop is None:
+            window.close(config.runtime_root)
         if controls is not None:
             controls.updates.close()
             controls.download.cancel()
@@ -239,11 +255,6 @@ def _announce(config: Config, port: int) -> None:
     if config.page.public_origin:
         print(f"For other devices: {config.page.public_origin}/")
     print("'lca page-key' shows the key to sign in with.")
-
-
-def _open_page(gate: Gate, port: int, open_url: Callable[[str], object]) -> None:
-    # The part after # is not sent to any server, and the code works once.
-    open_url(sign_in_address(port, gate.new_code()))
 
 
 def sign_in_address(port: int, code: str) -> str:

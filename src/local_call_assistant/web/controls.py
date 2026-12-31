@@ -28,10 +28,10 @@ from typing import TYPE_CHECKING, Any
 from local_call_assistant import call_programs, settings, version
 from local_call_assistant.config import LIVE_HELP_RULE_FILE, Config, config_path, load_config
 from local_call_assistant.storage.atomic import create_new_text
-from local_call_assistant.desktop import call_background, download, first_start, shortcuts, updates
+from local_call_assistant.desktop import call_background, download, first_start, shortcuts, updates, window
 from local_call_assistant.integrations import claude_cli
 from local_call_assistant.live_help import checks, choices, list_file, sources
-from local_call_assistant.web.auth import Gate
+from local_call_assistant.web.auth import Gate, SignInLocked
 from local_call_assistant.web.service import RequestError, Service
 
 if TYPE_CHECKING:
@@ -78,6 +78,7 @@ class Controls:
         self.setup = setup
         # Started from the desktop icon: it can start itself again, and it ends with its window.
         self.desktop = desktop
+        self.show_page: Callable[[], None] | None = None
         self.notice = notice
         self.outcome: str | None = None  # why the program is ending, once it is
         # Another one each time the page starts: a window sees that the program it
@@ -257,7 +258,7 @@ class Controls:
             now = self._clock()
             pages = self.server.streams.count()
             seen = seen or pages > 0
-            if pages or self.busy() is not None:
+            if pages or window.opening(self.service.config.runtime_root) or self.busy() is not None:
                 alone_since = None
             elif seen or now - started >= FIRST_PAGE_SECONDS:
                 alone_since = now if alone_since is None else alone_since
@@ -783,7 +784,30 @@ def post_updates(handler: Handler) -> None:
 
 def post_quit(handler: Handler) -> None:
     body, controls = handler._body(), _controls(handler)
-    _answer(handler, lambda: controls.quit(_flag(body, "anyway")))
+
+    def end() -> dict[str, bool]:
+        visible = window.is_open(controls.service.config.runtime_root)
+        controls.quit(_flag(body, "anyway"))
+        return {"window": True} if visible else {}
+
+    _answer(handler, end)
+
+
+def post_show(handler: Handler) -> None:
+    # A second desktop click must reach the server that owns the pipes. A
+    # page session alone cannot summon a window on the user's desktop.
+    controls = _controls(handler)
+    key = handler._body().get("key")
+    try:
+        if not (controls.show_page and isinstance(key, str) and controls.gate.sign_in(key)):
+            raise RequestError("The desktop launcher is required.", 403)
+    except SignInLocked:
+        raise RequestError("Try again later.", 429) from None
+    with controls._lock:
+        if controls.outcome is not None:
+            raise RequestError(CLOSING, 409)
+        controls.show_page()
+    handler._json({})
 
 
 def post_code(handler: Handler) -> None:
@@ -925,6 +949,7 @@ ROUTE_SPECS = (
     ("GET", "/api/app/updates", get_updates, True),
     ("POST", "/api/app/updates", post_updates, True),
     ("POST", "/api/app/quit", post_quit, True),
+    ("POST", "/api/app/show", post_show, True),
     ("POST", "/api/app/code", post_code, True),
     ("GET", "/api/app/settings", get_settings, True),
     ("POST", "/api/app/settings", post_settings, True),

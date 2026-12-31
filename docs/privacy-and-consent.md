@@ -117,6 +117,19 @@ Neither can undo everything:
   recording, are not touched.
 - Deleted data may be recoverable from the disk. Use disk encryption.
 
+## The page on Windows
+
+The app uses the system WebView2 Runtime in a private session. It keeps engine
+files in `page-window` in the runtime folder. Windows account sign-in for
+websites, extensions, password saving, autofill, SmartScreen for this local page
+and automatic WebView2 crash uploads are disabled. Crash information may still
+exist locally. No script on the page gets a Python or Windows interface.
+
+Previous versions used a browser profile called `window`. It could sync history
+and extensions. After the new page loads successfully, the program tries to
+delete that local profile. It leaves links and busy profiles alone and retries
+on a later start. That cannot undo an earlier sync or remove a remote copy.
+
 ## What leaves this machine
 
 By default your call stays local. Downloads and updates can still contact other computers.
@@ -138,7 +151,9 @@ Names can stay in for Ask, summaries and Web. Contact details are filtered in bo
 | Cloud storage | Reading an allowed file stored online can cause your sync service to fetch it. A synced or network notes folder can share the entire transcript, restored summary details, consent remark, file path and checksum, even if you later withdraw. |
 | Signed-in devices | Phones and other signed-in devices can receive recordings, file names, remarks, consent and processing status, transcripts, summaries, filtered summary text, errors and sometimes the full path of a retained note. They can upload files, confirm recording consent, change summaries, withdraw and delete. |
 | Hugging Face | Speech model checks and downloads can occur during setup, final or live transcription, replay and remote transcription. Settings can download speech models and the name model when you ask. A summary after a call or its preview can also download the name model. Ask, Web and Search everything never download it. The separate large-model script downloads files too. Requests can carry library versions and an existing login. |
-| Windows setup and updates | Setup downloads uv and sometimes Python from GitHub, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates from the source folder contact the configured Git remote or GitHub for the project page and ZIP. |
+| Windows page window | WebView2 sends diagnostic data to Microsoft according to the Windows setting. Required data still goes. Microsoft updates the shared engine. If it is missing, only a yes starts its download from Microsoft. |
+| Browser | If you choose the browser, its extensions can read the page and its sync settings can send addresses elsewhere. A website link marked “opens in your browser” contacts that website when you follow it. |
+| Windows setup and updates | Setup downloads uv and sometimes Python from GitHub, window components from NuGet and PyPI, recording and GPU libraries from package indexes and the chosen speech model from Hugging Face. Updates from the source folder contact the configured Git remote or GitHub for the project page and ZIP. |
 | Installed program | GitHub: if you allow the daily look for new versions, or press Check for updates, the program asks GitHub for the newest version's description. Get the update downloads the installer from there. GitHub sees your internet address. Nothing from your calls and no number of yours is sent. |
 | Windows warning | The installer still lacks Authenticode. It is separate from the update signature. Even with it, Windows may show a warning. |
 | Microsoft | The app and practice kit disable ONNX Runtime usage reports by default. An explicit ORT_DISABLE_TELEMETRY setting takes precedence. Update the remote computer too. |

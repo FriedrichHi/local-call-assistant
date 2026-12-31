@@ -13,6 +13,7 @@ import argparse
 import shutil
 import tempfile
 import threading
+import sys
 import webbrowser
 from pathlib import Path
 
@@ -173,8 +174,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="lca-recording-") as folder:
         url = preview(Path(folder), args.state).as_uri()
         print(url, flush=True)
-        if not args.no_browser:
-            webbrowser.open(url)
+        if not args.no_browser and sys.stdin.isatty() and sys.stdout.isatty():
+            if input("Press Enter to open the page in your browser ") == "":
+                webbrowser.open(url)
         try:
             threading.Event().wait()
         except KeyboardInterrupt:

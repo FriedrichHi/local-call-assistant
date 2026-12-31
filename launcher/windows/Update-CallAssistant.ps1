@@ -1,11 +1,10 @@
-# Gets the newest version of Call Assistant and starts it. A copy made with git is
+# Gets the newest version of Call Assistant without starting it. A copy made with git is
 # updated with git; a copy downloaded as a file gets the steps to do it by hand.
 # A running recording is never cut off: then this only says so.
 
 try {
     . (Join-Path $PSScriptRoot 'Common.ps1')
     $p = Get-Paths
-    $start = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $PSScriptRoot 'Start-CallAssistant.ps1') + '"'))
     $git = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not (Test-Path -LiteralPath (Join-Path $p.App '.git')) -or $null -eq $git) {
         $text = "This copy of Call Assistant was downloaded as a file, so it cannot fetch a new version by itself.`n`n" +
@@ -13,7 +12,7 @@ try {
             "2. Download the newest version: $($script:Parts.Home)/archive/refs/heads/main.zip`n" +
             "3. Unpack it over this folder, replacing the files: $($p.App)`n" +
             "4. Start Call Assistant. If the new version needs other parts, it shows them first.`n`n" +
-            "Your recordings and settings are not in this folder and are kept.`n`nOpen the page of the project now?"
+            "Your recordings and settings are not in this folder and are kept.`n`nOpen the project page now? (opens in your browser)"
         if (Confirm-Choice $text) { Start-Process $script:Parts.Home }
         exit 0
     }
@@ -40,11 +39,10 @@ try {
         exit 1
     }
     if ($before -eq $after) {
-        Show-Note 'Call Assistant is already the newest version. It starts now.'
+        Show-Note 'Call Assistant is already the newest version. Open Call Assistant when you want to use it.'
     } else {
-        Show-Note 'Call Assistant was updated. It starts now. If the new version needs other parts, it shows them first.'
+        Show-Note 'Call Assistant was updated. Open Call Assistant when you want to use it. If the new version needs other parts, it shows them first.'
     }
-    Start-Process -FilePath (Get-PowerShellPath) -ArgumentList $start -WindowStyle Hidden
     exit 0
 } catch {
     Add-Type -AssemblyName System.Windows.Forms

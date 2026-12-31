@@ -3,7 +3,8 @@
 The page shows private transcripts, and every program and user on this machine
 can reach a loopback port, so each request needs a session cookie. A session is
 started with the page key (a file only this user can read) or with a code that
-works once and for a minute, which ``lca serve`` puts in the link it opens.
+works once and for a minute, sent through a pipe to the app window
+or in the address when the user asks to open a browser.
 
 Session cookies are signed with the key, not stored. They survive a restart,
 and replacing the key signs every device out.

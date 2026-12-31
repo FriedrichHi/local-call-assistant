@@ -47,7 +47,7 @@ def with_controls(page: Page, monkeypatch: pytest.MonkeyPatch, **options) -> tup
 
 
 def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page: Page) -> None:
-    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 21
+    assert not set(CONTROL_ROUTES) & set(ROUTES) and len(CONTROL_ROUTES) == 22
     page.server.controls = Controls(page.server, page.service, page.server.gate)
     host = PUBLIC.removeprefix("https://")
     _, headers, _ = page.call("POST", "/api/sign-in", {"key": auth.load_or_create_key(page.root)},

@@ -6,7 +6,7 @@ could not look its version up. pyproject.toml has the same number (a test checks
 
 import re
 
-VERSION = "0.2.0b8"
+VERSION = "0.2.0b9"
 _KINDS = {"a": "alpha", "b": "beta", "rc": "release candidate"}
 
 

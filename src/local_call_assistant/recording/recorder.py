@@ -45,7 +45,6 @@ CHANNELS = 2
 TICK_SECONDS = 0.1
 # A Bluetooth driver can deliver a block up to 200 ms late even before our callback.
 RESUME_MARGIN_SECONDS = 0.2
-REOPEN_PAGE_SECONDS = 5.0
 ALONE_SECONDS = 30.0
 # The page answers every few seconds. One that has not for this long is frozen.
 ANSWER_SECONDS = 20.0
@@ -115,7 +114,6 @@ class Recorder:
         self._backend = backend
         self._on_saved = on_saved
         self._on_ended = on_ended  # after every recording, saved or not
-        self._show_page = show_page
         self._clock = clock
         self._lock = threading.RLock()
         self._running: _Running | None = None
@@ -123,7 +121,6 @@ class Recorder:
         self._message = ""
         self._viewers: set[Viewer] = set()
         self._alone_since: float | None = None
-        self._reopened = False
         self._closed = False
         self._sequence = secrets.token_hex(16)
         self._live = live  # makes a LiveTranscript for each recording, or None
@@ -150,7 +147,7 @@ class Recorder:
             if question is not None and not question():
                 raise RecorderError("That question is no longer open.")
             running = self._open(consent, chosen)
-            self._running, self._message, self._reopened = running, "", False
+            self._running, self._message = running, ""
             self._alone_since = None
             self._automatic = False
             self._start_watch(running)
@@ -600,17 +597,13 @@ class Recorder:
 
     def _check_alone(self, running: _Running, now: float) -> None:
         if self._is_shown(now):
-            self._alone_since, self._reopened = None, False
+            self._alone_since = None
             return
         self._alone_since = now if self._alone_since is None else self._alone_since
         alone = now - self._alone_since
         if alone > ALONE_SECONDS:
             running.stop_reason = ("The page was closed, so the recording was stopped and saved. "
                                    "It only runs while the page is open.")
-        elif alone > REOPEN_PAGE_SECONDS and not self._reopened:
-            self._reopened = True
-            # On its own thread: starting a browser can take seconds.
-            threading.Thread(target=self._show_page, daemon=True).start()
 
     def _save(self, running: _Running) -> None:
         """Runs without the lock: sealing a long recording takes a while."""

@@ -24,7 +24,7 @@ document.getElementById("sign-in").addEventListener("submit", (event) => {
   });
 });
 
-// "lca serve" opens the page with a code that works once. It is in the part of
+// The app opens its window or your chosen browser with a code that works once. It is in the part of
 // the address that browsers do not send, and is removed from it right away.
 const code = location.hash.slice(1);
 if (code) {

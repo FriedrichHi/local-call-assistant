@@ -481,3 +481,24 @@ def test_failed_settings_write_undoes_startup(tmp_path, monkeypatch):
         with _startup_change({"startup": True}, watches=True):
             raise OSError
     assert state == [False, True, False]
+
+
+def test_devices_offer_only_valid_saved_choices_after_restart(tmp_path):
+    from local_call_assistant.web.server import Handler
+
+    service = SimpleNamespace(config=Config(tmp_path), devices=lambda: {"microphone": [], "computer": []})
+    calls = Calls(service, lambda: None)
+    calls.remember("microphone", "a" * 64)
+    calls.remember("computer", "b" * 64)
+    replies = []
+    handler = SimpleNamespace(server=SimpleNamespace(service=service), _json=replies.append)
+
+    def preferences():
+        service.calls = Calls(service, lambda: None)
+        Handler.get_devices(handler)
+        return replies[-1]["preferences"]
+
+    assert preferences() == {"microphone": "a" * 64, "computer": "b" * 64}
+    for bad in ("A" * 64, "a" * 63, 42, None):
+        calls.preferences.write_text(json.dumps({"other": "a" * 64, "computer": bad}))
+        assert preferences() == {}

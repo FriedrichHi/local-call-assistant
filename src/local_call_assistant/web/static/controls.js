@@ -63,10 +63,15 @@
     window.close(); // works in the program's own window; a browser tab stays and says so
   }
 
-  // Closing the window while a recording runs: the browser asks first. If the window is
-  // closed all the same, the program opens it again, and saves the recording if it cannot.
+  // The native window asks before closing the form. Browsers and reloads use beforeunload.
+  window.pageCloseQuestion = () => {
+    if (ended) return "";
+    if (!byId("recording").hidden) return "The recording will be stopped and saved. Close the window?";
+    const { changing, pending } = byId("package").dataset;
+    return changing || pending ? "The call package is being changed. Close the window?" : "";
+  };
   window.addEventListener("beforeunload", (event) => {
-    if (ended || byId("recording").hidden) return;
+    if (!window.pageCloseQuestion()) return;
     event.preventDefault();
     event.returnValue = "";
   });

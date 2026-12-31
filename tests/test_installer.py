@@ -538,3 +538,25 @@ def test_the_installer_pages_follow_the_shared_guide() -> None:
     assert '"/DGpuMegabytes=$($Parts.Gpu.Megabytes)"' in build and "{#GpuMegabytes} MB more" in script
     # An update that did not work says on its last page what to do, not only in a message.
     assert "To try again, start this installer again." in script
+
+
+def test_interactive_update_from_before_beta_9_leaves_opening_to_the_last_page():
+    script = (PACKAGING / "installer.iss").read_text(encoding="ascii")
+    change = script.split("procedure CurStepChanged")[1].split("procedure CurPageChanged")[0]
+    success = change.split("if ChangeOver() then")[1].split("ExitCode := NotCompleted")[0]
+    assert "WasOpen and (not HadWindow) and (not WizardSilent)" in success
+    assert "StrToVersion(OldVersion, Previous)" in success
+    assert "StrToVersion('0.2.0.39', FirstWithWindow)" in success
+    assert "ComparePackedVersion(Previous, FirstWithWindow) < 0" in success
+    assert success.index("CheckOpenNow := True") < success.index("WasOpen := False")
+    assert "if (CurPageID = wpFinished) and CheckOpenNow" in script
+    assert "WizardForm.RunList.Checked[0] := True" in script
+    assert "postinstall nowait skipifsilent unchecked; Check: MayOpenNow" in script
+
+
+@pytest.mark.parametrize("file", ["packaging/windows/installer.iss", "launcher/windows/Setup-Window.ps1"])
+def test_setup_explains_the_program_before_the_window(file):
+    text = (REPOSITORY / file).read_text(encoding="ascii")
+    assert ("turns a call into a transcript on this computer, and into a short summary if you want one. "
+            "The app opens in a window of its own only when you ask it to, "
+            "and asks before it ever uses your browser.") in text

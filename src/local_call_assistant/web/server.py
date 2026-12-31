@@ -388,7 +388,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json({})
 
     def get_devices(self) -> None:
-        self._json(self.server.service.devices())
+        service = self.server.service
+        self._json({**service.devices(), "preferences": service.calls.last if service.calls else {}})
 
     def post_preference(self) -> None:
         body = self._body()

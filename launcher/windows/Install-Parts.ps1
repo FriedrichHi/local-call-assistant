@@ -111,6 +111,8 @@ function Step-Python([string]$Uv) {
 }
 
 function Step-Packages([string]$Uv) {
+    . (Join-Path $PSScriptRoot 'Window-Parts.ps1')
+    Install-WindowParts $Uv $p.Python
     $megabytes = $script:Parts.Packages.Megabytes
     $arguments = @('pip', 'install', '--python', $p.Python, '--require-hashes', '--only-binary', ':all:')
     if ($card) {
@@ -164,6 +166,7 @@ function Step-Finish($Result) {
         name                    = Get-AppName
         app_dir                 = $p.App
         requirements_sha256     = Get-Sha256 $p.Requirements
+        window_requirements_sha256 = Get-Sha256 $p.WindowRequirements
         gpu_requirements_sha256 = Get-Sha256 $p.GpuRequirements
         graphics_card           = $cardName
         model                   = $Model
@@ -196,6 +199,9 @@ try {
     Add-Log @("[$(Get-Date -Format s)] setup starts: model $Model, graphics card: $([bool]$card), folder: $($p.App)")
     # From here on the setup counts as unfinished, until the last step takes this away.
     [IO.File]::WriteAllText($p.Incomplete, "setup started $(Get-Date -Format s)`n", $script:Utf8)
+    if (Select-String -LiteralPath $p.WindowRequirements -SimpleMatch 'sha256:TODO' -Quiet) {
+        Stop-Setup 'packages' 'other' 'The window package hashes are missing from this build.'
+    }
     Set-UvEnvironment
     $uv = Step-Uv
     Step-Python $uv

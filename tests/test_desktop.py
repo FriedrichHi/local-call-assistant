@@ -1,7 +1,6 @@
 """The click on the icon: start, show what is running, pick another port, and end."""
 
 import sys
-import ctypes
 import hashlib
 import http.client
 import json
@@ -81,8 +80,8 @@ def no_sound_devices(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_real_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     """Nor may they find, raise or close a window that is really open on this computer."""
-    monkeypatch.setattr(window, "_page_windows", lambda root: [])
-    monkeypatch.setattr(window, "_started", [])
+    monkeypatch.setattr(window, "_children", {})
+    monkeypatch.setattr(window, "_pending", {})
 
 
 def launcher_made(root: Path, monkeypatch: pytest.MonkeyPatch, record: object = None) -> Path:
@@ -112,7 +111,7 @@ class Running:
         self.opened: list[str] = []
         self.port: int | None = None
         self.error: BaseException | None = None
-        self.desktop = Desktop(open_url=self.opened.append, started=self._started)
+        self.desktop = Desktop(open_url=lambda address: self.opened.append(address()), started=self._started)
         self._act = act
 
     def _started(self, port: int) -> None:
@@ -157,14 +156,10 @@ def test_a_click_starts_the_page_in_its_window_and_quit_ends_it(tmp_path: Path) 
     assert not starter._is_running(running.config)
 
 
-def test_a_second_click_shows_the_page_that_is_already_running(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_second_click_shows_the_page_that_is_already_running(tmp_path: Path) -> None:
     shown: list[str] = []
-    monkeypatch.setattr(window, "open_page", lambda address, root: shown.append(address))
 
     def user(running: Running) -> None:
-        in_front = iter([False, True])
-        monkeypatch.setattr(window, "bring_to_front", lambda root: next(in_front))
         config = running.config
         assert serve(config, build_pipeline(config), open_browser=True,
                      desktop=Desktop(open_url=shown.append)) == ALREADY_RUNNING
@@ -173,7 +168,19 @@ def test_a_second_click_shows_the_page_that_is_already_running(
         starter.ask_to_end(config, anyway=False)
 
     running = Running(tmp_path, user)
+
+    calls = []
+
+    def show(address):
+        calls.append(True)
+        if len(calls) == 1:
+            running.opened.append(address())
+        elif len(calls) == 2:
+            shown.append(address())
+
+    running.desktop.open_url = show
     assert running.run() == 0
+    assert len(calls) == 3
     assert len(shown) == 1 and shown[0].startswith(f"http://127.0.0.1:{running.port}/sign-in#")
     assert shown[0] != running.opened[0]  # a code of its own, which works once
 
@@ -246,7 +253,7 @@ def test_new_settings_start_it_again_without_a_second_window(
         return serve(config, pipeline, open_browser=open_browser, desktop=desktop)
 
     monkeypatch.setattr(starter, "serve", one_round)
-    monkeypatch.setattr(window, "open_page", lambda address, root: opened.append(address))
+    monkeypatch.setattr(window, "open_page", lambda address, root: opened.append(address()))
     monkeypatch.setattr(window, "close", lambda root: opened.append("closed"))
     assert starter.run(load_config(tmp_path), tmp_path) == 0
     assert rounds == [(True, None), (False, "de")]
@@ -277,7 +284,7 @@ def restarted_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, between) -> 
         return serve(config, pipeline, open_browser=open_browser, desktop=desktop)
 
     monkeypatch.setattr(starter, "serve", one_round)
-    monkeypatch.setattr(window, "open_page", lambda address, root: windows.append(address))
+    monkeypatch.setattr(window, "open_page", lambda address, root: windows.append(address()))
     monkeypatch.setattr(window, "close", lambda root: windows.append("closed"))
     return ports, windows
 
@@ -303,6 +310,7 @@ def test_a_port_that_is_lost_with_new_settings_gets_a_new_window(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from local_call_assistant.web import app
 
+    monkeypatch.setattr(window, "is_open", lambda root: True)
     thief = socket.socket()
     if sys.platform != "win32":  # else Linux keeps a port that was just closed for a minute
         thief.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -504,116 +512,6 @@ def test_the_two_icons_are_switched_with_the_script_of_the_launcher(
         shortcuts.change({"desktop": True, "start_menu": True})
     script_text = (REPOSITORY / installed.LAUNCHER / shortcuts.SCRIPT).read_text(encoding="ascii")
     assert f"exit {shortcuts.NAME_TAKEN} " in script_text
-
-
-# ----- the window ----------------------------------------------------------------------
-
-def test_the_window_is_a_browser_window_without_tabs(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    started: list[list[str]] = []
-    monkeypatch.setattr(window.subprocess, "Popen", lambda command, **_: started.append(command))
-    monkeypatch.setattr(window, "browser", lambda: Path("C:/Edge/msedge.exe"))
-    window.open_page("http://127.0.0.1:8377/sign-in#code", tmp_path)
-    command = started[0]
-    assert command[0] == str(Path("C:/Edge/msedge.exe"))
-    assert command[1] == "--app=http://127.0.0.1:8377/sign-in#code"
-    assert f"--user-data-dir={tmp_path / 'window'}" in command  # not the user's own browser profile
-    opened: list[str] = []
-    monkeypatch.setattr(window, "browser", lambda: None)
-    monkeypatch.setattr(window.webbrowser, "open", opened.append)
-    window.open_page("http://127.0.0.1:8377/", tmp_path)
-    assert opened == ["http://127.0.0.1:8377/"] and len(started) == 1
-
-
-def test_the_browser_is_edge_or_chrome_and_only_on_windows() -> None:
-    if os.name == "nt":
-        assert window.browser() is None or window.browser().is_file()
-    else:
-        assert window.browser() is None
-    assert not window.bring_to_front(REPOSITORY)  # no window in a test
-
-
-class Browser:
-    def __init__(self, ended: bool) -> None:
-        self.ended, self.terminated = ended, False
-
-    def poll(self) -> int | None:
-        return 0 if self.ended else None
-
-    def terminate(self) -> None:
-        self.terminated = True
-
-
-def test_when_the_program_ends_so_does_the_browser_it_started(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[tuple] = []
-
-    class User32:
-        def PostMessageW(self, *message: int) -> None:  # noqa: N802 - the name Windows gives it
-            asked.append(message)
-
-    monkeypatch.setattr(window, "_page_windows", lambda root: [7] if root == tmp_path else [])
-    monkeypatch.setattr(window, "_user32", User32)
-    window.close(tmp_path)
-    assert asked == []  # it opened no window, so it closes none
-    mine = Browser(ended=False)
-    monkeypatch.setattr(window, "_started", [mine])
-    window.close(tmp_path)
-    assert mine.terminated and asked == [] and window._started == []
-    handed_over = Browser(ended=True)  # a browser that ran already took the window over
-    monkeypatch.setattr(window, "_started", [handed_over])
-    window.close(tmp_path)
-    assert not handed_over.terminated and asked == [(7, window.WM_CLOSE, 0, 0)]
-
-
-def test_only_the_windows_of_the_browser_with_this_profile_are_the_page(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    widget = window.BROWSER_WINDOW_CLASS
-    mine, another_copy = tmp_path / "mine", tmp_path / "another copy"
-    # handle: (class, process, visible, title). 90 and 91 are the hidden windows by which
-    # two browsers are known, 5 is a helper window without a title.
-    windows = {1: (widget, 10, True, "● REC · Local Call Assistant"),
-               2: (widget, 20, True, "Local Call Assistant"), 3: ("Notepad", 10, True, "notes"),
-               4: (widget, 10, False, "Local Call Assistant"), 5: (widget, 10, True, ""),
-               90: (window.PROFILE_WINDOW_CLASS, 10, False, ""),
-               91: (window.PROFILE_WINDOW_CLASS, 20, False, "")}
-    profiles = {str(window.profile(mine)): 90, str(window.profile(another_copy)): 91}
-
-    measured = []
-
-    class User32:
-        def FindWindowExW(self, parent, after, kind: str, title: str) -> int | None:  # noqa: N802
-            assert parent.value == ctypes.c_void_p(window.HWND_MESSAGE).value
-            assert kind == window.PROFILE_WINDOW_CLASS
-            return profiles.get(title)
-
-        def GetWindowThreadProcessId(self, handle: int, process) -> None:  # noqa: N802
-            process._obj.value = windows[handle][1]
-
-        def GetClassNameW(self, handle: int, text, length: int) -> None:  # noqa: N802
-            text.value = windows[handle][0]
-
-        def IsWindowVisible(self, handle: int) -> bool:  # noqa: N802
-            return windows[handle][2]
-
-        def GetWindowTextLengthW(self, handle: int) -> int:  # noqa: N802
-            measured.append(handle)
-            return len(windows[handle][3])
-
-        def EnumWindows(self, look_at, _: int) -> None:  # noqa: N802
-            for handle in (1, 2, 3, 4, 5):
-                look_at(handle, 0)
-
-    monkeypatch.undo()  # the real lookup, which the tests otherwise never reach
-    monkeypatch.setattr(window, "_user32", User32)
-    monkeypatch.setattr(window, "os", SimpleNamespace(name="nt"))
-    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *args: lambda callback: callback, raising=False)
-    assert window._page_windows(mine) == [1]
-    assert measured == [1, 5]
-    measured.clear()
-    assert window._page_windows(another_copy) == [2]  # same title or not: never mixed up
-    assert window._page_windows(tmp_path / "not running") == []
-    assert measured == [2]
 
 
 # ----- the icon --------------------------------------------------------------------------

@@ -402,3 +402,63 @@ test("a refused summary refreshes even an unfinished answer", async () => {
   assert.equal(run("sent"), "old");
   assert.match(run("shown"), /"new"/);
 });
+
+test("a private window restores both choices, but local choices and available devices win", async () => {
+  const {find, run} = soundPage();
+  await run(`
+    blue.id = "b".repeat(64);
+    list.computer.push({id:"c".repeat(64), name:"Headset"});
+    list.preferences = {microphone:blue.id, computer:"c".repeat(64)};
+    loadDevices()
+  `);
+  assert.equal(find("device-microphone").value, "b".repeat(64));
+  assert.equal(find("device-computer").value, "c".repeat(64));
+  assert.equal(run("posts.length"), 0);
+  await run('saved.set("record-microphone", "m1"); list.computer.pop(); loadDevices()');
+  assert.equal(find("device-microphone").value, "m1");
+  assert.equal(find("device-computer").value, "s1");
+  assert.match(find("fallback-computer").textContent, /Cloud/);
+  await run('saved.clear(); blue.id = list.preferences.microphone = "bad"; loadDevices()');
+  assert.equal(find("device-microphone").value, "m1");
+});
+
+test("form close and browser unload warn only for recording or package changes", async () => {
+  const {find, run} = page();
+  find("recording").hidden = true;
+  run('window.addEventListener = (name, fn) => window[name] = fn; let setTimeout = () => {};');
+  run(fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/controls.js"), "utf8"));
+  function check(expected) {
+    const question = run("window.pageCloseQuestion()");
+    if (expected) assert.match(question, expected);
+    else assert.equal(question, "");
+    assert.equal(run(`(() => {
+      const e = {preventDefault() { this.prevented = true; }};
+      window.beforeunload(e);
+      return !!e.prevented;
+    })()`), !!expected);
+  }
+  check();
+  find("recording").hidden = false;
+  check(/recording.*stopped and saved/i);
+  find("recording").hidden = true;
+  run("showPackage = () => {}; document.body.classList.toggle = () => {};");
+  for (const state of [{stage:"packing"}, {stage:"searching", addition:{id:1}}, {stage:"searching"}, {stage:"pick"}]) {
+    await run(`api = async () => (${JSON.stringify(state)}); loadPackage()`);
+    check(state.stage === "packing" || state.addition ? /package/i : null);
+  }
+  run("let done; api = () => new Promise(resolve => done = resolve); packageAction('/api/live-help/start', {})");
+  check(/package/i);
+});
+
+test("sign-in clears the one-use code before sending it and needs no file instructions", () => {
+  const static = path.join(__dirname, "../src/local_call_assistant/web/static");
+  const calls = [];
+  vm.runInNewContext(fs.readFileSync(path.join(static, "sign-in.js"), "utf8"), {
+    document: { getElementById: () => ({addEventListener(){}}) },
+    location: {hash:"#invented", pathname:"/sign-in"},
+    history: {replaceState: (_, __, address) => calls.push(address)},
+    fetch: (url, options) => { calls.push([url, JSON.parse(options.body)]); return new Promise(() => {}); },
+  });
+  assert.deepEqual(calls, ["/sign-in", ["/api/sign-in", {code:"invented"}]]);
+  assert.doesNotMatch(fs.readFileSync(path.join(static, "sign-in.html"), "utf8"), /notepad|LOCALAPPDATA/i);
+});
