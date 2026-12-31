@@ -655,6 +655,10 @@ test("text seeks except on selection or drag, with one time button and a quiet p
     el = (tag, options, ...children) => ({tag, ...options, children});
     let selected = false;
     window.getSelection = () => ({isCollapsed: !selected});
+    let work = null;
+    const setTimeout = (next) => { work = next; return 1; };
+    clearTimeout = () => { work = null; };
+    const settle = () => { const next = work; work = null; next?.(); };
     const line = transcriptLine({start:3, end:5, text:"Some words"});
   `);
   const [button, span] = run("line.children");
@@ -671,15 +675,19 @@ test("text seeks except on selection or drag, with one time button and a quiet p
   run("selected = false");
   span.on.click(at(10));
   span.on.mousedown(at(10)); // a double click selects a word
-  run("selected = true");
   span.on.click(at(10));
-  run("selected = false");
+  span.on.mousedown(at(11));
+  run("selected = true");
+  span.on.click(at(11));
+  run("settle(); selected = false");
   assert.equal(player.currentTime, undefined);
   span.on.mousedown(at(10)); // the hand moved a little
   span.on.click(at(12));
+  run("settle()");
   assert.equal(player.currentTime, 3);
   player.currentTime = 0;
   span.on.click(at(10)); // a device that sends only a click
+  run("settle()");
   assert.equal(player.currentTime, 3);
   player.currentTime = 0;
   button.on.click();

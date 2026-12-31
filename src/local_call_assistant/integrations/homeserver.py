@@ -161,11 +161,11 @@ def _read_errors(stream: BinaryIO, tail: bytearray) -> None:
 def _connection_error(tail: bytearray) -> str:
     # OpenSSH uses 255 for login failures, broken links and setup errors alike.
     text = tail.lower()
+    if b"connect to host" in text:  # there never was a connection to lose or a login to refuse
+        return EXIT_MESSAGES[SSH_CONNECTION_FAILED]
     if any(s in text for s in (b"permission denied", b"authentication failed",
                                 b"too many authentication failures", b"no supported authentication")):
         return "This computer could not sign in to the second computer."
-    if b"connect to host" in text:  # there never was a connection to lose
-        return EXIT_MESSAGES[SSH_CONNECTION_FAILED]
     if any(s in text for s in (b"not responding", b"broken pipe", b"connection reset",
                                 b"connection closed", b"closed by remote host", b"client_loop: send disconnect",
                                 b"operation timed out", b"connection timed out")):

@@ -123,6 +123,7 @@ def test_server_deadline_is_below_the_client_timeout() -> None:
     ("lost", "connection to the second computer was lost"),
     ("login", "sign in"),
     ("unreachable", "could not connect"),
+    ("blocked", "could not connect"),
     ("exit:6", "program on the second computer failed"),
     ("exit:4", "busy"),
     ("exit:7", "exit 7"),

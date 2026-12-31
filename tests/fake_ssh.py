@@ -34,6 +34,7 @@ if record:
 SSH_ERRORS = {
     "lost": "Timeout, server machine not responding.",
     "login": "Permission denied (publickey).",
+    "blocked": "ssh: connect to host machine port 22: Permission denied",
     "unreachable": "ssh: connect to host machine port 22: Connection timed out",
 }
 if mode in SSH_ERRORS:
