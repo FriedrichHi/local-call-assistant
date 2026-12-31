@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import AGREED, FakeTranscriber, knows
+from conftest import AGREED, FakeTranscriber, knows, reconfirm
 
 from local_call_assistant.cli import main
 from local_call_assistant.config import ClaudeConfig, HermesConfig, ObsidianConfig, TranscriptionConfig
@@ -17,6 +17,7 @@ from local_call_assistant.models import Manifest, StageStatus
 from local_call_assistant.privacy import names as names_module
 from local_call_assistant.privacy.deidentify import DeidentifyError
 from local_call_assistant.processing import Pipeline
+from local_call_assistant.storage.consent_store import expect_revision
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.transcription import Segment, Transcript, transcription_handler
@@ -42,9 +43,10 @@ class Service:
         for module in (claude_cli, hermes):
             monkeypatch.setattr(module, "analyse", self._analyse)
 
-    def _analyse(self, config: object, job_id: str, text: str, *, remove_names: bool) -> str:
+    def _analyse(self, config: object, job_id: str, text: str, *, remove_names: bool, guard) -> str:
         assert remove_names
-        self.got.append(text)
+        with guard:
+            self.got.append(text)
         self.meanwhile()
         return ANSWER
 
@@ -57,7 +59,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> Service:
 def _pipeline(spool: RecordingSpool, inbox: Path | None = None, by: str = "claude",
               names=knows("Anna Müller", "Brandt")) -> Pipeline:
     analysis = (claude_cli.claude_handler(ClaudeConfig(enabled=True), names) if by == "claude"
-                else hermes.analysis_handler(HermesConfig(enabled=True), names))
+                else hermes.analysis_handler(HermesConfig(enabled=True, base_url="https://example.invalid"), names))
     return Pipeline(spool, {"transcription": transcription_handler(TranscriptionConfig(enabled=True), Talk()),
                             "analysis": analysis, "note": note_handler(ObsidianConfig(inbox=inbox))}, 3)
 
@@ -119,7 +121,8 @@ def test_without_reliable_cleaning_nothing_is_sent(
     assert manifest.stage("analysis").status is StageStatus.FAILED
     assert (service.got, _analysis_files(spool), inbox.exists()) == ([], [], False)
     assert not pipeline.has_work(manifest)
-    assert spool.set_summary(recorded.job_id, True) is True  # asked for again: another try
+    check = expect_revision(spool.consent.get(recorded.job_id))
+    assert spool.set_summary(recorded.job_id, True, check=check) is True  # another try
     assert pipeline.has_work(spool.load(recorded.job_id))
     assert pipeline.process(recorded.job_id).stage("analysis").status is StageStatus.FAILED
     assert spool.load(recorded.job_id).stage("note").status is StageStatus.PENDING
@@ -200,7 +203,7 @@ def test_switched_off_afterwards_and_on_again(
     assert spool.consent.is_confirmed(recorded.job_id) and spool.path_of(manifest).exists()
     assert len(service.got) == 1
 
-    assert spool.set_summary(recorded.job_id, True) is True
+    assert spool.set_summary(recorded.job_id, True, check=expect_revision(spool.consent.get(recorded.job_id))) is True
     assert pipeline.process(recorded.job_id).stage("analysis").status is StageStatus.DONE
     assert len(service.got) == 2
     assert note.read_text(encoding="utf-8") == before  # the user's file is never rewritten
@@ -226,7 +229,7 @@ def test_switching_while_something_else_has_the_recording(
     other = RecordingSpool(spool.root)
     begun = time.monotonic()
     assert other.set_summary(running.job_id, False) is True  # nothing to remove, nothing to wait for
-    assert other.set_summary(running.job_id, True) is True
+    assert other.set_summary(running.job_id, True, check=expect_revision(other.consent.get(running.job_id))) is True
     assert time.monotonic() - begun < 2
     monkeypatch.setattr("local_call_assistant.storage.spool.LOCK_WAIT_SECONDS", 0.05)
     spool.finalize(running.job_id)
@@ -243,14 +246,14 @@ def test_switching_while_something_else_has_the_recording(
     spool.save(manifest)
     assert lock.acquire()
     with pytest.raises(ConsentError, match="still busy"):
-        other.set_summary(recorded.job_id, True)
+        other.set_summary(recorded.job_id, True, check=expect_revision(other.consent.get(recorded.job_id)))
     lock.release()
 
 
 def test_confirming_again_without_a_summary_removes_it(
         spool: RecordingSpool, recorded: Manifest, service: Service) -> None:
     _pipeline(spool).process(recorded.job_id)
-    spool.confirm_consent(recorded.job_id, confirmed_now(ConsentState.EVERYONE_AGREED))
+    reconfirm(spool, recorded.job_id, confirmed_now(ConsentState.EVERYONE_AGREED))
     assert _analysis_files(spool) == []
 
 
@@ -336,3 +339,189 @@ def test_preview_without_a_name_model(
     monkeypatch.setattr(names_module, "LocalNameFinder", _broken)
     code, out, err = lca("preview", recorded.job_id)
     assert code == 2 and out == "" and "could not be downloaded" in err
+
+
+def test_summary_withdrawn_during_discovery_never_starts(spool, recorded, monkeypatch):
+    def discover(name):
+        spool.consent.withdraw(recorded.job_id)
+        return "fake"
+
+    monkeypatch.setattr(claude_cli, "resolve_executable", discover)
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
+    _pipeline(spool).process(recorded.job_id)
+    assert not spool.consent.is_confirmed(recorded.job_id)
+
+
+@pytest.mark.parametrize("change", ["withdraw", "summary"])
+def test_note_rechecks_after_lookup_and_render(spool, recorded, service, tmp_path, monkeypatch, change):
+    from local_call_assistant.integrations import obsidian
+    inbox = tmp_path / "drafts"
+
+    def lookup(folder, job):
+        if change == "withdraw":
+            spool.consent.withdraw(job)
+        else:
+            spool.consent.set_summary(job, False)
+
+    monkeypatch.setattr(obsidian, "existing_note", lookup)
+    _pipeline(spool, inbox).process(recorded.job_id)
+    notes = list(inbox.glob("*.md"))
+    if change == "withdraw":
+        assert not notes
+    else:
+        assert len(notes) == 1 and obsidian.NO_ANALYSIS in notes[0].read_text(encoding="utf-8")
+
+
+def test_hermes_body_starts_under_lock_but_network_waits_do_not(spool, recorded, monkeypatch):
+    from http import client
+
+    job = recorded.job_id
+    lock = JobLock(spool.consent.locks / f"{job}.consent.lock")
+    events = []
+
+    class Connection:
+        def __init__(self, *args, **kwargs):
+            self.sock = self
+
+        def putrequest(self, method, path):
+            assert method == "POST" and path == "/v1/chat/completions"
+
+        def putheader(self, name, value):
+            pass
+
+        def endheaders(self):
+            assert not lock.acquire()
+
+        def connect(self):
+            assert lock.acquire()
+            lock.release()
+            events.append("prepared")
+
+        def setblocking(self, value):
+            assert not value
+
+        def send(self, body):
+            assert not lock.acquire()
+            events.append("start")
+            return 1
+
+        def settimeout(self, value):
+            pass
+
+        def sendall(self, body):
+            assert lock.acquire()
+            lock.release()
+            events.append("rest")
+            raise OSError
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(client, "HTTPConnection", Connection)
+    monkeypatch.setattr(client, "HTTPSConnection", Connection)
+    monkeypatch.setenv(HermesConfig().api_key_env, "test-only")
+    _pipeline(spool, by="hermes").process(job)
+    assert events == ["prepared", "start", "rest"]
+
+
+def test_lock_covers_launch_only(spool, recorded, monkeypatch):
+    job = recorded.job_id
+    lock = JobLock(spool.consent.locks / f"{job}.consent.lock")
+    events = []
+
+    class Child:
+        returncode = 0
+
+        def __init__(self, *args, **kwargs):
+            assert not lock.acquire()
+            events.append("launch")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def communicate(self, timeout):
+            assert lock.acquire()
+            lock.release()
+            events.append("wait")
+            return '{"result":"ok"}', ""
+
+    monkeypatch.setattr(claude_cli, "resolve_executable", lambda name: "fake")
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", Child)
+    _pipeline(spool).process(job)
+    assert events == ["launch", "wait"]
+
+
+def test_note_renders_again_if_summary_switched_off_during_render(
+        spool, recorded, service, tmp_path, monkeypatch):
+    from local_call_assistant.integrations import obsidian
+    job = recorded.job_id
+    lock = JobLock(spool.consent.locks / f"{job}.consent.lock")
+    render, create = obsidian.render_note, obsidian.create_new_text
+    attempts = []
+
+    def interrupted(manifest, segments, analysis, transcript, consent):
+        text = render(manifest, segments, analysis, transcript, consent)
+        attempts.append(bool(analysis))
+        if analysis:
+            spool.consent.set_summary(job, False)
+        return text
+
+    def publish(path, text):
+        assert not lock.acquire()
+        return create(path, text)
+
+    monkeypatch.setattr(obsidian, "render_note", interrupted)
+    monkeypatch.setattr(obsidian, "create_new_text", publish)
+    inbox = tmp_path / "drafts"
+    _pipeline(spool, inbox).process(job)
+    assert attempts == [True, False]
+    [note] = inbox.glob("*.md")
+    assert obsidian.NO_ANALYSIS in note.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("withdraw", [False, True])
+def test_hermes_rechecks_after_connect_before_headers(spool, recorded, monkeypatch, withdraw):
+    import io
+    from http import client
+
+    sent = bytearray()
+
+    class Socket:
+        def setblocking(self, value):
+            pass
+
+        def settimeout(self, value):
+            pass
+
+        def sendall(self, data):
+            sent.extend(data)
+
+        def send(self, data):
+            sent.extend(data)
+            return len(data)
+
+        def makefile(self, mode):
+            return io.BytesIO(b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n'
+                              b'{"choices":[{"message":{"content":"OK"}}]}')
+
+        def close(self):
+            pass
+
+    def connect(connection):
+        if withdraw:
+            spool.consent.withdraw(recorded.job_id)
+        connection.sock = Socket()
+
+    monkeypatch.setattr(client.HTTPSConnection, "connect", connect)
+    monkeypatch.setenv(HermesConfig().api_key_env, "test-only")
+    result = _pipeline(spool, by="hermes").process(recorded.job_id)
+    if withdraw:
+        assert not sent and not spool.consent.is_confirmed(recorded.job_id)
+    else:
+        headers, body = sent.split(b"\r\n\r\n", 1)
+        assert headers.startswith(b"POST /v1/chat/completions HTTP/1.1")
+        assert json.loads(body)["messages"][1]["content"].endswith(CLEAN)
+        assert result.stage("analysis").status == StageStatus.DONE

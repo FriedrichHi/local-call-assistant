@@ -187,7 +187,7 @@ class Config:
 
 def destinations_id(job_id: str, audio: str, note: str, summary: str, consent: Consent | None) -> str:
     """Lets a yes on the page name what it was given for, without the folder's path."""
-    fields = (job_id, audio, note, summary, consent.state if consent else "", consent.at if consent else "")
+    fields = (job_id, audio, note, summary, consent.revision if consent else "")
     return hashlib.sha256("\0".join(fields).encode()).hexdigest()
 
 

@@ -2,7 +2,7 @@
 
 import socket
 import threading
-import urllib.request
+from urllib.parse import urlsplit
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -296,11 +296,12 @@ def test_malformed_response_does_not_leak_into_the_error(key: str) -> None:
 def test_hermes_client_ignores_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     # Checked directly: on Windows the platform may already bypass proxies for
     # loopback, which would hide a regression in the end-to-end test below.
-    from local_call_assistant.integrations.hermes import _opener
+    from local_call_assistant.integrations.hermes import _connection
     monkeypatch.setenv("HTTPS_PROXY", "http://203.0.113.1:9")
     monkeypatch.setenv("HTTP_PROXY", "http://203.0.113.1:9")
-    proxies = [h.proxies for h in _opener().handlers if isinstance(h, urllib.request.ProxyHandler)]
-    assert all(not table for table in proxies)
+    for url in ("http://127.0.0.1:8642", "https://example.invalid"):
+        target = urlsplit(url)
+        assert _connection(target, 5).host == target.hostname
 
 
 def test_system_proxy_settings_are_ignored(key: str, monkeypatch: pytest.MonkeyPatch) -> None:

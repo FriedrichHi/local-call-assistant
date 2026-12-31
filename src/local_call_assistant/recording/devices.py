@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from local_call_assistant.capture import Backend, Capture, CaptureError, Device
+from local_call_assistant.capture import Backend, Capture, CaptureError, CaptureTime, Device
 from local_call_assistant.recording.timeline import Timeline
 
 logger = logging.getLogger(__name__)
@@ -17,8 +17,7 @@ OPEN_SECONDS = 10.0
 # From then on, how long a microphone may take to send anything.
 SAMPLE_SECONDS = 3.0
 # A None payload marks a change of device on this side.
-# Keep callback time separate from receipt time (used to detect sleep).
-Piece = tuple[str, int, int, bytes | None, float, float]
+Piece = tuple[str, int, int, bytes | None, CaptureTime, float]
 
 
 @dataclass
@@ -73,22 +72,35 @@ class Devices:
         # The sound callback never takes the recorder lock. This lock only
         # orders queue inserts and changes of ownership, never device I/O.
         self._delivery = threading.Lock()
+        self._timing: dict[str, bool] = {}
         self._stopped = False
         self.initial = backend.open(chosen, self._deliver)
         self.selected = dict(self.initial.selected)
 
     def _deliver(self, side: str, rate: int, channels: int, data: bytes,
-                 stamp: float | None = None, source: Source | None = None) -> None:
-        if stamp is None:
-            stamp = self.clock()
+                 stamp: CaptureTime | float | None = None, source: Source | None = None) -> None:
         if not data:
             return
+        measured = stamp.measured if isinstance(stamp, CaptureTime) else None
+        if not isinstance(stamp, CaptureTime):
+            # Backends without driver timing report the end of each block.
+            end = self.clock() if stamp is None else stamp
+            stamp = CaptureTime(end - len(data) / (rate * channels * 2), end, False)
         with self._delivery:
             now = self.clock()
             if source and source.first is None:
                 source.first = now
             if not self._stopped and self.current.get(side) is source:
+                if measured is not None:
+                    self._timing[side] = measured
                 self.audio.put((side, rate, channels, data, stamp, now))
+
+    def timing(self) -> bool | None:
+        """None for a backend that only supplies callback times."""
+        with self._delivery:
+            if not self._timing:
+                return None
+            return len(self._timing) == len(Timeline.SIDES) and all(self._timing.values())
 
     def change(self, side: str, device_id: str) -> None:
         self._cancel(side)
@@ -100,7 +112,7 @@ class Devices:
 
     def _open(self, side: str, source: Source) -> None:
         def deliver(which: str, rate: int, channels: int, data: bytes,
-                    stamp: float | None = None) -> None:
+                    stamp: CaptureTime | float | None = None) -> None:
             if which == side:
                 self._deliver(side, rate, channels, data, stamp, source)
 
@@ -169,7 +181,8 @@ class Devices:
         with self._delivery:
             self.current[side] = source
             now = self.clock()
-            self.audio.put((side, 0, 0, None, now, now))
+            self._timing.pop(side, None)
+            self.audio.put((side, 0, 0, None, CaptureTime(now, now, True), now))
         if previous:
             self.previous_overflows += previous.opened.overflows()
             previous.cancel.set()

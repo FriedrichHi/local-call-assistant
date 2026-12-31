@@ -65,3 +65,9 @@ def install_model(name: str, size: int = 75_538_270) -> Path:
     with (folder / "model.bin").open("wb") as stream:
         stream.truncate(size)
     return folder
+
+
+def reconfirm(spool, job, answer):
+    from local_call_assistant.storage.consent_store import expect_revision
+
+    spool.confirm_consent(job, answer, check=expect_revision(spool.consent.get(job)))

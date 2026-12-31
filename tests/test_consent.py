@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import AGREED, FakeTranscriber, knows
+from conftest import AGREED, FakeTranscriber, knows, reconfirm
 
 from local_call_assistant.cli import main
 from local_call_assistant.config import ObsidianConfig, TranscriptionConfig
@@ -118,7 +118,7 @@ def test_nothing_runs_for_an_import_until_consent_is_confirmed(
     pipeline = Pipeline(spool, handlers, max_attempts=3)
     assert pipeline.process(job_id).stages == {}
     assert calls == []
-    spool.confirm_consent(job_id, AGREED)
+    reconfirm(spool, job_id, AGREED)
     pipeline.process(job_id)
     assert calls == ["transcription", "analysis", "note"]
 
@@ -148,7 +148,7 @@ def test_manifests_from_before_consent_are_read_and_held(
 def test_the_note_shows_the_consent(spool: RecordingSpool, recorded: Manifest,
                                     tmp_path: Path) -> None:
     remark = 'Anna: "yes"\nstatus: final'
-    spool.confirm_consent(recorded.job_id, confirmed_now(ConsentState.EVERYONE_AGREED, remark))
+    reconfirm(spool, recorded.job_id, confirmed_now(ConsentState.EVERYONE_AGREED, remark))
     _pipeline(spool, inbox=tmp_path / "inbox").process(recorded.job_id)
     [note] = (tmp_path / "inbox").glob("*.md")
     front = note.read_text(encoding="utf-8").split("---")[1].splitlines()
@@ -242,7 +242,7 @@ def test_withdrawn_then_confirmed_again_is_transcribed_again(
     assert any(str(note) in line for line in spool.load(recorded.job_id).notes)
     pipeline.process(recorded.job_id)
     assert transcriber.calls == 1
-    spool.confirm_consent(recorded.job_id, AGREED)
+    reconfirm(spool, recorded.job_id, AGREED)
     manifest = pipeline.process(recorded.job_id)
     assert transcriber.calls == 2
     assert manifest.stage("note").status is StageStatus.DONE
@@ -254,7 +254,7 @@ def test_confirming_again_first_finishes_an_interrupted_withdrawal(
     pipeline = _pipeline(spool)
     pipeline.process(recorded.job_id)
     spool.consent.withdraw(recorded.job_id)  # killed right after writing the mark
-    spool.confirm_consent(recorded.job_id, AGREED)
+    reconfirm(spool, recorded.job_id, AGREED)
     _assert_gone(spool, recorded.job_id, "withdraw")
 
 
@@ -266,11 +266,11 @@ def test_a_withdrawn_job_cannot_be_confirmed_while_a_worker_has_it(
     try:
         assert spool.withdraw_consent(recorded.job_id) is False
         with pytest.raises(ConsentError, match="busy"):
-            spool.confirm_consent(recorded.job_id, AGREED)
+            reconfirm(spool, recorded.job_id, AGREED)
         assert not spool.consent.is_confirmed(recorded.job_id)
     finally:
         worker.release()
-    spool.confirm_consent(recorded.job_id, AGREED)
+    reconfirm(spool, recorded.job_id, AGREED)
 
 
 def test_a_confirmation_cannot_overwrite_a_withdrawal_it_raced(
@@ -285,7 +285,7 @@ def test_a_confirmation_cannot_overwrite_a_withdrawal_it_raced(
 
     monkeypatch.setattr(spool.consent, "get", get_then_withdraw)
     with pytest.raises(ConsentError, match="just withdrawn"):
-        spool.confirm_consent(recorded.job_id, AGREED)
+        reconfirm(spool, recorded.job_id, AGREED)
     assert not spool.consent.is_confirmed(recorded.job_id)
 
 
@@ -465,7 +465,7 @@ def test_consent_and_delete_commands(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert lca("delete", job.job_id, "--yes") == 0
     assert f"{job.job_id}: deleted" in capsys.readouterr().out
     assert lca("status") == 0 and job.job_id not in capsys.readouterr().out
-    assert lca("delete", job.job_id, "--yes") == 2
+    assert lca("delete", job.job_id, "--yes") == 0
 
 
 def test_consent_is_confirmed_for_one_file_at_a_time(
@@ -542,7 +542,7 @@ def test_clean_up_that_fails_is_not_reported_as_done(
     assert "not everything could be removed yet" in out and "lca recover" in out
     assert "are removed" not in out and ": deleted" not in out
     if command[0] == "consent":
-        assert lca("consent", recorded.job_id, "--everyone-agreed") == 2
+        assert lca("consent", recorded.job_id, "--everyone-agreed", "--reconfirm") == 2
         assert "not finished" in capsys.readouterr().err
     capsys.readouterr()
     assert lca("recover") == 1  # says so for as long as it is not finished
@@ -563,7 +563,7 @@ def test_reconfirming_does_not_erase_a_newer_withdrawal(
 
     monkeypatch.setattr(spool_module, "apply_marks", apply_then_withdrawn_again)
     with pytest.raises(ConsentError, match="just withdrawn"):
-        spool.confirm_consent(recorded.job_id, AGREED)
+        reconfirm(spool, recorded.job_id, AGREED)
     assert not spool.consent.is_confirmed(recorded.job_id)
 
 
@@ -608,3 +608,23 @@ def test_messages_for_withdrawn_and_deleted_jobs(
     capsys.readouterr()
     assert lca("consent", recorded.job_id, "--everyone-agreed") == 2
     assert "was deleted" in capsys.readouterr().err
+
+
+def test_deletion_during_sealing_keeps_final_checksum_and_can_repeat(spool):
+    job = spool.start(sample_rate=16000, channels=1, consent=AGREED).job_id
+    spool.append(job, b"\x00\x01" * 100)
+    spool.mark_deleted(job)
+    final = spool.finalize(job)
+    assert spool.delete(job) and spool.delete(job)
+    assert spool.consent.find_deleted(final.sha256) == job
+
+
+def test_cli_replacing_a_known_withdrawal_is_deliberate(spool, recorded, capsys):
+    job = recorded.job_id
+    spool.withdraw_consent(job)
+    lca = _lca(spool.root)
+    assert lca("consent", job, "--only-me") == 2
+    assert "--reconfirm" in capsys.readouterr().err
+    assert not spool.consent.is_confirmed(job)
+    assert lca("consent", job, "--only-me", "--reconfirm") == 0
+    assert spool.consent.is_confirmed(job)

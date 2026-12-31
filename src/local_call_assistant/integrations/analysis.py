@@ -8,7 +8,8 @@ was replaced, and the exact text that was sent, stay here for the user to look a
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,13 +99,21 @@ def prepare(context: StageContext, names: Callable[[], NameFinder] = local_names
     return outgoing
 
 
-def _require_summary(context: StageContext, outgoing: Outgoing | None = None) -> bool:
+@contextmanager
+def summary_start(context: StageContext, outgoing: Outgoing) -> Iterator[None]:
+    with context.spool.consent.locked(context.manifest.job_id):
+        _require_summary(context, outgoing, locked=True)
+        yield
+
+
+def _require_summary(context: StageContext, outgoing: Outgoing | None = None, *,
+                     locked: bool = False) -> bool:
     consent = context.require_consent()
     if not consent.summary:
         raise StageSkipped(NO_SUMMARY_REASON)
     default = context.config is None or current_privacy(context.config).remove_names
     remove = consent.summary_filter(default)
-    if remove and not consent.summary_remove_names:
+    if remove and not consent.summary_remove_names and not locked:
         context.spool.consent.tighten_names(context.manifest.job_id, summary=True)
     if remove and outgoing and not outgoing.remove_names:
         raise RuntimeError("The name setting changed. Nothing was sent. Try again.")

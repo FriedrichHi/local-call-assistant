@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,10 @@ def render_note(manifest: Manifest, segments: list[Segment], analysis: str | Non
 
 
 def write_note(inbox: Path, manifest: Manifest, text: str) -> Path:
+    return _create_note(inbox, manifest, lambda path: create_new_text(path, text))
+
+
+def _create_note(inbox: Path, manifest: Manifest, create: Callable[[Path], bool]) -> Path:
     inbox.mkdir(parents=True, exist_ok=True)
     stem = f"{_file_time(manifest.started_at)} call {manifest.job_id[:8]}"
     existing = existing_note(inbox, manifest.job_id)
@@ -60,7 +65,7 @@ def write_note(inbox: Path, manifest: Manifest, text: str) -> Path:
         return existing
     for index in range(MAX_NAME_ATTEMPTS):
         candidate = inbox / (f"{stem}.md" if index == 0 else f"{stem} ({index + 1}).md")
-        if create_new_text(candidate, text):
+        if create(candidate):
             return candidate
     raise FileExistsError(f"no free note name for job {manifest.job_id}")
 
@@ -75,9 +80,21 @@ def note_handler(config: ObsidianConfig):
         analysis, consent = None, context.require_consent()
         if analysis_stage.status is StageStatus.DONE and consent.summary:
             analysis = (root / analysis_stage.outputs["analysis_markdown"]).read_text(encoding="utf-8")
-        text = render_note(manifest, load_segments(root, transcription), analysis,
-                           root / transcription["transcript_json"], context.require_consent())
-        path = write_note(config.inbox, manifest, text)
+        segments = load_segments(root, transcription)
+        transcript = root / transcription["transcript_json"]
+
+        def create(candidate: Path) -> bool:
+            # Render outside the lock. A new answer may change both the header
+            # and whether the summary belongs in this note.
+            while True:
+                answer = context.require_consent()
+                text = render_note(manifest, segments, analysis if answer.summary else None,
+                                   transcript, answer)
+                with context.spool.consent.locked(manifest.job_id):
+                    if context.require_consent().revision == answer.revision:
+                        return create_new_text(candidate, text)
+
+        path = _create_note(config.inbox, manifest, create)
         return {"note_path": str(path)}
     return handle
 

@@ -486,7 +486,8 @@ async function controlRecording(action) {
   recording.problem = "";
   byId("rec-pause").disabled = byId("rec-stop").disabled = true;
   try {
-    await api(`/api/recorder/${action}`, { job_id: recording.status.job_id });
+    const {job_id, pause_id} = recording.status;
+    await api(`/api/recorder/${action}`, { job_id, ...(action === "resume" ? {pause_id} : {}) });
   } catch (error) {
     recording.problem = `That did not work: ${error.message}`;
   }
@@ -675,7 +676,9 @@ async function chooseLiveHelp(choice) {
   const note = byId("live-help-note").value;
   if (choice === "off") clearWeb();
   try {
-    await api("/api/recorder/live-help", { job_id: job, choice, note, ...displayed });
+    await api("/api/recorder/live-help", {
+      job_id: job, choice, note, consent_revision: recording.status.consent_revision, ...displayed,
+    });
     if (job !== cardsView.job) return;
     if (choice === "off") {
       recording.status.cards = [];
@@ -1065,7 +1068,10 @@ function showDetail(job) {
     message.textContent = "";
     try { await work(); await refresh(true); } catch (error) {
       if (error.status === 409 && location.hash === "#" + job.job_id) {
-        shown = ""; // discard the unfinished answer even if the next refresh is offline
+        shown = "";
+        for (const control of byId("detail").querySelectorAll(".approval input, .approval button")) {
+          control.disabled = true;
+        }
         await refresh(true);
         const current = byId("detail-error");
         if (current && location.hash === "#" + job.job_id) current.textContent = error.message;
@@ -1094,7 +1100,7 @@ function confirmCard(job, act) {
   button.addEventListener("click", act(() => api(`/api/jobs/${job.job_id}/consent`,
     { state: question.answer(), remark: question.remark(), destinations: job.destinations, ...(onlyDestinations ? { destinations_only: true }
       : { summary: question.summary(), summary_remove_names: question.remove }) })));
-  return el("div", { class: "card" }, question.node,
+  return el("div", { class: "card approval" }, question.node,
     el("p", { class: "hint", text: "If settings changed, restart first. Check the destinations before confirming. The recording stays here while you decide." }), button);
 }
 
@@ -1144,7 +1150,7 @@ function summaryCard(job, act) {
       allowed, destinations: job.destinations, summary_remove_names: job.remove_names !== false,
     }));
   });
-  return el("section", { class: "card" },
+  return el("section", { class: on ? "card" : "card approval" },
     el("p", { class: "hint", text: on
       ? `${by} may write a summary of this recording. It gets the text. Contact details are filtered, but some can be missed. ${namesLabel(job.summary_remove_names)}`
       : "No summary is written of this recording." }),

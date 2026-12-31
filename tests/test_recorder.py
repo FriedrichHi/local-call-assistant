@@ -159,7 +159,7 @@ def test_a_pause_is_not_in_the_file(desk: Desk) -> None:
     assert desk.recorder.status()["state"] == "paused"
     assert desk.recorder.status()["seconds"] == paused["seconds"]
     with desk.recorder._lock:
-        desk.recorder.resume()
+        desk.recorder.resume(pause_id=paused["pause_id"])
         resumed = running.last_tick
     time.sleep(1.0)
     with desk.recorder._lock:
@@ -533,7 +533,7 @@ def test_windows_devices_and_streams(wasapi) -> None:
     assert capture.overflows() == 0
     library.streams[0].options["stream_callback"](b"", 0, {}, 2)
     assert capture.overflows() == 1 and heard.pop()[3] == b""
-    assert heard == [("microphone", 16000, 2, b"ab"), ("computer", 44100, 2, b"ab")]
+    assert [h[:4] for h in heard] == [("microphone", 16000, 2, b"ab"), ("computer", 44100, 2, b"ab")]
     assert capture.lost() == set()
     library.streams[1].active = False
     assert capture.lost() == {"computer"}
@@ -649,3 +649,28 @@ def test_disk_warning_before_the_existing_stop_limit(desk: Desk, monkeypatch: py
         assert time.monotonic() < deadline
         time.sleep(.02)
     assert desk.recorder.status()["state"] == "recording"
+
+
+def test_changed_list_invalidates_ambiguous_device(wasapi, monkeypatch):
+    first = wasapi.devices()["microphone"][1].id
+    devices = [dict(d) for d in FakeLibrary.DEVICES]
+    devices[1]["maxInputChannels"] = 0  # one headset gone, same name on its successor
+    monkeypatch.setattr(FakeLibrary, "DEVICES", devices)
+    with pytest.raises(CaptureError, match="choose"):
+        wasapi.open({"microphone": first}, print).close()
+
+
+@pytest.mark.parametrize("adc, current, expected", [
+    (9.71, 10, 4.71), (0, 10, None), (1, 0, None), (11, 10, None),
+    (9.99, 10, None), (1, 10, None), (float("nan"), 10, None)])
+def test_callback_maps_adc_to_shared_clock(wasapi, monkeypatch, adc, current, expected):
+    heard = []
+    capture = wasapi.open({}, lambda *args: heard.append(args))
+    callback = FakeLibrary.instances[-1].streams[0].options["stream_callback"]
+    monkeypatch.setattr(time, "perf_counter", lambda: 5)
+    callback(b"\0\0" * 1920, 1920, {"input_buffer_adc_time": adc, "current_time": current}, 0)
+    capture.close()
+    stamp = heard[0][4]
+    assert stamp.first == pytest.approx(expected if expected else 4.96)
+    assert stamp.end == pytest.approx(expected + .04 if expected else 5)
+    assert stamp.measured == bool(expected)
