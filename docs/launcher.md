@@ -82,8 +82,9 @@ opens the log, `.call-assistant\logs\setup.log`.
     removes it too. This affects only your account.
 - **Quit:** the button at the top right ends it at once.
 - **During a recording**, Quit asks whether to stop and save first. Closing
-  the Windows app window asks too, with Cancel selected. **OK** stops and
-  saves the call shown, then closes the window. If the stop isn't confirmed
+  the Windows app window asks too, with Cancel selected. **OK** asks the
+  recorder to stop and save the call shown. The window closes once the stop
+  is confirmed or saving has begun, and saving can go on after that. If the stop isn't confirmed
   within four seconds and the page doesn't show that it is saving, the
   window stays open and says that the recording may still be running. Close
   it again to leave without stopping. If the page itself no longer responds,

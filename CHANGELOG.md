@@ -15,8 +15,9 @@ There are no releases yet.
   where it is, under "What runs and where", and opens it for you. Settings
   refuses a new notes folder inside either window folder.
 - The app remembers your microphone and speakers. If you choose OK when
-  closing the window during a recording, it stops and saves first. If the
-  stop isn't confirmed, the window stays open and says so. The app no longer
+  closing the window during a recording, it asks the recorder to stop
+  and save. Saving can go on after the window has closed. If the stop isn't
+  confirmed, the window stays open and says so. The app no longer
   reopens a page you closed on purpose.
 - If the second computer, notes folder or summary service changes, the
   page asks again before you record or add a file. Your file stays

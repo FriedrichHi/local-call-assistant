@@ -554,6 +554,25 @@ for (const [name, reply, state, done] of [
   });
 }
 
+test("a reload during the wait cannot confirm the stop with another recording", async () => {
+  const {find, run} = page();
+  run(`
+    let late;
+    const setTimeout = (work) => { late = work; };
+    const fetch = async (path) => path === "/api/recorder/stop" ? new Promise(() => {}) : { status: 409, json: async () => ({}) };
+  `);
+  run(fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/controls.js"), "utf8"));
+  find("page-closing").showModal = () => {};
+  find("recording").hidden = false;
+  find("recording").dataset.job = "one";
+  run("window.pageCloseQuestion(); window.pageClosing()");
+  Object.assign(find("recording").dataset, {job: "two", state: "saving"});
+  run("window.pageCloseQuestion()"); // what beforeunload does
+  run("late()");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(run("window.pageClosing.done"), "failed");
+});
+
 test("an open package loads the overview, so a recording can start from a recording's address", async () => {
   const {find, classes, run} = page();
   classes.clear();

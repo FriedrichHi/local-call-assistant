@@ -81,14 +81,15 @@
   };
   window.pageClosing = () => {
     if (!closingJob || stopFailed) return true;
+    const asked = closingJob; // a reload during the wait asks the question again and changes closingJob
     window.pageClosing.done = false;
     byId("page-closing-text").textContent = "Stopping and saving the recording…";
     byId("page-closing-stay").hidden = true;
     closing.showModal();
-    Promise.race([ask("/api/recorder/stop", { job_id: closingJob }), pause(CLOSING_MS)]).then((reply) => {
+    Promise.race([ask("/api/recorder/stop", { job_id: asked }), pause(CLOSING_MS)]).then((reply) => {
       // Saving a long recording can outlast the wait. The stop itself has arrived then.
       const { job, state } = byId("recording").dataset;
-      if (reply?.status === 200 || (!reply && job === closingJob && state === "saving")) {
+      if (reply?.status === 200 || (!reply && job === asked && state === "saving")) {
         window.pageClosing.done = true;
         return;
       }
