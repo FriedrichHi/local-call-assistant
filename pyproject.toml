@@ -9,7 +9,7 @@ description = "Record or import a call, transcribe it on your own computer, and 
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/local_call_assistant/licenses/sherpa-onnx-LICENSE.txt"]
 dependencies = []
 
 [project.urls]
