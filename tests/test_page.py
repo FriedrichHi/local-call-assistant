@@ -23,6 +23,7 @@ from local_call_assistant.cli import build_pipeline, main
 from local_call_assistant.config import ClaudeConfig, Config, TranscriptionConfig, load_config
 from local_call_assistant.consent import ConsentState, confirmed_now
 from local_call_assistant.models import Manifest, StageStatus
+from local_call_assistant.storage.consent_store import expect_revision
 from local_call_assistant.storage.filelock import JobLock
 from local_call_assistant.storage.spool import RecordingSpool
 from local_call_assistant.web import auth
@@ -832,7 +833,8 @@ def test_terminating_the_page_stops_its_work_and_leaves_it_resumable(
         f'host = "somewhere"\nssh_command = "{ssh}"\nremote_command = "/opt/lca"\n')
     # Without a yes for this second computer the recording would be held.
     spool.consent.confirm(recorded.job_id, confirmed_now(ConsentState.ONLY_ME,
-                                                         config=load_config(spool.root)))
+                                                         config=load_config(spool.root)),
+                          check=expect_revision(spool.consent.get(recorded.job_id)))
     running = subprocess.Popen([sys.executable, "-m", "local_call_assistant", "--home",
                                 str(spool.root), "serve", "--no-browser"], stdout=subprocess.DEVNULL)
     try:

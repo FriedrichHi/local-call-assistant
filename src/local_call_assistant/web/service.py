@@ -8,7 +8,8 @@ import secrets
 import shutil
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -82,7 +83,8 @@ class Service:
         self.cards: dict[str, list[_StoredCard]] = {}  # per running recording, newest first
         self._card_busy = threading.Lock()  # one card at a time
         self._card_phase: tuple[str, str, str] | None = None  # job, revision, phase
-        # A package ending and a card being published must be serialized together.
+        # Lock order: cards and desk share one RLock, then the job's consent lock.
+        # Neither may be held while waiting for a provider to finish.
         self._cards_lock = self.live_help._lock if self.live_help else threading.RLock()
         if self.live_help:
             self.live_help.on_drop = self.cards.clear
@@ -92,7 +94,7 @@ class Service:
         self._names: NameFinder | None = None
         self._loading = threading.Lock()
         self._names_problem = ""
-        self.call_claude: Callable[[list[str], str, float], str] = claude_cli.run_live
+        self.call_claude = claude_cli.run_live
         self._claude_problem = ""
 
     def prepare(self) -> None:
@@ -257,12 +259,18 @@ class Service:
                 # even if a package closes before the next request.
                 if (status["remove_names"] != consent.live_help_remove_names
                         or status["web_remove_names"] != consent.web_remove_names):
-                    self.spool.consent.tighten_names(job_id, live=status["remove_names"],
-                                                    web=status["web_remove_names"])
+                    updated = self.spool.consent.tighten_names(
+                        job_id, live=status["remove_names"], web=status["web_remove_names"])
+                    if not updated or updated.live_help_at != consent.live_help_at:
+                        status["live"] = None
+                        status.pop("live_help")
+                        return status
+                    consent = updated
                 if self._names_problem and status["remove_names"]:
                     status["names_problem"] = self._names_problem
                 if self._names_problem and status["web_remove_names"]:
                     status["web_names_problem"] = self._names_problem
+            status["consent_revision"] = consent.revision
             status["help_revision"] = consent.live_help_at
             status["help_seconds"] = max(0, status.get("seconds", 0) - self._help_since.get(job_id, 0))
             status["claude_problem"] = self._claude_problem
@@ -282,8 +290,8 @@ class Service:
                       follow: str = "", expected: str | None = None) -> dict[str, Any]:
         """Only the card id comes from the page. Recover earlier turns here, before restoration."""
         revision = self.live_help_allowed(job_id)
-        if expected is not None and revision != expected:
-            raise RequestError("Live help changed. Check the answer for this call.", 409)
+        if not expected or revision != expected:
+            raise RequestError("Live help changed. Reload the page and check the answer.", 409)
         if len(question) > cards.MAX_QUESTION_CHARS or "\x00" in question:
             raise RequestError("Use up to 500 characters for your question.")
         try:
@@ -387,16 +395,21 @@ class Service:
         """The call to Claude, which checks once more, right before anything leaves, that the
         call still runs and the same yes holds: cleaning takes seconds, and the user may have
         pressed Off or Stop meanwhile. Stop never waits for Claude."""
-        def send(message: str) -> str:
+        @contextmanager
+        def start() -> Iterator[None]:
             with self._cards_lock:
-                if not self._still_allowed(job_id, revision, generation):
+                if passages and not self._desk().still_in_package(passages):
                     raise _Withdrawn()
                 if not remove_names and self._remove_names(job_id, web=web):
                     raise RequestError("The name setting changed. Nothing was sent. Try again.", 409)
-                if passages and not self._desk().still_in_package(passages):
-                    raise _Withdrawn()
-                self._card_phase = (job_id, revision, "claude")
-            return self.call_claude(command, message, timeout)
+                with self.spool.consent.locked(job_id):
+                    if not self._still_allowed(job_id, revision, generation, remove_names, web):
+                        raise _Withdrawn()
+                    self._card_phase = (job_id, revision, "claude")
+                    yield
+
+        def send(message: str) -> str:
+            return self.call_claude(command, message, timeout, guard=start())
         return send
 
     def _card(self, job_id: str, revision: str, make: Callable[[], cards.Card],
@@ -525,25 +538,24 @@ class Service:
             self._preload(consent.live_help_remove_names)
         return job
 
-    def set_live_help(self, job_id: str, choice: str, note: str, *,
+    def set_live_help(self, job_id: str, choice: str, note: str, *, consent_revision: str = "",
                       live_help_remove_names: bool = True, web_remove_names: bool = True) -> dict[str, Any]:
         """One tap during the call: live help for the recording the page shows, with a note."""
         self._require_running(job_id)
+
+        def check(current: Consent | None) -> None:
+            if not current or current.revision != consent_revision:
+                raise RequestError("Consent changed. Reload the page and check the answer.", 409)
+
         with self._cards_lock:  # a card on its way checks against this before it is sent
             choices = self._choices()
             changed = self.spool.consent.set_live_help(
-                job_id, _live_help_choice(choice), note,
+                job_id, _live_help_choice(choice), note, check=check,
                 remove_names=live_help_remove_names is not False or choices["live_help_remove_names"],
                 web_remove_names=web_remove_names is not False or choices["web_remove_names"])
             self._web_confirm = None
             self.cards.pop(job_id, None)
-            # Status rounds to tenths. Round the permission boundary up, including
-            # unsettled audio still waiting to reach the draft.
-            seconds = self._recorder().status().get("seconds")
-            boundary = seconds + 0.1 if seconds is not None else 0.0
-            self._help_since[job_id] = boundary
-            if seconds is not None:
-                self._recorder().reset_help(job_id, changed.live_help_allowed, boundary)
+            self._help_since[job_id] = self._recorder().reset_help(job_id, changed.live_help_allowed)
         if changed.live_help_allowed:
             self._preload(changed.live_help_remove_names)
         return {"choice": str(changed.live_help), "note": changed.live_help_note}
@@ -570,12 +582,16 @@ class Service:
                                "panel first", 409)
         return consent.live_help_at
 
-    def _still_allowed(self, job_id: str, revision: str, generation: int | None) -> bool:
+    def _still_allowed(self, job_id: str, revision: str, generation: int | None,
+                       filtered: bool = True, web: bool = False) -> bool:
         """The same recording runs and the same yes holds: switched off and on again is not it."""
         consent = self.spool.consent.get(job_id)
+        if not consent or not consent.live_help_allowed or consent.live_help_at != revision:
+            return False
+        if not filtered and (consent.web_remove_names if web else consent.live_help_remove_names):
+            return False
         return ((generation is None or self._desk().current(generation))
-                and self.running_job() == job_id and consent is not None
-                and consent.live_help_allowed and consent.live_help_at == revision)
+                and self.running_job() == job_id)
 
     def _recorder(self) -> Recorder:
         if self.recorder is None:
@@ -588,8 +604,8 @@ class Service:
     def pause_recording(self, job_id: str) -> None:
         self._recorder().pause(job_id=job_id)
 
-    def resume_recording(self, job_id: str) -> None:
-        self._recorder().resume(job_id=job_id)
+    def resume_recording(self, job_id: str, pause_id: str) -> None:
+        self._recorder().resume(job_id=job_id, pause_id=pause_id)
 
     def answer_notice(self, job_id: str, token: str, choice: str) -> None:
         self._recorder().answer_notice(job_id, token, choice)

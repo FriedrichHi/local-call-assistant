@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from typing import Any
 
 import pyaudiowpatch as pyaudio
 
-from local_call_assistant.capture import Capture, CaptureError, Device, OnAudio, side_process
+from local_call_assistant.capture import Capture, CaptureError, CaptureTime, Device, OnAudio, side_process
 
 FRAMES_PER_PIECE_SECONDS = 0.04
 MICROPHONE, COMPUTER = "microphone", "computer"
@@ -70,7 +71,7 @@ class _WasapiCapture:
                 device = (devices.get(chosen[side]) if chosen.get(side) else
                           next((d for d in devices.values() if d["index"] == default), None))
                 if device is None:
-                    raise CaptureError(f"{_WORDS[side]} was not found; choose another one")
+                    raise CaptureError(f"{_WORDS[side]} was not found; check the list and choose again")
                 key = next(key for key, entry in devices.items() if entry is device)
                 self.selected[side] = Device(key, _plain_name(device["name"]), device["index"] == default)
                 self._streams[side] = self._start(side, device, on_audio)
@@ -84,9 +85,10 @@ class _WasapiCapture:
         self.formats[side] = rate, channels
 
         def deliver(data: bytes, frames: int, times: Any, status: int) -> tuple[None, int]:
+            stamp = CaptureTime.from_callback(times, time.perf_counter(), frames / rate)
             if status & pyaudio.paInputOverflow:
                 self._overflows += 1
-            on_audio(side, rate, channels, data)
+            on_audio(side, rate, channels, data, stamp)
             return None, pyaudio.paContinue
 
         try:
@@ -148,11 +150,18 @@ def _inputs(library: pyaudio.PyAudio) -> dict[str, dict[str, dict[str, Any]]]:
     except OSError as error:
         raise CaptureError("Windows sound (WASAPI) is not available") from error
     found: dict[str, dict[str, dict[str, Any]]] = {MICROPHONE: {}, COMPUTER: {}}
-    for device in library.get_device_info_generator_by_host_api(host_api_index=wasapi["index"]):
+    inputs = list(library.get_device_info_generator_by_host_api(host_api_index=wasapi["index"]))
+    # PortAudio offers no persistent endpoint identity here. Bind ambiguous
+    # selections to the whole enumeration, including order and stream format.
+    listing = repr([(d["index"], d["name"], d["maxInputChannels"], d["defaultSampleRate"],
+                     d.get("isLoopbackDevice")) for d in inputs])
+    for device in inputs:
         if device["maxInputChannels"] > 0:
             devices = found[COMPUTER if device.get("isLoopbackDevice") else MICROPHONE]
             number = 1 + sum(d["name"] == device["name"] for d in devices.values())
             identity = f"{device['name']}#{number}".encode("utf-8")
+            if sum(d["maxInputChannels"] > 0 and d["name"] == device["name"] for d in inputs) > 1:
+                identity += listing.encode()
             devices[hashlib.sha256(identity).hexdigest()] = device
     return found
 

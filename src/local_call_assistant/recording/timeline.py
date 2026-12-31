@@ -1,6 +1,6 @@
 """Puts two sound sources on one clock: the microphone and what the computer plays.
 
-Neither source says when its audio was captured, only when it arrives, and
+Capture times use the callback clock when the driver has no usable timestamps, and
 
 - pieces arrive late and in bursts when the computer is busy,
 - Windows delivers nothing at all while nothing is playing,
@@ -16,8 +16,7 @@ out or repeating single samples, too few to hear.
 After a wrong guess a side is late. It catches up by leaving out quiet pieces, and
 otherwise through the drift correction. Sound is never dropped to catch up.
 
-What cannot be seen from here is a device's own constant delay: a Bluetooth
-microphone may deliver everything 0.1 to 0.2 seconds late.
+With callback times alone a device's own constant delay remains unknown.
 
 Times are seconds on any steady clock. Samples are 16-bit mono at ``RATE``.
 """
@@ -152,13 +151,13 @@ class Timeline:
 
     def take(self, now: float) -> bytes:
         """The stereo audio that is settled by now."""
-        return self._take(now, everything=False)
+        return self.read(now, everything=False)
 
     def finish(self, now: float) -> bytes:
         """All that is left, up to now. The timeline must not be used afterwards."""
-        return self._take(now, everything=True)
+        return self.read(now, everything=True)
 
-    def _take(self, now: float, everything: bool) -> bytes:
+    def read(self, now: float, everything: bool, limit: int | None = None) -> bytes:
         sides = [self._sides[name] for name in self.SIDES]
         for side in sides:
             side.place(now, everything)
@@ -167,4 +166,6 @@ class Timeline:
             for side in sides:
                 side._add(np.zeros(longest - side.placed, dtype=np.int16))
         count = min(side.ready_count for side in sides)
+        if limit is not None:
+            count = min(count, limit)
         return np.column_stack([side.take(count) for side in sides]).astype("<i2").tobytes()

@@ -42,7 +42,8 @@ else:
     if mode == "bad":
         _send(out, b"A", b"x"*999)
     if mode == "audio":
-        _send(out, b"A", struct.pack("!d", time.perf_counter() - 3) + b"x"*7680)
+        end = time.perf_counter() - 3
+        _send(out, b"A", struct.pack("!dd?", end - .04, end, True) + b"x"*7680)
     if mode in ("audio", "idle"):
         while True:
             _send(out, b"H", COUNT.pack(3))
@@ -83,7 +84,7 @@ def test_listing_format_heartbeat_and_stop(fake, mode):
         assert capture.overflows() == 3 and not capture.lost()
         assert [piece[:4] for piece in heard] == ([("computer", 48000, 2, b"x"*7680)] if mode == "audio" else [])
         if heard:
-            assert heard[0][4] <= time.perf_counter() - 3
+            assert heard[0][4].end <= time.perf_counter() - 3
         cancel.set()
         capture.child.process.wait(2)
     finally:
@@ -116,7 +117,8 @@ class StandIn:
     def __init__(self, chosen, deliver, only):
         self.selected = {only: Device(chosen[only], "Mint", True)}
         self.formats = {only: (44100, 6)}
-        deliver(only, 44100, 6, b"x"*1200)
+        from local_call_assistant.capture import CaptureTime
+        deliver(only, 44100, 6, b"x"*1200, CaptureTime(1, 1 + 100/44100, True))
     def overflows(self):
         return 0
     def lost(self):
@@ -133,7 +135,7 @@ _serve()
             assert json.loads(data)[1:] == [44100, 6]
             child._read(process.stdout, (b"H",))
             _, block = child._read(process.stdout, (b"A",))
-            assert 0 < child.STAMP.unpack_from(block)[0] <= time.perf_counter()
+            assert child.STAMP.unpack_from(block) == (1, 1 + 100/44100, True)
             assert block[child.STAMP.size:] == b"x"*1200
             process.stdin.close()
             assert process.wait(2) == 0

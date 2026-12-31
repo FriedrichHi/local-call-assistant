@@ -16,6 +16,20 @@ There are no releases yet.
 - The app remembers your microphone and speakers. It asks before closing
   during a recording and no longer reopens a page you closed on purpose.
 
+- A late yes from another page or the command line can no longer undo a
+  newer refusal. Continue works only for the pause you saw.
+- Live help starts with fresh sound on both sides. The recording keeps
+  the earlier part of the call. After sleep the two sides start together.
+  If two devices share a name and the list changes, choose again.
+- The program checks permission again as a summary, Ask, Web or a note
+  starts. If you switched the summary off, a new note leaves it out.
+- Use `lca consent JOB --only-me --destinations` for a recording of just
+  yourself to confirm where it can go without changing the other answers.
+  Name the computer with `--send-audio-to` and the folder with `--notes-folder`
+  when configured.
+- Deleting a recording as it stops now keeps the final checksum and
+  repeating the deletion succeeds.
+
 - **Older recordings**. Before sending audio to a second computer or writing
   a transcript to a notes folder, the program asks once about unfinished
   work. The recording's page checks that the destinations, summary service

@@ -14,7 +14,9 @@ way for its summary alone.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -72,6 +74,8 @@ class Consent:
     web_remove_names: bool = True
     call_follows_default: bool = True
 
+    revision: str = field(default="", compare=False)
+
     def call_filter(self, default: bool) -> bool:
         return self.call_remove_names or (self.call_follows_default and default)
 
@@ -96,7 +100,8 @@ class Consent:
         return self.confirmed and self.live_help in LIVE_HELP_ON
 
     def to_dict(self) -> dict[str, Any]:
-        return {"destinations_checked": True, "state": str(self.state), "at": self.at, "remark": self.remark,
+        return {"revision": self.revision, "destinations_checked": True,
+                "state": str(self.state), "at": self.at, "remark": self.remark,
                 "audio_sha256": list(self.audio_sha256), "summary": self.summary,
                 "live_help": str(self.live_help), "live_help_note": self.live_help_note,
                 "live_help_at": self.live_help_at, "audio_destination": self.audio_destination,
@@ -112,7 +117,10 @@ class Consent:
     def from_dict(cls, data: dict[str, Any]) -> Consent:
         # Earlier small-window recordings saved configured destinations without asking.
         checked = data.get("destinations_checked") is True
-        return cls(state=ConsentState(data["state"]), at=str(data["at"]),
+        revision = data.get("revision")
+        if not isinstance(revision, str) or not revision:
+            revision = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        return cls(revision=revision, state=ConsentState(data["state"]), at=str(data["at"]),
                    remark=str(data.get("remark", "")),
                    audio_sha256=tuple(str(s) for s in data.get("audio_sha256", [])),
                    summary=data.get("summary") is True,

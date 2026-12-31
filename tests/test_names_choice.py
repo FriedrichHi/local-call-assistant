@@ -106,7 +106,7 @@ def test_summary_contacts_no_finder_true_prompt_and_past_mode(tmp_path, monkeypa
     sent = []
     monkeypatch.setattr(names, "LocalNameFinder", lambda: pytest.fail("loaded name model"))
 
-    def send(config, job_id, text, *, remove_names):
+    def send(config, job_id, text, *, remove_names, guard):
         sent.append((text, remove_names))
         return "Done"
 
@@ -195,7 +195,7 @@ def test_looser_default_after_yes_does_not_change_retry(tmp_path, monkeypatch):
     monkeypatch.setattr(names, "LocalNameFinder", knows("Mira Vellum"))
     sent = []
 
-    def interrupted(config, job_id, text, *, remove_names):
+    def interrupted(config, job_id, text, *, remove_names, guard):
         sent.append((text, remove_names))
         if len(sent) == 1:
             raise OSError("interrupted")
@@ -261,7 +261,7 @@ def test_recorded_choice_through_provider_and_retry(tmp_path, monkeypatch, initi
     _default(tmp_path, later)
     sent = []
 
-    def interrupted(config, job_id, text, *, remove_names):
+    def interrupted(config, job_id, text, *, remove_names, guard):
         sent.append((text, remove_names))
         if len(sent) == 1:
             raise OSError("interrupted")
