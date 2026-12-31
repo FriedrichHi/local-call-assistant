@@ -601,6 +601,7 @@ function showRecording(status) {
   recording.disconnected = false;
   const running = RUNNING.includes(status.state);
   byId("recording").dataset.job = status.job_id || "";
+  byId("recording").dataset.state = status.state;
   if (status.job_id !== before.job_id || status.state === "saving") {
     for (const side of sides) if (pickers[side]) closePicker(side, false);
   }
@@ -1228,8 +1229,14 @@ let shownList = false;
 const answering = () => Boolean(byId("detail").querySelector("input[type=radio]:checked, .summary-choice:checked"))
   || Boolean(byId("confirm-remark")?.value);
 
+/** An open or unknown package hides the recordings, but a new one can still be started. */
+const recordingsHidden = () => ["package-on", "package-unknown"].some((name) => document.body.classList.contains(name));
+
 async function refresh(force = false) {
-  const jobId = location.hash.slice(1);
+  const hidden = recordingsHidden();
+  // The overview then, whatever the address says: it brings the destinations a start needs.
+  const wanted = () => (recordingsHidden() ? "" : location.hash.slice(1));
+  const jobId = wanted();
   let data;
   try {
     data = await api(jobId ? `/api/jobs/${jobId}` : "/api/jobs");
@@ -1238,7 +1245,7 @@ async function refresh(force = false) {
     if (jobId) location.hash = "";
     return;
   }
-  if (location.hash.slice(1) !== jobId) return; // moved on while waiting
+  if (wanted() !== jobId || recordingsHidden() !== hidden) return; // moved on while waiting
   // Redrawn only when something changed: a redraw would stop the player and
   // clear an answer that is being given.
   const now = jobId + JSON.stringify(data);
@@ -1258,7 +1265,6 @@ async function refresh(force = false) {
   byId("overview").hidden = Boolean(jobId);
   byId("detail").hidden = !jobId;
   if (jobId) {
-    if (document.body.matches(".package-on, .package-unknown")) { concealOtherClients(); return; }
     showDetail(data);
   } else {
     const changed = overviewDestinations !== data.destinations;
@@ -1318,6 +1324,15 @@ function unknownPackage() {
 
 async function loadPackage() {
   const asked = ++pack.asked;
+  const hidden = recordingsHidden();
+  try {
+    await readPackage(asked);
+  } finally {
+    if (hidden !== recordingsHidden()) refresh(); // the other view, without waiting for the next look
+  }
+}
+
+async function readPackage(asked) {
   let state;
   try {
     state = await api("/api/live-help");

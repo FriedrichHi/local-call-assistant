@@ -285,6 +285,9 @@ class _CloseGuard:
             if reply is False:
                 self._closing_script("window.pageClosing.done")
                 return
+            if reply == "failed":  # The page says so. Another close asks again.
+                self.pending = self.accepted = False
+                return
         elif isinstance(reply, str) and reply:
             # A modal message box pumps timer events too.
             self.asking = True

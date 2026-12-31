@@ -377,12 +377,12 @@ test("both Web presses carry the revision from the proposal and label the except
 });
 
 for (const offline of [false, true]) test("refused controls disabled before refresh, offline=" + offline, async () => {
-  const {run, find} = page();
+  const {run, find, classes} = page();
+  classes.clear(); // no package is open
   const control = {disabled:false};
   find("detail").querySelectorAll = () => [control];
   await run(`
     const location = {hash:"#j"};
-    document.body.matches = () => false;
     document.body.classList.toggle = () => {};
     byId("detail").querySelector = () => true;
     const job = {job_id:"j", confirmed:true, summaries_by:"Claude", destinations:"old",
@@ -491,8 +491,9 @@ test("accepted close waits for one Stop for the job in the question", async () =
         stopped.push(JSON.parse(options.body).job_id);
         await new Promise(resolve => reply = resolve);
       }
-      return { status: 409, json: async () => ({}) };
+      return { status: path === "/api/recorder/stop" ? 200 : 409, json: async () => ({}) };
     };
+    const setTimeout = () => {};
   `);
   run(fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/controls.js"), "utf8"));
   find("page-closing").showModal = () => { find("page-closing").open = true; };
@@ -511,6 +512,78 @@ test("accepted close waits for one Stop for the job in the question", async () =
   run("reply()");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(run("window.pageClosing.done"), true);
+});
+
+for (const [name, reply, state, done] of [
+  ["a refused Stop", "refused", "recording", "failed"],
+  ["an unreachable program", "unreachable", "saving", "failed"],
+  ["no reply while recording", "none", "recording", "failed"],
+  ["no reply while saving", "none", "saving", true],
+]) {
+  test(`${name} ${done === true ? "closes" : "keeps the window open and says so"}`, async () => {
+    const {find, run} = page();
+    run(`
+      let late, stops = 0;
+      const setTimeout = (work) => { late = work; };
+      const fetch = async (path) => {
+        if (path !== "/api/recorder/stop") return { status: 409, json: async () => ({}) };
+        stops++;
+        if ("${reply}" === "none") await new Promise(() => {});
+        if ("${reply}" === "unreachable") throw Error();
+        return { status: 409, json: async () => ({}) };
+      };
+    `);
+    run(fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/controls.js"), "utf8"));
+    find("page-closing").showModal = () => {};
+    find("recording").hidden = false;
+    Object.assign(find("recording").dataset, {job: "one", state});
+    run("window.pageCloseQuestion()");
+    assert.equal(run("window.pageClosing()"), false);
+    if (reply === "none") run("late()");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(run("window.pageClosing.done"), done);
+    if (done === true) return;
+    assert.match(find("page-closing-text").textContent, /may still be running/);
+    assert.equal(find("page-closing-stay").hidden, false);
+    assert.match(run("window.pageCloseQuestion()"), /anyway/);
+    assert.equal(run("window.pageClosing()"), true); // the second close is never refused
+    find("page-closing").handlers.close(); // kept open instead: the next close stops again
+    assert.match(run("window.pageCloseQuestion()"), /stopped and saved/);
+    assert.equal(run("window.pageClosing()"), false);
+    assert.equal(run("stops"), 2);
+  });
+}
+
+test("an open package loads the overview, so a recording can start from a recording's address", async () => {
+  const {find, classes, run} = page();
+  classes.clear();
+  run(`
+    const location = {hash:"#one"};
+    document.body.classList.toggle = (name, on) => document.body.classList[on ? "add" : "remove"](name);
+    showList = () => {}; askForRecording = () => {};
+    let details = 0, start, stage = "searching";
+    showDetail = () => details++;
+    showPackage = () => {};
+    recording.status = {state:"idle"};
+    recording.question = {answer:()=>"only-me", summary:()=>false, remark:()=>"", liveHelp:()=>"off", liveHelpNote:()=>""};
+    api = async (path, body) => {
+      if (body) { start = body; return {}; }
+      if (path === "/api/live-help") return {stage, generation: 1};
+      return path === "/api/jobs" ? {destinations:"shown", audio_destination:"local"} : {job_id:"one", audio_destination:"local"};
+    };
+    const event = { preventDefault(){} };
+  `);
+  await run("refresh()");
+  assert.equal(run("details"), 1);
+  await run("loadPackage()");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(classes.has("package-on"));
+  await run("startRecording(event)");
+  assert.equal(run("start.destinations"), "shown");
+  assert.equal(run("location.hash"), "#one");
+  classes.clear(); // the package ended: the recording comes back
+  await run("refresh()");
+  assert.equal(run("details"), 2);
 });
 
 test("a new overview clears both answers and a refused upload keeps the file", async () => {

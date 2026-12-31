@@ -23,6 +23,7 @@ Before you start a recording or add a file, the page checks the second
 computer, notes folder and summary service against what you saw. If any
 changed, it clears the answers and shows the current settings. Check them
 and answer again. Your chosen file stays selected, including on a phone.
+Saving settings on the same page can reload it. Then choose the file again.
 
 The date shown is the file's own, which is normally when the recording ended.
 

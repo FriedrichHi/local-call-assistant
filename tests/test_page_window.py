@@ -508,6 +508,27 @@ def test_user_close_waits_once_and_can_be_cancelled(monkeypatch, timeout):
     assert events.count("closed") == 1
 
 
+def test_a_stop_that_failed_keeps_the_window_until_the_next_close(monkeypatch):
+    monkeypatch.setattr(page.time, "monotonic", lambda: 0.0)
+    replies = {"window.pageCloseQuestion()": "Close?", "window.pageClosing()": False,
+               "window.pageClosing.done": "failed"}
+    view = SimpleNamespace(ExecuteScriptAsync=lambda script: SimpleNamespace(
+        IsCompleted=True, Result=json.dumps(replies[script])))
+    closed = []
+    guard = page._CloseGuard(view, lambda: closed.append(True), lambda text: True, "user")
+    for _ in range(2):
+        event = SimpleNamespace(CloseReason="user", Cancel=False)
+        guard.request(None, event)
+        for _ in range(5):
+            guard.poll()
+        assert event.Cancel and not closed
+    replies["window.pageClosing()"] = True  # the page showed the failure, and the user closes again
+    guard.request(None, SimpleNamespace(CloseReason="user", Cancel=False))
+    guard.poll()
+    guard.poll()
+    assert closed == [True]
+
+
 @pytest.mark.parametrize("reason", ["parent", "shutdown", "timeout", "empty", "failed"])
 def test_no_question_for_forced_close_or_no_answer(monkeypatch, reason):
     now = [0.0]

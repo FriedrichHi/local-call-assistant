@@ -7,6 +7,7 @@
   const WAIT_MS = 500;
   const RESTART_TRIES = 60;
   const SAVE_TRIES = 600;
+  const CLOSING_MS = 4000; // the window itself waits five seconds for this page
   let ended = false;
 
   /** One request; never throws. status 0 means the program cannot be reached. */
@@ -65,20 +66,38 @@
 
   // The native window asks before closing the form. Browsers and reloads use beforeunload.
   let closingJob;
+  let stopFailed = false; // it is on screen that the recording may still be running
+  const closing = byId("page-closing");
+  closing.addEventListener("cancel", (event) => { if (!stopFailed) event.preventDefault(); });
+  closing.addEventListener("close", () => { stopFailed = false; });
+  byId("page-closing-stay").addEventListener("click", () => closing.close());
   window.pageCloseQuestion = () => {
     closingJob = byId("recording").hidden ? "" : byId("recording").dataset.job;
     if (ended) return "";
+    if (stopFailed) return "The recording may still be running. Close the window anyway?";
     if (!byId("recording").hidden) return "The recording will be stopped and saved. Close the window?";
     const { changing, pending } = byId("package").dataset;
     return changing || pending ? "The call package is being changed. Close the window?" : "";
   };
   window.pageClosing = () => {
-    if (!closingJob) return true;
+    if (!closingJob || stopFailed) return true;
     window.pageClosing.done = false;
-    ask("/api/recorder/stop", { job_id: closingJob }).then(() => { window.pageClosing.done = true; });
-    const message = byId("page-closing");
-    message.addEventListener("cancel", event => event.preventDefault());
-    message.showModal();
+    byId("page-closing-text").textContent = "Stopping and saving the recording…";
+    byId("page-closing-stay").hidden = true;
+    closing.showModal();
+    Promise.race([ask("/api/recorder/stop", { job_id: closingJob }), pause(CLOSING_MS)]).then((reply) => {
+      // Saving a long recording can outlast the wait. The stop itself has arrived then.
+      const { job, state } = byId("recording").dataset;
+      if (reply?.status === 200 || (!reply && job === closingJob && state === "saving")) {
+        window.pageClosing.done = true;
+        return;
+      }
+      stopFailed = true;
+      byId("page-closing-text").textContent = "No confirmation that the recording stopped. It may still be running, "
+        + "so this window stayed open. Keep it open and press Stop, or close it again to leave without stopping.";
+      byId("page-closing-stay").hidden = false;
+      window.pageClosing.done = "failed";
+    });
     return false;
   };
   window.addEventListener("beforeunload", (event) => {
