@@ -655,10 +655,6 @@ test("text seeks except on selection or drag, with one time button and a quiet p
     el = (tag, options, ...children) => ({tag, ...options, children});
     let selected = false;
     window.getSelection = () => ({isCollapsed: !selected});
-    let work = null;
-    const setTimeout = (next) => { work = next; return 1; };
-    clearTimeout = () => { work = null; };
-    const settle = () => { const next = work; work = null; next?.(); };
     const line = transcriptLine({start:3, end:5, text:"Some words"});
   `);
   const [button, span] = run("line.children");
@@ -667,40 +663,43 @@ test("text seeks except on selection or drag, with one time button and a quiet p
   assert.equal(span.tabindex, undefined);
   const player = find("player");
   player.play = async () => {};
-  const at = (x) => ({clientX:x, clientY:10});
+  const at = (x, detail = 1) => ({clientX:x, clientY:10, detail});
   span.on.mousedown(at(10)); // dragged over the words
   span.on.click(at(30));
   run("selected = true"); // a click that only drops an old selection
   span.on.mousedown(at(10));
   run("selected = false");
   span.on.click(at(10));
-  span.on.mousedown(at(10)); // a double click selects a word
-  span.on.click(at(10));
-  span.on.mousedown(at(11));
-  run("selected = true");
-  span.on.click(at(11));
-  run("settle(); selected = false");
   assert.equal(player.currentTime, undefined);
+  for (const paused of [true, false]) { // a double click selects a word, and the player is as before
+    Object.assign(player, {currentTime:7, paused});
+    player.play = async () => { player.paused = false; };
+    player.pause = () => { player.paused = true; };
+    span.on.mousedown(at(10));
+    span.on.click(at(10));
+    assert.equal(player.currentTime, 3);
+    run("selected = true");
+    span.on.mousedown(at(11, 2));
+    span.on.click(at(11, 2));
+    run("selected = false");
+    assert.deepEqual([player.currentTime, player.paused], [7, paused]);
+  }
+  span.on.click(at(10)); // played, and later a double click on selected words: nothing to take back
+  player.currentTime = 20;
+  run("selected = true");
+  span.on.click(at(10));
+  span.on.click(at(10, 2));
+  run("selected = false");
+  assert.equal(player.currentTime, 20);
   span.on.mousedown(at(10)); // the hand moved a little
   span.on.click(at(12));
-  run("settle()");
   assert.equal(player.currentTime, 3);
   player.currentTime = 0;
   span.on.click(at(10)); // a device that sends only a click
-  run("settle()");
   assert.equal(player.currentTime, 3);
   player.currentTime = 0;
   button.on.click();
   assert.equal(player.currentTime, 3);
-  span.on.click(at(10)); // the time of another line right after: only that one plays
-  run('transcriptLine({start:42, end:44, text:"Later"}).children[0].on.click(); settle()');
-  assert.equal(player.currentTime, 42);
-  span.on.click(at(10)); // another recording was opened meanwhile
-  run('const find = document.getElementById; const other = {play() { throw Error("must stay quiet"); }};');
-  run('document.getElementById = (id) => id === "player" ? other : find(id); settle()');
-  assert.equal(run("other.currentTime"), undefined);
-  run('document.getElementById = find');
-  player.currentTime = 3;
   let marked;
   find("transcript").children = [{classList:{toggle: (_, on) => marked = on}}];
   const events = run("playerCard({confirmed:true,segments:[{start:3,end:5}]}).on");
