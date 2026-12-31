@@ -31,6 +31,15 @@ if record:
         "argv": argv, "stdin_sha256": hashlib.sha256(data).hexdigest(), "stdin_bytes": len(data),
     }), encoding="utf-8")
 
+SSH_ERRORS = {
+    "lost": "Timeout, server machine not responding.",
+    "login": "Permission denied (publickey).",
+    "blocked": "ssh: connect to host machine port 22: Permission denied",
+    "unreachable": "ssh: connect to host machine port 22: Connection timed out",
+}
+if mode in SSH_ERRORS:
+    print(SECRET_OUTPUT, SSH_ERRORS[mode], file=sys.stderr)
+    sys.exit(255)
 if mode == "garbage":
     print(f"not json {SECRET_OUTPUT}")
     sys.exit(0)
@@ -62,11 +71,15 @@ class FakeBackend:
         content = audio.read()  # proves the file was rewound
         text = " tampered" if mode == "tamper" else f" heard {len(content)} bytes"
         return Transcript(language=self.config.language, duration=1.0,
-                          segments=[Segment(0.0, 1.0, text)], model=self.config.model,
+                          segments=[Segment(0.0, 1.0, text, "Them" if self.config.mark_speakers else None)], model=self.config.model,
                           device=self.config.device, compute_type=self.config.compute_type)
 
 
 remote = shlex.split(argv[argv.index("--") + 2])
+if remote[:2] == ["env", "LCA_MARK_SPEAKERS=1"]:
+    remote = remote[2:]
+    if mode != "old":
+        os.environ["LCA_MARK_SPEAKERS"] = "1"
 parser = argparse.ArgumentParser()
 parser.add_argument("subcommand")
 homeserver_server.add_arguments(parser)

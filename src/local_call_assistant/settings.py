@@ -20,7 +20,7 @@ from typing import Any
 from local_call_assistant import call_programs
 from local_call_assistant.config import (
     CALL_END_MODES, LANGUAGE_PATTERN, LIVE_HELP_RULE_FILE, WHISPER_MODEL_PATTERN, ClaudeConfig, Config,
-    LiveConfig, LiveHelpConfig, TranscriptionConfig, _from_dict, config_path,
+    LiveConfig, LiveHelpConfig, TranscriptionConfig, _from_dict, checked_terms, config_path,
 )
 from local_call_assistant.storage.atomic import atomic_write_text, create_new_text
 
@@ -91,7 +91,8 @@ ONLY_IN_FILE = (
 
 
 # What the program does when the file says nothing, for the "Default" marks of the page.
-DEFAULTS = {"call_start": Config.call_start, "call_end": Config.call_end,
+DEFAULTS = {"terms": "", "mark_speakers": TranscriptionConfig().mark_speakers,
+            "call_start": Config.call_start, "call_end": Config.call_end,
             "transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
             "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
             "live": LiveConfig().enabled, "summaries": ClaudeConfig().enabled,
@@ -123,6 +124,8 @@ def describe(config: Config) -> dict[str, Any]:
         "session_watch": os.name == "nt",
         "values": {
             "call_start": config.call_start, "call_end": config.call_end,
+            "terms": "\n".join(transcription.terms),
+            "mark_speakers": transcription.mark_speakers,
             "transcription": transcription.enabled, "model": str(transcription.model),
             "language": transcription.language or "", "device": str(transcription.device),
             "live": config.live.enabled, "summaries": config.claude.enabled,
@@ -240,7 +243,7 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     for name, value in body.items():
         if name not in now:
             raise SettingsError("the page cannot change this setting")
-        if name in ("remove_names", "web_remove_names") and type(value) is not bool:
+        if name in ("remove_names", "web_remove_names", "mark_speakers") and type(value) is not bool:
             raise SettingsError("say yes or no")
         if value != now[name]:
             change = _change(name, value, current.runtime_root)
@@ -255,6 +258,8 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
 def _change(name: str, value: Any, root: Path) -> Change:
     if name in ("remove_names", "web_remove_names"):
         return Change("privacy", name, value)
+    if name == "mark_speakers":
+        return Change("transcription", name, value)
     if name in SWITCHES:
         if not isinstance(value, bool):
             raise SettingsError("say yes or no")
@@ -262,6 +267,12 @@ def _change(name: str, value: Any, root: Path) -> Change:
     if not isinstance(value, str):
         raise SettingsError(f"'{name}' must be text")
     value = value.strip()
+    if name == "terms":
+        try:
+            entries = checked_terms([line.strip() for line in value.splitlines() if line.strip()])
+        except ValueError as error:
+            raise SettingsError(str(error)) from None
+        return Change("transcription", name, list(entries) or None)
     if name == "call_start":
         if value not in call_programs.START:
             raise SettingsError("Choose what happens when a call starts.")

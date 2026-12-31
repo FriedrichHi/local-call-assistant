@@ -72,6 +72,7 @@ def test_transcript_comes_back_from_the_server(
     assert seen["stdin_sha256"] == recorded.sha256
     argv = seen["argv"]
     for option in ("BatchMode=yes", "ForwardAgent=no", "ClearAllForwardings=yes",
+                   "ServerAliveInterval=15", "ServerAliveCountMax=3",
                    "PermitLocalCommand=no", "RemoteCommand=none"):
         assert argv[argv.index(option) - 1] == "-o"
     assert argv[argv.index("--") + 1] == "homeserver"
@@ -119,6 +120,11 @@ def test_server_deadline_is_below_the_client_timeout() -> None:
     ("garbage", "not a valid transcript"),
     ("wrong-sha", "not a valid transcript"),
     ("exit:255", "could not connect"),
+    ("lost", "connection to the second computer was lost"),
+    ("login", "sign in"),
+    ("unreachable", "could not connect"),
+    ("blocked", "could not connect"),
+    ("exit:6", "program on the second computer failed"),
     ("exit:4", "busy"),
     ("exit:7", "exit 7"),
 ])
@@ -583,3 +589,61 @@ def test_valid_homeserver_config(tmp_path: Path) -> None:
     (tmp_path / "config.toml").write_text(_toml(), encoding="utf-8")
     config = load_config(tmp_path).homeserver
     assert config.enabled and config.host == "hs" and config.ssh_command == "ssh"
+
+
+def test_retry_during_abandoned_work_keeps_audio_and_waits_for_server_lock(
+        spool: RecordingSpool, recorded: Manifest, fake_ssh: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from local_call_assistant.storage.filelock import JobLock
+    pipeline = _pipeline(spool)
+    job = recorded.job_id
+    monkeypatch.setenv("FAKE_SSH_MODE", "lost")
+    pipeline.process(job)
+    monkeypatch.setenv("FAKE_SSH_MODE", "serve")
+    cache = homeserver_server.cache_dir()
+    cache.mkdir(exist_ok=True, parents=True)
+    old = JobLock(cache / homeserver_server.LOCK_NAME)
+    assert old.acquire()
+    try:
+        pipeline.retry(job, "transcription")
+        stage = pipeline.process(job).stage("transcription")
+        assert "busy" in stage.attempts[-1].error and not stage.outputs
+        assert sha256_of(spool.path_of(recorded)) == recorded.sha256
+    finally:
+        old.release()
+    pipeline.retry(job, "transcription")
+    assert pipeline.process(job).stage("transcription").status is StageStatus.DONE
+
+
+@pytest.mark.parametrize("mode,side", [("serve", "Them"), ("old", None)])
+def test_sides_use_one_checked_upload_even_to_old_server(
+        spool, fake_ssh, monkeypatch, mode, side):
+    monkeypatch.setenv("FAKE_SSH_MODE", mode)
+    job = spool.start(sample_rate=16000, channels=2, consent=AGREED)
+    spool.append(job.job_id, b"\x00\x00\x01\x00" * 16000)
+    job = spool.finalize(job.job_id)
+    config = TranscriptionConfig(enabled=True, mark_speakers=True)
+    result = transcribe_remote(_config(), config, spool.path_of(job), job.sha256, _resolve,
+                               homeserver.StageContext(spool, job, spool.path_of(job)))
+    assert result.segments[0].side == side
+    assert json.loads(fake_ssh.read_text())["stdin_sha256"] == job.sha256
+
+
+def test_remote_speaker_request_needs_known_channels(spool, recorded, fake_ssh):
+    context = homeserver.StageContext(spool, recorded, spool.path_of(recorded))
+    config = TranscriptionConfig(enabled=True, mark_speakers=True)
+    for source, channels in [("session", 1), ("ingest", 2)]:
+        recorded.source_kind, recorded.channels = source, channels
+        result = transcribe_remote(_config(), config, context.audio_path, recorded.sha256,
+                                   _resolve, context)
+        assert result.segments[0].side is None
+        assert "LCA_MARK_SPEAKERS" not in fake_ssh.read_text()
+
+
+def test_local_terms_never_reach_ssh(spool, recorded, fake_ssh):
+    config = TranscriptionConfig(enabled=True, terms=("Vulori",))
+    context = homeserver.StageContext(spool, recorded, spool.path_of(recorded))
+    outputs = homeserver_handler(config, _config(), _resolve)(context)
+    request = json.loads(fake_ssh.read_text())
+    assert "Vulori" not in str(request) and request["stdin_sha256"] == recorded.sha256
+    assert "used_terms" not in (spool.root / outputs["transcript_json"]).read_text()

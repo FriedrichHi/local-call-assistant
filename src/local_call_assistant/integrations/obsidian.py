@@ -43,7 +43,7 @@ def render_note(manifest: Manifest, segments: list[Segment], analysis: str | Non
         *([f"consent_remark: {json.dumps(consent.remark, ensure_ascii=False)}"]
           if consent.remark else []), "---",
     ])
-    lines = [f"- [{_clock(s.start)}] {s.text.strip()}" for s in segments]
+    lines = [f"- [{_clock(s.start)}] {s.display}" for s in segments]
     return "\n".join([
         frontmatter, "", f"# Call {_title_time(manifest.started_at)} (draft)", "",
         "## Analysis", "", _nest_headings(analysis) if analysis else NO_ANALYSIS, "",

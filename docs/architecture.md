@@ -98,6 +98,8 @@ enabled = true
 model = "small"        # tiny, base, small, medium, large-v3 ...
 device = "auto"        # auto = try CUDA, fall back to CPU
 language = "de"        # omit to auto-detect
+mark_speakers = false  # only for calls recorded here
+terms = []             # spelling hints for local transcripts, one string per entry
 
 [obsidian]
 inbox = "C:/path/to/vault/Inbox"

@@ -66,6 +66,12 @@ const CONSENT = {
   deleted: "Being deleted",
 };
 
+function serverFailure(stage) {
+  const prefix = "HomeserverError: ";
+  return stage.status === "failed" && stage.error?.startsWith(prefix)
+    ? stage.error.slice(prefix.length) : "";
+}
+
 /** One line about a job: [text, style]. */
 function state(job) {
   const { transcription, analysis, note } = job.stages;
@@ -78,6 +84,7 @@ function state(job) {
   if (job.activity === "waiting") return ["Waiting its turn", "wait"];
   if (job.problem) return ["Something failed. Open for details.", "bad"];
   const failed = [transcription, analysis, note].find((stage) => stage.status === "failed");
+  if (serverFailure(transcription)) return [serverFailure(transcription), "bad"];
   if (failed) return ["Something failed. Open for details.", "bad"];
   if (transcription.status === "done") return ["Transcript ready", "done"];
   if (transcription.status === "skipped") return ["Stored. Transcription is switched off.", "wait"];
@@ -1123,8 +1130,56 @@ function confirmCard(job, act) {
 
 function playerCard(job) {
   if (job.status === "recording" || !job.confirmed) return null;
+  const marked = new Set();
+  function mark({target}) {
+    const list = byId("transcript");
+    if (!list || target !== byId("player")) return;
+    job.segments.forEach(({start, end}, index) => {
+      const now = !target.paused && start <= target.currentTime && target.currentTime < end;
+      if (now === marked.has(index)) return;
+      list.children[index].classList.toggle("playing", now);
+      if (now) marked.add(index);
+      else marked.delete(index);
+    });
+  }
   return el("audio", { id: "player", controls: true, preload: "metadata",
+    on: { play: mark, pause: mark, timeupdate: mark, ended: mark },
     src: `/api/jobs/${job.job_id}/audio` });
+}
+
+const DRAG_PIXELS = 5; // a hand moves a little during an ordinary click
+
+function transcriptLine(segment) {
+  const seek = () => playFrom(segment.start);
+  const selected = () => window.getSelection()?.isCollapsed === false;
+  let down = null;
+  let undo = null;
+  return el("li", {},
+    el("button", { type: "button", text: clock(segment.start), title: "Play from here",
+      on: { click: seek } }),
+    el("span", { text: segment.text, on: {
+      // A tap sends this too, right before its click. The browser drops an old selection in between.
+      mousedown(event) { down = { x: event.clientX, y: event.clientY, selected: selected() }; },
+      click(event) {
+        const dragged = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_PIXELS;
+        const kept = down?.selected || selected();
+        down = null;
+        if (event.detail > 1) { // a double click selects a word: take back what its first click did
+          undo?.();
+          undo = null;
+          return;
+        }
+        undo = null; // only for the click right before a second one
+        if (dragged || kept) return;
+        const player = byId("player");
+        const { currentTime, paused } = player;
+        undo = () => {
+          player.currentTime = currentTime;
+          if (paused) player.pause();
+        };
+        seek();
+      },
+    } }));
 }
 
 function results(job, act) {
@@ -1136,7 +1191,7 @@ function results(job, act) {
     const stage = job.stages[name];
     if (stage.status !== "failed") continue;
     parts.push(el("div", { class: "card" },
-      el("p", { class: "error", text: `${label} failed: ${stage.error || "unknown reason"}` }),
+      !serverFailure(stage) && el("p", { class: "error", text: `${label} failed: ${stage.error || "unknown reason"}` }),
       el("button", { type: "button", text: "Try again",
         on: { click: act(() => api(`/api/jobs/${job.job_id}/retry`, { stage: name })) } })));
   }
@@ -1147,10 +1202,7 @@ function results(job, act) {
   if (job.confirmed && !silent && (job.summaries_by || job.analysis)) parts.push(summaryCard(job, act));
   if (job.segments.length) {
     parts.push(el("section", {}, el("h2", { text: "Transcript" }),
-      el("ol", { class: "transcript" }, ...job.segments.map((segment) => el("li", {},
-        el("button", { type: "button", text: clock(segment.start), title: "Play from here",
-          on: { click: () => playFrom(segment.start) } }),
-        el("span", { text: segment.text }))))));
+      el("ol", { id: "transcript", class: "transcript" }, ...job.segments.map(transcriptLine))));
   } else if (job.stages.transcription.status === "done") {
     parts.push(el("p", { class: "hint", text: "No speech was found in this recording." }));
   }
@@ -1310,6 +1362,7 @@ function concealOtherClients() {
   byId("overview").hidden = false;
   if (byId("settings").open) byId("settings").close();
   byId("set-inbox").value = "";
+  byId("set-terms").value = "";
   byId("settings-file").textContent = "";
   shown = "";
 }

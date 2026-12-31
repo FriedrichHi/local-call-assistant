@@ -66,3 +66,10 @@ timeout_seconds = 3600
 The server transcribes on its CPU with `cpu_compute_type` (default `int8`).
 To go back to local transcription, set `enabled = false` and run
 `lca retry <job> --stage transcription` for any failed recordings.
+
+### If the connection drops
+
+SSH checks a quiet connection every 15 seconds. After three missed replies
+it gives up in about a minute. Open the recording and choose **Try again**.
+The original stays on this computer. If the second computer is still working
+on the first try, it says it is busy. Try again after that job ends.

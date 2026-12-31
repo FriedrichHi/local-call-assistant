@@ -20,7 +20,7 @@ import math
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
@@ -38,6 +38,15 @@ class Segment:
     start: float
     end: float
     text: str
+    side: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.side not in (None, "You", "Them"):
+            raise ValueError("unknown side in transcript")
+
+    @property
+    def display(self) -> str:
+        return (f"{self.side}: " if self.side else "") + self.text.strip()
 
 
 @dataclass(frozen=True)
@@ -48,14 +57,45 @@ class Transcript:
     model: str
     device: str
     compute_type: str
+    used_terms: bool = False
 
     @property
     def text(self) -> str:
-        return "\n".join(segment.text.strip() for segment in self.segments)
+        return "\n".join(segment.display for segment in self.segments)
 
 
 class TranscriptionBackend(Protocol):
     def transcribe(self, audio_path: Path) -> Transcript: ...
+
+
+def for_recording(config: TranscriptionConfig, context: StageContext | None) -> TranscriptionConfig:
+    job = context.manifest if context else None
+    if job and job.source_kind == "session" and job.channels == 2:
+        return config
+    return replace(config, mark_speakers=False)
+
+
+MAX_ECHO_DELAY = 0.35
+MIN_ECHO_OVERLAP = 0.7
+
+
+def merge_sides(mic: list[Segment], computer: list[Segment]) -> list[Segment]:
+    # Only match complete lines, at most once, in playback-to-mic order.
+    previous: dict[tuple[str, ...], Segment] = {}
+    merged = []
+    for line in sorted(computer + mic, key=lambda s: s.start):
+        words = tuple(line.text.lower().strip().rstrip(".!?").split())
+        if line.side == "Them":
+            previous[words] = line
+        elif len(words) >= 2 and (source := previous.get(words)):
+            overlap = min(source.end, line.end) - line.start
+            longer = max(source.end - source.start, line.end - line.start)
+            if (line.start - source.start <= MAX_ECHO_DELAY and longer > 0
+                    and overlap >= MIN_ECHO_OVERLAP * longer):
+                del previous[words]
+                continue
+        merged.append(line)
+    return merged
 
 
 class FasterWhisperBackend:
@@ -81,11 +121,45 @@ class FasterWhisperBackend:
         with libraries:  # covers model creation and decoding, where CUDA loads cuBLAS
             model = WhisperModel(self.config.model, device=device, compute_type=compute_type)
             source = str(audio) if isinstance(audio, Path) else audio
-            segments, info = model.transcribe(source, language=self.config.language,
-                                              vad_filter=True)
-            collected = [Segment(s.start, s.end, s.text) for s in segments]
+            if self.config.mark_speakers:
+                return self._sides(model, source, device, compute_type)
+            collected, info = self._decode(model, source)
         return Transcript(language=info.language, duration=info.duration, segments=collected,
-                          model=self.config.model, device=device, compute_type=compute_type)
+                          model=self.config.model, device=device, compute_type=compute_type,
+                          used_terms=bool(self.config.terms))
+
+    def _decode(self, model: Any, source: Any, side: str | None = None) -> tuple[list[Segment], Any]:
+        options: dict[str, Any] = {}
+        if self.config.terms:
+            # 1.2.1 budgets hints and previous text separately. Together they
+            # can fill the whole prompt before the next words can be decoded.
+            options.update(hotwords=", ".join(self.config.terms), condition_on_previous_text=False)
+        segments, info = model.transcribe(source, language=self.config.language, vad_filter=True,
+                                          **options)
+        return [Segment(s.start, s.end, s.text, side) for s in segments], info
+
+    def _sides(self, model: Any, source: str | BinaryIO, device: str, compute_type: str) -> Transcript:
+        from faster_whisper.audio import decode_audio
+
+        rate = 16000
+        left, right = decode_audio(source, sampling_rate=rate, split_stereo=True)
+        languages = set()
+        used_terms = False
+
+        def read(samples: Any, side: str) -> list[Segment]:
+            nonlocal used_terms
+            if not samples.any():  # a missing channel is padded with zeros
+                return []
+            used_terms = bool(self.config.terms)
+            lines, info = self._decode(model, samples, side)
+            if lines:
+                languages.add(info.language)
+            return lines
+
+        lines = merge_sides(read(left, "You"), read(right, "Them"))
+        language = languages.pop() if len(languages) == 1 else self.config.language
+        return Transcript(language, len(left) / rate, lines, self.config.model, device,
+                          compute_type, used_terms)
 
 
 def cublas_dir() -> str | None:
@@ -137,17 +211,20 @@ def transcription_handler(config: TranscriptionConfig,
     def handle(context: StageContext) -> dict[str, Any]:
         if not config.enabled:
             raise StageSkipped("transcription is disabled in the configuration")
-        result = (backend or FasterWhisperBackend(config)).transcribe(context.audio_path)
+        chosen = backend or FasterWhisperBackend(for_recording(config, context))
+        result = chosen.transcribe(context.audio_path)
         return write_transcript(context.spool.root, context.manifest.job_id, result, "local")
     return handle
 
 
 def transcript_to_dict(transcript: Transcript) -> dict[str, Any]:
     return {
+        **({"used_terms": True} if transcript.used_terms else {}),
         "language": transcript.language, "duration": transcript.duration,
         "model": transcript.model, "device": transcript.device,
         "compute_type": transcript.compute_type,
-        "segments": [{"start": s.start, "end": s.end, "text": s.text} for s in transcript.segments],
+        "segments": [{"start": s.start, "end": s.end, "text": s.text,
+                      **({"side": s.side} if s.side else {})} for s in transcript.segments],
     }
 
 
@@ -173,7 +250,7 @@ def transcript_from_dict(data: Any) -> Transcript:
         start, end = _time(raw.get("start")), _time(raw.get("end"))
         if end < start:
             raise ValueError("transcript segment ends before it starts")
-        segments.append(Segment(start, end, raw["text"]))
+        segments.append(Segment(start, end, raw["text"], raw.get("side")))
     return Transcript(language=language, duration=None if duration is None else float(duration),
                       segments=segments, model=texts[0], device=texts[1], compute_type=texts[2])
 
@@ -200,4 +277,5 @@ def write_transcript(root: Path, job_id: str, transcript: Transcript,
 
 def load_segments(root: Path, outputs: dict[str, Any]) -> list[Segment]:
     document = json.loads((root / outputs["transcript_json"]).read_text(encoding="utf-8"))
-    return [Segment(s["start"], s["end"], s["text"]) for s in document["segments"]]
+    return [Segment(s["start"], s["end"], s["text"], s.get("side"))
+            for s in document["segments"]]

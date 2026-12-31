@@ -127,3 +127,9 @@ The page shows private conversations, so:
 The key is in `page-key` in the runtime folder, readable only by you. Another
 program running under your own user account could read it, as it could read the
 recordings themselves.
+
+### Play a line
+
+Click the words or the time beside them. The line is shaded while it plays.
+You can still drag to select words. With a keyboard, tab to the time and
+press Enter.

@@ -36,6 +36,7 @@ test("a failed package poll keeps other clients hidden and stops old audio", asy
   const {find, classes, run} = page();
   find("settings").open = true;
   find("set-inbox").value = "private";
+  find("set-terms").value = "Vulori";
   find("detail").replaceChildren("old");
   await run("api = async () => { throw Error() }; loadPackage()");
   assert.ok(classes.has("package-unknown"));
@@ -43,6 +44,7 @@ test("a failed package poll keeps other clients hidden and stops old audio", asy
   assert.deepEqual(find("detail").children, []);
   assert.equal(find("settings").open, false);
   assert.equal(find("set-inbox").value, "");
+  assert.equal(find("set-terms").value, "");
 });
 
 for (const action of ["off", "hide"]) {
@@ -645,4 +647,81 @@ test("a new overview clears both answers and a refused upload keeps the file", a
   assert.equal(run("add.question.answer()"), "");
   assert.equal(run("add.file"), file);
   assert.equal(find("file").disabled, false);
+});
+
+test("text seeks except on selection or drag, with one time button and a quiet play mark", () => {
+  const {run, find} = page();
+  run(`
+    el = (tag, options, ...children) => ({tag, ...options, children});
+    let selected = false;
+    window.getSelection = () => ({isCollapsed: !selected});
+    const line = transcriptLine({start:3, end:5, text:"Some words"});
+  `);
+  const [button, span] = run("line.children");
+  assert.equal(button.tag, "button");
+  assert.equal(span.tag, "span");
+  assert.equal(span.tabindex, undefined);
+  const player = find("player");
+  player.play = async () => {};
+  const at = (x, detail = 1) => ({clientX:x, clientY:10, detail});
+  span.on.mousedown(at(10)); // dragged over the words
+  span.on.click(at(30));
+  run("selected = true"); // a click that only drops an old selection
+  span.on.mousedown(at(10));
+  run("selected = false");
+  span.on.click(at(10));
+  assert.equal(player.currentTime, undefined);
+  for (const paused of [true, false]) { // a double click selects a word, and the player is as before
+    Object.assign(player, {currentTime:7, paused});
+    player.play = async () => { player.paused = false; };
+    player.pause = () => { player.paused = true; };
+    span.on.mousedown(at(10));
+    span.on.click(at(10));
+    assert.equal(player.currentTime, 3);
+    run("selected = true");
+    span.on.mousedown(at(11, 2));
+    span.on.click(at(11, 2));
+    run("selected = false");
+    assert.deepEqual([player.currentTime, player.paused], [7, paused]);
+  }
+  span.on.click(at(10)); // played, and later a double click on selected words: nothing to take back
+  player.currentTime = 20;
+  run("selected = true");
+  span.on.click(at(10));
+  span.on.click(at(10, 2));
+  run("selected = false");
+  assert.equal(player.currentTime, 20);
+  span.on.mousedown(at(10)); // the hand moved a little
+  span.on.click(at(12));
+  assert.equal(player.currentTime, 3);
+  player.currentTime = 0;
+  span.on.click(at(10)); // a device that sends only a click
+  assert.equal(player.currentTime, 3);
+  player.currentTime = 0;
+  button.on.click();
+  assert.equal(player.currentTime, 3);
+  let marked;
+  find("transcript").children = [{classList:{toggle: (_, on) => marked = on}}];
+  const events = run("playerCard({confirmed:true,segments:[{start:3,end:5}]}).on");
+  events.play({target:player});
+  assert.equal(marked, true);
+  player.currentTime = 5;
+  events.timeupdate({target:player});
+  assert.equal(marked, false);
+  player.paused = true;
+  player.currentTime = 4;
+  events.pause({target:player});
+  assert.equal(marked, false);
+});
+
+test("the recording row explains a lost connection and offers the existing retry", () => {
+  const {run} = page();
+  run(`
+    el = (tag, options, ...children) => ({tag, ...options, children});
+    const message = "The connection to the second computer was lost, but your recording is safe here. Try again.";
+    const job = {confirmed:true, segments:[], stages:{analysis:{}, note:{},
+      transcription:{status:"failed", error:"HomeserverError: " + message}}};
+  `);
+  assert.equal(run("state(job)[0]"), run("message"));
+  assert.equal(run("results(job, f => f)[0].children.at(-1).text"), "Try again");
 });

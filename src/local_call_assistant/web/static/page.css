@@ -91,6 +91,8 @@ body:not(.summaries) .for-summaries { display: none; }
 audio { width: 100%; margin: .5rem 0; }
 .transcript { margin: 0; padding: 0; list-style: none; }
 .transcript li { display: flex; gap: .8rem; padding: .25rem 0; }
+.transcript span { flex: 1; cursor: pointer; }
+.transcript li.playing { background: var(--mint); box-shadow: inset 2px 0 var(--rope); }
 .transcript button { flex: none; border-radius: 0; font-weight: 400; overflow-wrap: normal; min-height: 0; padding: 0; border: 0; background: none; color: var(--soft); font-variant-numeric: tabular-nums; align-self: start; }
 .analysis { white-space: pre-wrap; }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }

@@ -14,7 +14,7 @@ def test_the_program_and_the_package_have_the_same_version() -> None:
 
 
 @pytest.mark.parametrize(("number", "words"), [
-    ("0.2.0b9", "0.2.0 beta 9"), ("0.2.0a12", "0.2.0 alpha 12"),
+    ("0.2.0b10", "0.2.0 beta 10"), ("0.2.0a12", "0.2.0 alpha 12"),
     ("0.2.0rc2", "0.2.0 release candidate 2"), ("0.2.0", "0.2.0"), ("odd", "odd"),
 ])
 def test_a_test_version_says_that_it_is_one(number: str, words: str) -> None:
@@ -29,7 +29,7 @@ def test_settings_shows_the_version() -> None:
 
 def test_own_window_beta_is_named_and_described():
     changes = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert version.VERSION == "0.2.0b9"
+    assert version.VERSION == "0.2.0b10"
     assert f"## Unreleased ({version.VERSION})" in changes
     assert "WebView2" in changes and "synced" in changes
     for text in [changes, *((ROOT / "docs" / file).read_text(encoding="utf-8")

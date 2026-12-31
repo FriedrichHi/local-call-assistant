@@ -2,7 +2,14 @@
 
 There are no releases yet.
 
-## Unreleased (0.2.0b9)
+## Unreleased (0.2.0b10)
+
+- Click the words or the time to play a line. The line playing is shaded.
+- If the connection to the second computer drops, the recording stays here. Open it and choose **Try again**.
+- Turn on **Mark who spoke: You / Them** in Settings (it is off at first) to see which words came from the microphone and which came from the computer.
+- In **Names and terms**, add spelling hints for final transcripts on this computer.
+
+## Test version 0.2.0b9
 
 - **A window of its own on Windows**. Local Call Assistant now has its own
   name and icon on the taskbar. It opens without starting your browser.

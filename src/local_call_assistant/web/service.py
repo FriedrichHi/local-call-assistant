@@ -168,7 +168,7 @@ class Service:
         transcription, analysed = manifest.stage("transcription"), manifest.stage("analysis")
         try:
             if transcription.status is StageStatus.DONE:
-                segments = [{"start": s.start, "text": s.text.strip()}
+                segments = [{"start": s.start, "end": s.end, "text": s.display}
                             for s in load_segments(root, transcription.outputs)]
             if analysed.status is StageStatus.DONE:
                 analysis = (root / analysed.outputs["analysis_markdown"]).read_text(encoding="utf-8")
