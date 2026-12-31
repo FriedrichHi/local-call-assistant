@@ -6,17 +6,43 @@ the same for all of them (see recording/recorder.py).
 
 from __future__ import annotations
 
+import math
 import sys
 from dataclasses import dataclass
 from threading import Event
 from typing import Protocol
 
 
+# Longer than the writer's look-ahead is not a credible device delay.
+MAX_ADC_AGE = 2.0
+
+
+@dataclass(frozen=True)
+class CaptureTime:
+    """Half-open sample interval on perf_counter, shared by both processes."""
+    first: float
+    end: float
+    measured: bool
+
+    @classmethod
+    def from_callback(cls, times: dict[str, float], now: float, duration: float) -> CaptureTime:
+        try:
+            adc, current = times["input_buffer_adc_time"], times["current_time"]
+            age = current - adc
+            # Subtracting two large clock readings can lose a fraction of a microsecond.
+            if adc > 0 and math.isfinite(age) and duration - 1e-6 <= age <= MAX_ADC_AGE:
+                end = min(now, now - age + duration)
+                return cls(end - duration, end, True)
+        except (KeyError, TypeError):
+            pass
+        return cls(now - duration, now, False)
+
+
 class OnAudio(Protocol):
-    """16-bit PCM. A helper includes the perf_counter time of the sound callback."""
+    """16-bit PCM. The capture interval is stamped before any queue or pipe."""
 
     def __call__(self, side: str, rate: int, channels: int, data: bytes,
-                 stamp: float | None = None, /) -> None: ...
+                 stamp: CaptureTime | None = None, /) -> None: ...
 
 
 class CaptureError(RuntimeError):

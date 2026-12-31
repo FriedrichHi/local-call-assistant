@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 CHANNELS = 2
 TICK_SECONDS = 0.1
-# A Bluetooth driver can deliver a block up to 200 ms late even before our callback.
+# When capture times are unavailable, allow 200 ms of unseen driver delay.
 RESUME_MARGIN_SECONDS = 0.2
 REOPEN_PAGE_SECONDS = 5.0
 ALONE_SECONDS = 30.0
@@ -71,11 +71,53 @@ class Viewer:
 
 
 @dataclass
+class _Track:
+    """One stereo cut, always applied to raw input before either filter."""
+    timeline: Timeline
+    cut: float = 0.0
+    fallback: float = 0.0
+    converters: dict[tuple[str, int, int], ToMono] = field(default_factory=dict)
+
+    @classmethod
+    def after(cls, devices: Devices, now: float, boundary: float, *, wake: bool = False) -> _Track:
+        timing = devices.timing()
+        # A callback-only backend already ends its sleep gap at the first
+        # callback. PortAudio reports explicitly when its ADC time is unusable.
+        fallback = now if wake and timing is None else now + RESUME_MARGIN_SECONDS
+        cut = now if timing else fallback
+        timeline = Timeline(boundary)
+        for side in Timeline.SIDES:
+            timeline.change(side, boundary)  # preserve even short gaps at the cut
+        return cls(timeline, cut, fallback)
+
+    def place(self, piece: Piece, omitted: float) -> float:
+        side, rate, channels, data, stamp, arrived = piece
+        if data is None:
+            self.timeline.change(side, max(arrived, self.cut) - omitted)
+            self.converters = {key: value for key, value in self.converters.items() if key[0] != side}
+            return 0.0
+        cut = self.cut if stamp.measured else self.fallback
+        if stamp.end <= cut:
+            return 0.0
+        if stamp.first < cut:
+            skip = math.ceil((cut - stamp.first) * rate)
+            data = data[skip * channels * 2:]
+            if not data:
+                return 0.0
+        key = (side, rate, channels)
+        if key not in self.converters:
+            self.converters[key] = ToMono(rate, channels)
+        samples = self.converters[key].convert(data)
+        self.timeline.add(side, samples, stamp.end - omitted)
+        return float(np.abs(samples.astype(np.int32)).max()) / 2**15 if len(samples) else 0.0
+
+
+@dataclass
 class _Running:
     session: RecordingSession
     job_id: str
     devices: Devices
-    timeline: Timeline
+    file: _Track
     started: float
     last_tick: float
     last_disk_check: float
@@ -85,15 +127,16 @@ class _Running:
     held: bytearray = field(default_factory=bytearray)
     trimmed: bool = False
     automatic: str = ""
+    pause_id: str = ""
     paused_at: float | None = None
-    resume_after: float = 0.0
+    draft: _Track | None = None
+    fed: int = 0
     not_recorded: float = 0.0  # seconds of pause and sleep, left out of the file
     written: int = 0
     low_space: bool = False
     overflows: int = 0
     level: dict[str, float] = field(default_factory=lambda: dict.fromkeys(Timeline.SIDES, 0.0))
     heard_at: dict[str, float] = field(default_factory=dict)
-    converters: dict[tuple[str, int, int], ToMono] = field(default_factory=dict)
     lost_since: float | None = None
     stop_reason: str | None = None  # set: the writer saves and ends
     live: Any = None  # a LiveTranscript, when the draft transcript is switched on
@@ -186,7 +229,8 @@ class Recorder:
             devices.close()
             raise
         return _Running(session=session, job_id=job_id, devices=devices,
-                        timeline=Timeline(started), end=CallEnd(self._call_end, started, self._choices),
+                        file=_Track(Timeline(started), started, started),
+                        end=CallEnd(self._call_end, started, self._choices),
                         started=started, last_tick=started,
                         last_disk_check=started, heard_at=dict.fromkeys(Timeline.SIDES, started))
 
@@ -209,27 +253,25 @@ class Recorder:
             self._reset_end(running, now)
             if not self._choices:
                 self._stop_watch(running)
+            self._check_sleep(running, now)
             self._write_settled(running, now, everything=True)
             running.session.pause()
             running.paused_at = now
+            running.pause_id = secrets.token_hex(16)
 
-    def resume(self, job_id: str | None = None) -> None:
+    def resume(self, job_id: str | None = None, *, pause_id: str = "") -> None:
         with self._lock:
             running = self._require_running(job_id)
-            if running.paused_at is None:
-                return
+            if running.paused_at is None or running.pause_id != pause_id:
+                raise RecorderError("The pause changed. Check the recording again.")
+            running.pause_id = ""
             now = self._clock()
             self._drop_waiting(running)
             boundary = self._recorded_time(running, running.paused_at)
-            running.resume_after = now + RESUME_MARGIN_SECONDS
-            running.not_recorded = running.resume_after - boundary
+            self._restart(running, now, boundary)
             if running.lost_since is not None:  # the minute goes on where the pause stopped it
                 running.lost_since += now - running.paused_at
             running.paused_at, running.last_tick = None, now
-            running.timeline = Timeline(boundary)
-            for side in Timeline.SIDES:
-                running.timeline.change(side, boundary)  # preserve even short gaps at the cut
-            running.heard_at = dict.fromkeys(Timeline.SIDES, now)
             running.session.resume()
             self._reset_end(running, now)
             self._start_watch(running)
@@ -320,7 +362,8 @@ class Recorder:
                 "notice": (running.end.notice.status(now) if running.end.notice and
                            running.stop_reason is None else None),
                 "low_space": running.low_space,
-                "state": state, "sequence": self._sequence, "job_id": running.job_id, "message": self._message,
+                "pause_id": running.pause_id, "state": state, "sequence": self._sequence,
+                "job_id": running.job_id, "message": self._message,
                 "seconds": round(self._recorded_time(running, until) - running.started, 1),
                 "level": {side: round(level, 4) for side, level in running.level.items()},
                 "silent": [side for side in Timeline.SIDES if side not in running.devices.lost
@@ -333,11 +376,31 @@ class Recorder:
                 "live": _live_status(running.live),
             }
 
-    def reset_help(self, job_id: str, allowed: bool, since: float) -> None:
+    def reset_help(self, job_id: str, allowed: bool) -> float:
+        """A new draft has its own cut and clean filters. The file stays continuous."""
         with self._lock:
-            running = self._running
-            if running and running.job_id == job_id and running.live is not None:
-                running.live.reset_help(allowed, since)
+            running = self._require_running(job_id)
+            now = self._clock()
+            self._check_sleep(running, now)
+            until = running.paused_at if running.paused_at is not None else now
+            boundary = self._recorded_time(running, until)
+            running.draft = None
+            if running.live is not None:
+                if allowed and running.paused_at is None:
+                    # Nothing waiting in the file timeline or held tail may leak
+                    # into the new draft, even if placed late to preserve speech.
+                    start = running.started + running.written / (RATE * CHANNELS * 2)
+                    running.draft = _Track.after(running.devices, now, start)
+                    running.draft.cut = max(running.draft.cut, running.file.cut)
+                    running.draft.fallback = max(running.draft.fallback, running.file.fallback)
+                    boundary = self._recorded_time(running, running.draft.cut)
+                running.fed = running.written
+                try:
+                    running.live.reset_help(allowed, boundary - running.started)
+                except Exception as error:
+                    logger.warning("live transcript reset failed: %s", type(error).__name__)
+                    _drop_live(running)
+            return boundary - running.started
 
     def recent_lines(self, job_id: str, seconds: float) -> tuple[list[Any], float]:
         """The live draft's lines of the last seconds of audio of this recording, if it is
@@ -381,9 +444,7 @@ class Recorder:
     def _tick(self, running: _Running, now: float) -> None:
         if not self._check_consent(running):
             return
-        if now - running.last_tick > SLEPT_SECONDS and running.paused_at is None:
-            self._reset_end(running, now)
-            self._skip_sleep(running, now)
+        self._check_sleep(running, now)
         running.last_tick = now
         self._check_alone(running, now)
         if not self._is_shown(now):
@@ -490,12 +551,14 @@ class Recorder:
     def _write_settled(self, running: _Running, now: float, everything: bool) -> None:
         self._place(running, _drain(running))
         moment = self._recorded_time(running, now)
-        timeline = running.timeline
-        data = timeline.finish(moment) if everything else timeline.take(moment)
-        if data or running.held:
-            self._keep(running, data)
+        self._flush(running, moment, everything)
 
-    def _keep(self, running: _Running, data: bytes) -> None:
+    def _flush(self, running: _Running, moment: float, everything: bool) -> None:
+        data = running.file.timeline.read(moment, everything)
+        if data or running.held:
+            self._keep(running, data, moment, everything)
+
+    def _keep(self, running: _Running, data: bytes, moment: float, everything: bool) -> None:
         """Every piece of audio goes to disk here, and from here to the draft text."""
         # Do not put the tentative tail in crash recovery, the live draft or the WAV.
         # A reversal releases it in order, through the usual consent check.
@@ -518,45 +581,40 @@ class Recorder:
         if running.live is None:
             return
         try:  # a copy into memory, never written anywhere
+            if running.draft:
+                limit = (running.written - running.fed) // (CHANNELS * 2)
+                data = running.draft.timeline.read(moment, everything, limit)
             running.live.feed(data)
+            running.fed += len(data)
         except Exception as error:  # noqa: BLE001 - the recording must not depend on it
             logger.warning("live transcript dropped: %s", type(error).__name__)
             _drop_live(running)
 
     def _place(self, running: _Running, pieces: list[Piece]) -> None:
         loudest = dict.fromkeys(Timeline.SIDES, 0.0)
-        for side, rate, channels, data, stamp, arrived in pieces:
+        for piece in pieces:
+            side, _, _, data, _, arrived = piece
+            level = running.file.place(piece, running.not_recorded)
+            if running.draft:
+                running.draft.place(piece, running.not_recorded)
             if data is None:
-                running.timeline.change(side, self._recorded_time(running, arrived))
-                running.converters = {key: value for key, value in running.converters.items()
-                                      if key[0] != side}
-                running.heard_at[side] = arrived
                 running.level[side] = loudest[side] = 0.0
-                continue
-            if running.resume_after:
-                # A block ends no later than its callback. Cut before the resampler
-                # so its filter cannot carry paused samples into later sound.
-                keep = math.floor((stamp - running.resume_after) * rate)
-                if keep <= 0:
-                    continue
-                data = data[-keep * channels * 2:]
-            key = (side, rate, channels)
-            if key not in running.converters:
-                running.converters[key] = ToMono(rate, channels)
-            samples = running.converters[key].convert(data)
-            running.timeline.add(side, samples, self._recorded_time(running, stamp))
-            if len(samples):
-                loudest[side] = max(loudest[side], float(np.abs(samples.astype(np.int32)).max()) / 2**15)
-                if loudest[side] > SILENT_LEVEL:
-                    running.heard_at[side] = arrived
+            loudest[side] = max(loudest[side], level)
+            if data is None or level > SILENT_LEVEL:
+                running.heard_at[side] = arrived
         for side, level in loudest.items():  # falls slowly, so that it can be read
             running.level[side] = max(level, running.level[side] * 0.7)
 
     def _drop_waiting(self, running: _Running) -> None:
         """Sound that arrived during a pause is thrown away unread."""
         _drain(running)
-        running.converters.clear()
         running.level = dict.fromkeys(Timeline.SIDES, 0.0)
+
+    def _check_sleep(self, running: _Running, now: float) -> None:
+        if running.paused_at is None and now - running.last_tick > SLEPT_SECONDS:
+            self._reset_end(running, now)
+            self._skip_sleep(running, now)
+            running.last_tick = now
 
     def _skip_sleep(self, running: _Running, now: float) -> None:
         """If the computer slept, leave that time out, like a pause.
@@ -565,21 +623,30 @@ class Recorder:
         arriving all the time, and nothing is left out.
         """
         pieces = _drain(running)
-        times = [running.last_tick, *(piece[-1] for piece in pieces), now]
-        slept, at = max((after - before, i) for i, (before, after) in enumerate(zip(times, times[1:])))
+        # Find the largest uncovered interval across BOTH sources, regardless
+        # of when the helper pipe happened to deliver its queue.
+        previous = running.last_tick
+        gap = (0.0, previous, previous)
+        for stamp in sorted((p[4] for p in pieces), key=lambda t: t.first):
+            gap = max(gap, (stamp.first - previous, previous, stamp.first))
+            previous = max(previous, stamp.end)
+        slept, fell_asleep, woke_up = max(gap, (now - previous, previous, now))
         if slept < SLEPT_SECONDS:
             self._place(running, pieces)
             return
-        fell_asleep, woke_up = times[at], times[at + 1]
         self._message = "The computer was asleep for a while. That time is missing in the recording."
-        self._place(running, pieces[:at])
-        data = running.timeline.finish(self._recorded_time(running, fell_asleep))
-        self._keep(running, data)
-        running.converters.clear()
-        running.not_recorded += woke_up - max(fell_asleep, running.resume_after)
-        running.timeline = Timeline(self._recorded_time(running, woke_up))
-        running.heard_at = dict.fromkeys(Timeline.SIDES, woke_up)
-        self._place(running, pieces[at:])
+        self._place(running, [p for p in pieces if p[4].end <= fell_asleep])
+        boundary = self._recorded_time(running, fell_asleep)
+        self._flush(running, boundary, everything=True)
+        self._restart(running, woke_up, boundary, wake=True)
+        self._place(running, [p for p in pieces if p[4].first >= woke_up])
+
+    @staticmethod
+    def _restart(running: _Running, now: float, boundary: float, *, wake: bool = False) -> None:
+        running.file = _Track.after(running.devices, now, boundary, wake=wake)
+        running.not_recorded = running.file.cut - boundary
+        running.draft = None  # a fresh file cut is also safe for the draft
+        running.heard_at = dict.fromkeys(Timeline.SIDES, now)
 
     def _check_limits(self, running: _Running, now: float) -> None:
         total = running.written + len(running.held)
@@ -628,6 +695,7 @@ class Recorder:
                 else:
                     running.end.reset(cutoff)
                 if running.paused_at is None and self._check_consent(running) and not running.trimmed:
+                    self._check_sleep(running, cutoff)
                     self._write_settled(running, cutoff, everything=True)
         except Exception as error:
             logger.warning("the last seconds could not be written: %s", type(error).__name__)
@@ -668,12 +736,13 @@ class Recorder:
     @staticmethod
     def _recorded_time(running: _Running, moment: float) -> float:
         """The clock without pauses and sleep."""
-        return max(moment, running.resume_after) - running.not_recorded
+        return max(moment, running.file.cut) - running.not_recorded
 
 
 def _drop_live(running: _Running) -> None:
     """Detaches the draft first, so nothing reaches it again, then stops it. Its failure to
     stop is logged and never reaches the recording."""
+    running.draft = None
     live, running.live = running.live, None
     if live is None:
         return

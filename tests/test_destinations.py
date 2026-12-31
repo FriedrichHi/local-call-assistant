@@ -2,12 +2,14 @@
 from dataclasses import replace
 
 import pytest
+from conftest import reconfirm
 
 from local_call_assistant.cli import build_pipeline
 from local_call_assistant.config import Config, ClaudeConfig, HermesConfig, HomeserverConfig
 from local_call_assistant.consent import ConsentError, LiveHelp
 from local_call_assistant.integrations import homeserver
 from local_call_assistant.models import Attempt, StageStatus
+from local_call_assistant.storage.consent_store import expect_revision
 from local_call_assistant.web.service import Service
 
 
@@ -17,7 +19,7 @@ def test_hold_destination_change(spool, recorded, stage, legacy, tmp_path):
     original = Config(spool.root, claude=ClaudeConfig(enabled=True))
     service = Service(original, build_pipeline(original), None)
     if not legacy:
-        spool.confirm_consent(recorded.job_id, service._confirmation("only-me", "", True))
+        reconfirm(spool, recorded.job_id, service._confirmation("only-me", "", True))
     changed = replace(original, claude=ClaudeConfig(),
                       hermes=HermesConfig(True, "https://example.invalid"),
                       homeserver=HomeserverConfig(True, "second"),
@@ -34,7 +36,7 @@ def test_hold_destination_change(spool, recorded, stage, legacy, tmp_path):
                        for name in worker.handlers}
     worker.process(recorded.job_id)
     assert not sent and spool.path_of(recorded).exists()
-    spool.confirm_consent(recorded.job_id, Service(changed, worker, None)._confirmation(
+    reconfirm(spool, recorded.job_id, Service(changed, worker, None)._confirmation(
         "only-me", "", True))
     worker.process(recorded.job_id)
     assert sent
@@ -44,7 +46,7 @@ def test_withdraw_during_second_hash(spool, recorded, monkeypatch):
     cfg = Config(spool.root, homeserver=HomeserverConfig(True, "second"))
     cfg = replace(cfg, transcription=replace(cfg.transcription, enabled=True))
     pipeline = build_pipeline(cfg)
-    spool.confirm_consent(recorded.job_id, Service(cfg, pipeline, None)._confirmation(
+    reconfirm(spool, recorded.job_id, Service(cfg, pipeline, None)._confirmation(
         "only-me", "", False))
     sent = []
 
@@ -80,7 +82,7 @@ def test_status_names_the_original_service_and_requires_consent_to_play(spool, r
 def test_same_provider_different_endpoint_is_held(spool, recorded):
     cfg = Config(spool.root, hermes=HermesConfig(True, "https://example.invalid/first"))
     consent = Service(cfg, build_pipeline(cfg), None)._confirmation("only-me", "", True)
-    spool.confirm_consent(recorded.job_id, consent)
+    reconfirm(spool, recorded.job_id, consent)
     assert build_pipeline(cfg).held_destination(recorded) is None
     changed = replace(cfg, hermes=replace(cfg.hermes, base_url="https://example.invalid/second"))
     assert build_pipeline(changed).held_destination(recorded) == "analysis"
@@ -91,7 +93,7 @@ def test_worker_hold_is_visible_to_the_page_running_old_settings(spool, recorded
 
     old = Config(spool.root)
     page = Service(old, build_pipeline(old), Worker(spool.root))
-    spool.confirm_consent(recorded.job_id, page._confirmation("only-me", "", False))
+    reconfirm(spool, recorded.job_id, page._confirmation("only-me", "", False))
     changed = replace(old, homeserver=HomeserverConfig(True, "second"),
                       transcription=replace(old.transcription, enabled=True))
     worker = build_pipeline(changed)
@@ -110,14 +112,15 @@ def _window_yes(spool, recorded, tmp_path):
                   homeserver=HomeserverConfig(True, "second"))
     service = Service(cfg, build_pipeline(cfg), Worker(spool.root))
     consent = service._confirmation("everyone-agreed", "asked at the start", False)
-    spool.confirm_consent(recorded.job_id, replace(consent, audio_destination="", note_destination=""))
+    reconfirm(spool, recorded.job_id, replace(consent, audio_destination="", note_destination=""))
     return service
 
 
 def test_confirming_destinations_keeps_the_summary_and_live_help(spool, recorded, tmp_path):
     service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
     service.set_summary(job, True, shown=service.job(job)["destinations"])
-    spool.consent.set_live_help(job, LiveHelp.ASKED, "by email", remove_names=False)
+    spool.consent.set_live_help(job, LiveHelp.ASKED, "by email", remove_names=False,
+                                check=expect_revision(spool.consent.get(job)))
     summary = spool.root / "analysis" / f"{job}.json"
     summary.parent.mkdir(exist_ok=True)
     summary.write_text("{}", encoding="utf-8")
@@ -230,8 +233,9 @@ def test_unmarked_record_holds_on_start_process_and_retry(spool, recorded, tmp_p
     assert f"held for {stage}" in capsys.readouterr().out
     spool.save(recovered)
     service.retry(job, stage)
-    cli.cmd_process(cfg, Namespace(jobs=[job]))
-    assert f"held for {stage}" in capsys.readouterr().out
+    cli.cmd_process(cfg, Namespace(jobs=[job], home=None))
+    message = capsys.readouterr().out
+    assert f"held for {stage}" in message and "--destinations" in message and "--notes-folder" in message
     assert service.jobs()["jobs"][0]["held_destination"] == stage and not sent
     service.confirm_destinations(job, "only-me", "", service.job(job)["destinations"])
     assert sent == (["note"] if stage == "note" else ["transcription", "analysis", "note"])
@@ -251,7 +255,7 @@ def test_approval_is_for_the_record_and_service_shown(spool, recorded, monkeypat
     if changed == "recipient":
         service.config = replace(cfg, claude=replace(cfg.claude, command=("another",)))
     elif changed == "time":
-        spool.confirm_consent(job, replace(spool.consent.get(job), at="2026-01-01T10:00:00+00:00"))
+        reconfirm(spool, job, replace(spool.consent.get(job), at="2026-01-01T10:00:00+00:00"))
     elif changed == "withdrawn":
         spool.consent.withdraw(job)
     elif changed == "race":
@@ -293,3 +297,108 @@ def test_absent_record_cannot_replace_a_later_withdrawal(spool, recorded, tmp_pa
     assert not spool.consent.is_confirmed(job)
     service.confirm(job, "only-me", "", False, shown=service.job(job)["destinations"])
     assert spool.consent.is_confirmed(job)
+
+
+def test_summary_off_defeats_an_earlier_yes_even_after_a_round_trip(spool, recorded, tmp_path):
+    from local_call_assistant.web.service import RequestError
+
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    shown = service.job(job)["destinations"]
+    service.set_summary(job, True, shown=shown)
+    service.set_summary(job, False)
+    with pytest.raises(RequestError) as error:
+        service.set_summary(job, True, shown=shown)
+    assert error.value.status == 409 and not spool.consent.get(job).summary
+
+
+def test_revisions_survive_reload_and_legacy_content_and_change_on_identical_writes(spool, recorded):
+    import json
+
+    job = recorded.job_id
+    path = spool.consent.path(job)
+    legacy = json.loads(path.read_text())
+    legacy.pop("revision", None)
+    path.write_text(json.dumps(legacy))
+    first = spool.consent.get(job).revision
+    assert first and spool.consent.get(job).revision == first
+    path.write_text(json.dumps(dict(legacy, remark="changed")))
+    assert spool.consent.get(job).revision != first
+    spool.consent.set_summary(job, False)
+    second = json.loads(path.read_text())["revision"]
+    spool.consent.set_summary(job, False)
+    assert second != spool.consent.get(job).revision
+
+
+def test_cli_destinations_only_preserves_other_answers(spool, recorded, tmp_path, monkeypatch, capsys):
+    from local_call_assistant import cli
+
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    monkeypatch.setattr(cli, "load_config", lambda *a: service.config)
+    service.set_summary(job, True, shown=service.job(job)["destinations"])
+    summary = spool.root / "analysis" / f"{job}.md"
+    summary.parent.mkdir(exist_ok=True)
+    summary.write_text("kept")
+    before = spool.consent.set_live_help(job, LiveHelp.ASKED, "by email", remove_names=False,
+                                         check=expect_revision(spool.consent.get(job)))
+    args = ["consent", job, "--only-me", "--send-audio-to", "second"]
+    folder = service.config.note_destination
+    assert cli.main(args + ["--destinations"]) == 2
+    assert cli.main(args + ["--destinations", "--notes-folder", folder + "other"]) == 2
+    assert cli.main(args + ["--destinations", "--notes-folder", folder]) == 0
+    out = capsys.readouterr().out
+    assert folder in out and "second" in out
+    after = spool.consent.get(job)
+    assert after.note_destination == folder and after.audio_destination == "SSH second"
+    assert replace(after, state=before.state, at=before.at, note_destination="", audio_destination="") == before
+    assert summary.read_text() == "kept"
+    assert cli.main(args) == 0
+    assert not spool.consent.get(job).note_destination
+
+
+def test_cli_cannot_replace_withdrawal_during_validation(spool, recorded, monkeypatch):
+    from local_call_assistant import cli
+
+    original = cli._confirmation
+
+    def delayed(config, args):
+        answer = original(config, args)
+        spool.consent.withdraw(args.job)
+        return answer
+
+    monkeypatch.setattr(cli, "_confirmation", delayed)
+    assert cli.main(["--home", str(spool.root), "consent", recorded.job_id, "--only-me"]) == 2
+    assert not spool.consent.is_confirmed(recorded.job_id)
+
+
+@pytest.mark.parametrize("positive", ["confirm", "destinations", "summary"])
+def test_identical_off_invalidates_any_positive_answer(spool, recorded, tmp_path, positive):
+    from local_call_assistant.web.service import RequestError
+
+    service, job = _window_yes(spool, recorded, tmp_path), recorded.job_id
+    shown = service.job(job)["destinations"]
+    spool.set_summary(job, False)
+    with pytest.raises(RequestError) as error:
+        if positive == "confirm":
+            service.confirm(job, "only-me", "", True, shown=shown)
+        elif positive == "destinations":
+            service.confirm_destinations(job, "only-me", "", shown)
+        else:
+            service.set_summary(job, True, shown=shown)
+    assert error.value.status == 409
+
+
+def test_cli_summary_on_is_checked_under_the_lock(spool, recorded, monkeypatch):
+    from local_call_assistant import cli
+    from local_call_assistant.storage.spool import RecordingSpool
+
+    config = Config(spool.root, claude=ClaudeConfig(enabled=True))
+    monkeypatch.setattr(cli, "load_config", lambda *args: config)
+    original = RecordingSpool.set_summary
+
+    def delayed(self, job, allowed, *args, **kwargs):
+        spool.consent.set_summary(job, False)
+        return original(self, job, allowed, *args, **kwargs)
+
+    monkeypatch.setattr(RecordingSpool, "set_summary", delayed)
+    assert cli.main(["summary", recorded.job_id, "--on"]) == 2
+    assert not spool.consent.get(recorded.job_id).summary

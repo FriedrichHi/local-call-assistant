@@ -158,7 +158,7 @@ def test_switch_while_paused_and_sleep(call):
     new = call.use("green")
     new.send(MIC, 30000)
     assert call.rec.status()["state"] == "paused"
-    call.rec.resume()
+    call.rec.resume(call.job, pause_id=call.rec.status()["pause_id"])
     with call.rec._lock:
         call.now += 3600
         call.rec.answered()
@@ -372,7 +372,7 @@ def test_a_pause_without_devices_does_not_end_the_recording(call):
             call.rec.answered()
         until(lambda: call.rec._running.last_tick == call.now)
     assert call.rec.status()["state"] == "paused" and call.rec.status()["waiting_seconds"] is None
-    call.rec.resume(call.job)
+    call.rec.resume(call.job, pause_id=call.rec.status()["pause_id"])
     until(lambda: call.rec.status()["waiting_seconds"] == 60)
 
 
@@ -413,7 +413,7 @@ def test_a_pause_stops_the_minute_but_does_not_give_a_new_one(call):
             call.now += 9
             call.rec.answered()
         until(lambda: call.rec._running.last_tick == call.now)
-    call.rec.resume(call.job)
+    call.rec.resume(call.job, pause_id=call.rec.status()["pause_id"])
     assert call.rec.status()["waiting_seconds"] == 15
     call.now += 8
     call.rec.answered()
@@ -430,7 +430,7 @@ def test_continue_discards_crossing_and_delayed_sound_on_both_sides(call, change
     call.now += 1
     mic = call.use("replacement") if change else call.initial
     with call.rec._lock:
-        call.rec.resume()
+        call.rec.resume(call.job, pause_id=call.rec.status()["pause_id"])
         resumed = call.now
         for elapsed in (0.01, 0.18):
             call.now = resumed + elapsed
@@ -454,12 +454,12 @@ def test_continue_discards_crossing_and_delayed_sound_on_both_sides(call, change
 def test_late_helper_audio_after_a_second_pause(call):
     call.rec.pause()
     new = call.use("replacement")
-    call.rec.resume()
+    call.rec.resume(call.job, pause_id=call.rec.status()["pause_id"])
     call.now += 0.05
     call.rec.pause()
     stamp = call.now
     call.now += 1
-    call.rec.resume()
+    call.rec.resume(call.job, pause_id=call.rec.status()["pause_id"])
     call.now += 0.4
     new.deliver(MIC, RATE, 1, np.full(RATE // 10, -30000, "<i2").tobytes(), stamp)
     new.send(MIC, 2000)
@@ -467,3 +467,153 @@ def test_late_helper_audio_after_a_second_pause(call):
     assert len(audio) == RATE // 5
     assert not audio[:RATE // 10].any()
     assert np.all(audio[-100:, 0] == 2000)
+
+
+def test_continue_only_for_displayed_pause(call):
+    from local_call_assistant.web.server import Handler
+    from local_call_assistant.web.service import Service
+
+    service = object.__new__(Service)
+    service.recorder = call.rec
+    handler = object.__new__(Handler)
+    handler.server = SimpleNamespace(service=service)
+    body = {"job_id": call.job}
+    handler._body = lambda: body
+    handler._json = lambda data: None
+    handler.post_pause()
+    body["pause_id"] = call.rec.status()["pause_id"]
+    handler.post_resume()
+    assert not call.rec.status()["pause_id"]
+    handler.post_pause()
+    with pytest.raises(RecorderError):
+        handler.post_resume()
+    del body["pause_id"]
+    with pytest.raises(RecorderError):
+        handler.post_resume()
+    assert call.rec.status()["state"] == "paused"
+
+
+def test_sleep_uses_capture_time_even_when_one_queue_crosses_wake(call):
+    with call.rec._lock:
+        running = call.rec._running
+        start = call.now
+        for i in range(10):
+            call.now = start + (i+1)/10
+            call.initial.send(OUT, 1000)
+            if i < 6:
+                call.initial.send(MIC, 1000)
+        running.last_tick = call.now
+        call.now += 60
+        for i in range(6, 10):
+            data = np.full(RATE//10, 1000, "<i2").tobytes()
+            call.initial.deliver(MIC, RATE, 1, data, start + (i+1)/10)
+        call.rec._tick(running, call.now)
+        call.now += .1
+        call.initial.deliver(MIC, RATE, 1, data, start + .9)  # too late even for the partition
+        for side in (MIC, OUT):
+            call.initial.send(side, 30000)
+        call.rec.answered()
+    audio = call.finish()
+    assert len(audio) == round(1.1 * RATE)
+    assert np.all(audio[:RATE] == 1000)
+    assert np.all(audio[RATE:] == 30000)
+
+
+@pytest.mark.parametrize("rate", [16000, 48000])
+def test_yes_cuts_draft_before_resampling_without_cutting_file(call, rate):
+    from local_call_assistant.live_help.transcript import LiveTranscript
+
+    live = LiveTranscript(lambda _: [])
+    with call.rec._lock:
+        running = call.rec._running
+        running.live = live
+        call.now += 1
+        yes = call.now
+        call.rec.reset_help(call.job, True)
+        call.now += .35
+        for side in (MIC, OUT):
+            call.initial.deliver(side, rate, 1, np.full(rate//10, -30000, "<i2").tobytes(), yes)
+        for i in range(4):
+            call.now = yes + .35 + i/10
+            for side in (MIC, OUT):
+                call.initial.send(side, 3000, rate)
+        call.rec.pause()
+        for samples in live._audio.values():
+            assert len(samples) and samples.min() >= 0 and samples.max() > .05
+    call.rec.stop()
+    with wave.open(str(call.spool.path_of(call.spool.load(call.job))), "rb") as file:
+        frames = np.frombuffer(file.readframes(file.getnframes()), "<i2")
+        assert frames.min() < -25000 and file.getnframes() == round(1.65 * RATE)
+
+
+@pytest.mark.parametrize("cut", ["continue", "help", "wake"])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_both_channels_use_one_capture_cut(call, cut, fallback):
+    from local_call_assistant.capture import CaptureTime
+    from local_call_assistant.live_help.transcript import LiveTranscript
+
+    def send(first, samples, lag):
+        duration = len(samples) / RATE
+        now = first + duration + lag
+        stamp = CaptureTime.from_callback(
+            {"input_buffer_adc_time": 0 if fallback else first, "current_time": now},
+            now, duration)
+        for side in (MIC, OUT):
+            call.initial.deliver(side, RATE, 1, samples.astype("<i2").tobytes(), stamp)
+
+    live = LiveTranscript(lambda _: [])
+    with call.rec._lock:
+        running = call.rec._running
+        running.live = live
+        send(call.now, np.full(RATE//10, 1000), 0)
+        call.now += .1
+        call.rec._tick(running, call.now)
+        if cut == "continue":
+            call.rec.pause()
+            call.now += 1
+            call.rec.resume(pause_id=running.pause_id)
+        elif cut == "help":
+            call.rec.reset_help(call.job, True)
+        else:
+            call.now += 60
+            call.rec.answered()
+            call.rec._tick(running, call.now)
+        mark = call.now
+        call.now += .6
+        # The first block ended ten milliseconds before the cut and arrived late.
+        lag = .15 if fallback else .25
+        send(mark - .05, np.full(RATE//25, -30000), lag)
+        # One block straddles the cut. In fallback mode account for the guard.
+        send(mark - .01, np.repeat([-30000, 2000], RATE//100), lag)
+        send(mark + .25, np.full(RATE//10, 5000), 0)
+        call.rec.pause()
+        assert call.rec.status()["seconds"] == pytest.approx(
+            .5 if fallback and cut != "help" else .7)
+        for samples in live._audio.values():
+            assert samples.min() >= 0 and samples.max() > .1
+        np.testing.assert_array_equal(*live._audio.values())
+    call.rec.stop()
+    with wave.open(str(call.spool.path_of(call.spool.load(call.job))), "rb") as file:
+        frames = np.frombuffer(file.readframes(file.getnframes()), "<i2").reshape(-1, 2)
+    assert len(frames) == round((.5 if fallback and cut != "help" else .7) * RATE)
+    assert (frames.min() < 0) == (cut == "help")
+    if not fallback and cut != "help":
+        assert np.all(frames[RATE//10 + 3] == 2000)
+
+
+def test_service_delete_while_recording_and_repeat(call):
+    from local_call_assistant.cli import build_pipeline
+    from local_call_assistant.config import Config
+    from local_call_assistant.web.service import Service
+    from local_call_assistant.web.worker import Worker
+
+    cfg = Config(call.spool.root)
+    service = Service(cfg, build_pipeline(cfg), Worker(call.spool.root))
+    service.recorder = call.rec
+    call.now += .1
+    call.initial.send(MIC, 1200)
+    assert service.delete(call.job)["finished"]
+    first = call.spool.consent.get(call.job)
+    assert first.audio_sha256 and not call.spool.manifest_path(call.job).exists()
+    assert service.delete(call.job)["finished"]
+    assert call.spool.consent.get(call.job).audio_sha256 == first.audio_sha256

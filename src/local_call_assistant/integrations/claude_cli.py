@@ -30,13 +30,14 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from local_call_assistant.config import ClaudeConfig
 from local_call_assistant.integrations.analysis import (
-    local_names, prepare, system_prompt, user_message, write_analysis,
+    local_names, prepare, summary_start, system_prompt, user_message, write_analysis,
 )
 from local_call_assistant.privacy.deidentify import NameFinder
 from local_call_assistant.processing import StageContext, StageSkipped
@@ -187,8 +188,9 @@ def child_environment() -> dict[str, str]:
             if k.upper() in ENV_ALLOWLIST or k.upper().startswith(ENV_ALLOWED_PREFIXES)}
 
 
-def analyse(config: ClaudeConfig, job_id: str, text: str, *, remove_names: bool = True) -> str:
-    return run(build_command(config, remove_names), user_message(job_id, text), config.timeout_seconds)
+def analyse(config: ClaudeConfig, job_id: str, text: str, *, remove_names: bool = True,
+            guard: AbstractContextManager = nullcontext()) -> str:
+    return run(build_command(config, remove_names), user_message(job_id, text), config.timeout_seconds, guard=guard)
 
 
 def isolated_command(config: ClaudeConfig, system_prompt: str, model: str | None,
@@ -208,7 +210,8 @@ def isolated_command(config: ClaudeConfig, system_prompt: str, model: str | None
     return command + (["--model", model] if model else [])
 
 
-def run_live(command: list[str], message: str, timeout_seconds: float) -> str:
+def run_live(command: list[str], message: str, timeout_seconds: float, *,
+             guard: AbstractContextManager = nullcontext()) -> str:
     """Live text must never use a temporary file. Write concurrently so the same
     subprocess timeout covers a child that never reads stdin, including on Windows."""
     deadline = time.monotonic() + timeout_seconds
@@ -231,7 +234,7 @@ def run_live(command: list[str], message: str, timeout_seconds: float) -> str:
         except RuntimeError:
             os.close(write_fd)
             raise ClaudeError("could not start sending the card") from None
-        result = _run(command, reader, timeout_seconds)
+        result = _run(command, reader, timeout_seconds, guard)
     writer.join(max(0.0, deadline - time.monotonic()))
     if writer.is_alive():
         raise TimedOut("claude did not finish within the timeout")
@@ -240,7 +243,8 @@ def run_live(command: list[str], message: str, timeout_seconds: float) -> str:
     return result
 
 
-def run(command: list[str], message: str, timeout_seconds: float) -> str:
+def run(command: list[str], message: str, timeout_seconds: float, *,
+        guard: AbstractContextManager = nullcontext()) -> str:
     """Run one isolated call with the message on standard input; the result text."""
     if command[0].rstrip(" .").lower().endswith(BATCH_SUFFIXES):
         raise ClaudeError(UPDATING)
@@ -252,28 +256,35 @@ def run(command: list[str], message: str, timeout_seconds: float) -> str:
     with tempfile.TemporaryFile(prefix="lca-claude-stdin-") as stdin_file:
         stdin_file.write(message.encode("utf-8"))
         stdin_file.seek(0)
-        return _run(command, stdin_file, timeout_seconds)
+        return _run(command, stdin_file, timeout_seconds, guard)
 
 
-def _run(command: list[str], stdin_file: Any, timeout_seconds: float) -> str:
+def _run(command: list[str], stdin_file: Any, timeout_seconds: float, guard: AbstractContextManager) -> str:
     if command[0].rstrip(" .").lower().endswith(BATCH_SUFFIXES):
         raise ClaudeError(UPDATING)
     with tempfile.TemporaryDirectory(prefix="lca-claude-",
                                      ignore_cleanup_errors=True) as empty_directory:
         try:
-            completed = subprocess.run(
-                command, stdin=stdin_file, capture_output=True,
-                text=True, encoding="utf-8", errors="replace", cwd=empty_directory,
-                env=child_environment(), timeout=timeout_seconds, check=False,
-                creationflags=NO_WINDOW)
+            environment = child_environment()
+            with guard:
+                child = subprocess.Popen(
+                    command, stdin=stdin_file, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, encoding="utf-8", errors="replace", cwd=empty_directory,
+                    env=environment, creationflags=NO_WINDOW)
+            with child:
+                try:
+                    stdout, stderr = child.communicate(timeout=timeout_seconds)
+                except BaseException:
+                    child.kill()
+                    raise
         except subprocess.TimeoutExpired:
             raise TimedOut("claude did not finish within the timeout") from None
         except OSError:
             raise ClaudeError("claude could not be started") from None
-    if completed.returncode != 0:
-        _check_login(completed.stdout + " " + completed.stderr)
-        raise ClaudeError(f"claude exited with code {completed.returncode}")
-    return _result_of(completed.stdout)
+    if child.returncode != 0:
+        _check_login(stdout + " " + stderr)
+        raise ClaudeError(f"claude exited with code {child.returncode}")
+    return _result_of(stdout)
 
 
 def claude_handler(config: ClaudeConfig, names: Callable[[], NameFinder] = local_names):
@@ -282,7 +293,7 @@ def claude_handler(config: ClaudeConfig, names: Callable[[], NameFinder] = local
             raise StageSkipped("Claude analysis is disabled in the configuration")
         outgoing = prepare(context, names)
         markdown = analyse(config, context.manifest.job_id, outgoing.text,
-                           remove_names=outgoing.remove_names)
+                           remove_names=outgoing.remove_names, guard=summary_start(context, outgoing))
         return write_analysis(context, markdown, outgoing, PROVIDER, config.model)
     return handle
 

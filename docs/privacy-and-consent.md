@@ -63,7 +63,9 @@ lca ingest --everyone-agreed "<file>"     # one file at a time, on purpose
 ```
 
 Add `--summary` only with separate permission. With remote transcription configured,
-add `--send-audio-to HOST` using the configured SSH name. Check all destinations first.
+add `--send-audio-to HOST` using the configured SSH name. To allow a draft note,
+add `--notes-folder "PATH"` with the configured inbox path. Leaving the folder
+out of a full confirmation keeps the note on hold. Check all destinations first.
 The recording keeps its permissions for that host, summary service and notes folder.
 Missing or different destinations hold the affected work. Restart after changing settings,
 then confirm again on the recording page or with `lca consent`. A transfer already
@@ -71,12 +73,30 @@ under way cannot be recalled.
 
 Before beta 8 the program could save a second computer or notes folder
 without asking. Older recordings need a fresh yes for unfinished work at
-either destination. Your other answers stay in place.
+either destination. To keep the remark, name choices, summary and live help,
+use the recording page or the destinations-only command. For example, for
+a recording of just yourself with both destinations configured, use
+
+```bash
+lca consent JOB --only-me --destinations --send-audio-to HOST --notes-folder "PATH"
+```
+
+Replace JOB, HOST and PATH with the recording ID, configured SSH name and
+configured folder. Use `--everyone-agreed` instead if everyone on the call
+agreed. Omit the option for a destination you have not configured. The command
+prints where audio and notes may go. A full `lca consent` replaces the other
+answers. To allow a different summary service, use `lca summary JOB --on`.
 
 On a recording's page, a yes also depends on the previous answer and the
 summary service you saw. If either changed, the page shows the current
 details and asks you to check again. You can always switch a summary off,
-withdraw consent or delete the recording.
+withdraw consent or delete the recording. The same check applies to a yes
+from the command line. If an older page cannot send an Ask question, reload
+it. A new yes to live help starts a fresh draft from that point.
+
+The last check is made as the program starts the summary or card, or creates
+the note. Switching off a summary before a new note is created leaves it out.
+The program never rewrites an existing note.
 
 The answer, its time and the remark are kept in `consent/<job>.json` in the
 runtime folder, and shown in the draft note. If that file is missing or cannot be
@@ -91,7 +111,8 @@ lca delete <job> --yes
 
 **Withdrawn** stops a running recording within a second or two, stops further
 processing, and removes the transcript and analysis. The audio is held. If it was
-a mistake, confirm again and the recording is processed from the start. Without recording
+a mistake and you have fresh consent, confirm again on the page or add
+`--reconfirm` to a full `lca consent` command. Processing starts over. Without recording
 consent, the page blocks playback and the command line blocks transcription replay.
 A hold on a transfer alone still allows local playback with recording consent.
 

@@ -412,6 +412,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         self._json(self.server.service.set_live_help(_text(body, "job_id"),
                                                      _text(body, "choice"), _text(body, "note"),
+                                                     consent_revision=_text(body, "consent_revision"),
                                                      **_live_names(body)))
 
     def post_change_device(self) -> None:
@@ -425,7 +426,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json({})
 
     def post_resume(self) -> None:
-        self.server.service.resume_recording(_text(self._body(), "job_id"))
+        body = self._body()
+        self.server.service.resume_recording(_text(body, "job_id"), _text(body, "pause_id"))
         self._json({})
 
     def post_notice(self) -> None:
@@ -483,15 +485,15 @@ class Handler(BaseHTTPRequestHandler):
     def post_live_help_ask(self) -> None:
         self._live_help_on()
         body = self._body()
+        revision = _text(body, "revision")
+        if not revision:
+            raise RequestError("Live help changed. Reload the page and check the answer.", 409)
         generation = body.get("generation")
         if generation is not None and type(generation) is not int:
             raise RequestError("the request is malformed")
-        # Older pages send only the job, generation and ticks.
-        extended = any(key in body for key in ("question", "span", "follow", "revision"))
         self._json(self.server.service.live_help_ask(
             _text(body, "job_id"), generation, _ticked(body), _text(body, "question"),
-            _text(body, "span"), _text(body, "follow"),
-            _text(body, "revision") if extended else None))
+            _text(body, "span"), _text(body, "follow"), revision))
 
     def post_live_help_web_words(self) -> None:
         self._live_help_on()

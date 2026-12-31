@@ -161,7 +161,7 @@ know whether they really agreed, so it does what a program can do:
 - Without a yes, no recording starts, and an added file is only stored.
 - Consent can be withdrawn. The program then removes its transcript and summary and doesn't
   process the recording any more. The file stays. Playback requires renewed consent.
-- Summaries start off. Tick the box for this recording or use `--summary`. For a second computer, include `--send-audio-to HOST` on the command line.
+- Summaries start off. Tick the box for this recording or use `--summary`. For a second computer, include `--send-audio-to HOST` on the command line. To allow draft notes, add `--notes-folder "PATH"`. Use [`--destinations`](docs/privacy-and-consent.md) to keep the other answers on an existing recording.
 - The answer, its time and your remark are kept with the recording.
 
 What it can't undo: a finished note in Obsidian (it holds the whole transcript), the original

@@ -215,7 +215,7 @@ def test_claude_never_opens_a_window_of_its_own(monkeypatch: pytest.MonkeyPatch)
         raise OSError
 
     monkeypatch.setattr(claude_cli, "NO_WINDOW", 0x08000000)
-    monkeypatch.setattr(claude_cli.subprocess, "run", run)
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", run)
     with pytest.raises(ClaudeError):
         claude_cli.run(["claude"], "text", 1.0)
     assert seen["creationflags"] == 0x08000000
@@ -280,7 +280,7 @@ def test_windows_fallbacks_and_incomplete_update(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("ext", [".cMd", ".BAT", ".cmd. "])
 def test_even_a_direct_call_cannot_start_batch(ext, monkeypatch):
-    monkeypatch.setattr(claude_cli.subprocess, "run", lambda *a, **k: pytest.fail("batch file"))
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", lambda *a, **k: pytest.fail("batch file"))
     with pytest.raises(ClaudeError, match="launcher"):
         claude_cli.run(["claude" + ext], "nothing", 1)
 

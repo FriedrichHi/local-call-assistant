@@ -155,7 +155,7 @@ class RecordingSpool:
             lock.release()
 
     # ----- consent -----------------------------------------------------
-    def confirm_consent(self, job_id: str, consent: Consent, *, check: ConsentCheck | None = None) -> None:
+    def confirm_consent(self, job_id: str, consent: Consent, *, check: ConsentCheck) -> None:
         """Record a fresh confirmation for a finished or imported recording."""
         self.load(job_id)
         previous = self.consent.get(job_id)
@@ -164,8 +164,7 @@ class RecordingSpool:
             if not consent.summary:
                 self._clean_up(job_id)
             return
-        if check:
-            check(previous)  # refuse a stale page before starting cleanup
+        check(previous)  # refuse a stale page before starting cleanup
         # After a withdrawal: only once nothing works on the job any more and
         # its results are gone. Otherwise a worker that is still running could
         # see the new consent and keep a result from before the withdrawal.
@@ -243,7 +242,14 @@ class RecordingSpool:
 
     def mark_deleted(self, job_id: str) -> None:
         """Only the mark: nothing may use the job from now on. delete() does the rest."""
-        self.consent.mark_deleted(job_id, self._audio_checksums(job_id))
+        try:
+            checksums = self._audio_checksums(job_id)
+        except (KeyError, FileNotFoundError):
+            current = self.consent.get(job_id)
+            if current and current.state is ConsentState.DELETED:
+                return
+            raise
+        self.consent.mark_deleted(job_id, checksums)
 
     def _audio_checksums(self, job_id: str) -> tuple[str, ...]:
         self._require_job(job_id)

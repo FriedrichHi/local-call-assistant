@@ -265,7 +265,10 @@ The old device stays in use while the new one opens. Opening can take up
 to ten seconds. A microphone then has three seconds to send samples, even if they
 are quiet. An output can open before
 anything plays there. Check its level when you hear the call. If the change
-fails, the page says why and keeps the previous choice.
+fails, the page says why and keeps the previous choice. If two devices
+share a name and the list changes before a device opens, choose again.
+Windows can still show exactly the same list after two identical devices
+have traded places.
 
 You can also change devices while paused. The recorder checks the new device
 but keeps no sound from the pause. Press **Continue** when ready. Changes stay
@@ -282,9 +285,15 @@ recording open. Otherwise it stops and saves. In a pause that minute doesn't run
   minute, the recording is stopped and saved. The page cannot tell whether you are
   looking at it: stop the recording when the conversation is over.
 - **Pause** leaves that time out of the file. Use it when someone joins, until you
-  have asked them. After **Continue**, wait a fifth of a second before
-  speaking. Both sides leave out that extra time to allow for sound that
-  reaches the recorder late. This applies to the live text too.
+  have asked them. **Continue** applies only to the pause shown. Wait a
+  fifth of a second before speaking in case the driver has no usable clock.
+- The recorder uses the time each device captured its sound. If the driver
+  gives zero, a time in the future or a first sample more than two seconds
+  old, the recorder uses the callback time and allows 200 ms for delay.
+  Longer delays with missing or wrong timestamps can still let earlier
+  sound through. Both sides restart together after a pause or sleep.
+- A yes to live help during a call starts the draft and Ask with fresh
+  sound. This leaves the recording itself intact.
 - **All sound counts**: music or a notification is recorded too.
 - A Bluetooth microphone can be 0.1 to 0.2 seconds behind the other side. After the
   computer was busy for more than two seconds, one side can be late for a while too;

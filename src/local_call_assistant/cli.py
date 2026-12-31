@@ -15,6 +15,7 @@ import re
 import shlex
 import sys
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from local_call_assistant.config import Config, config_path, load_config
@@ -29,6 +30,7 @@ from local_call_assistant.integrations.obsidian import existing_note, note_handl
 from local_call_assistant.models import PROCESSABLE_STATUSES, StageStatus
 from local_call_assistant.privacy.deidentify import DeidentifyError
 from local_call_assistant.processing import STAGE_ORDER, Pipeline, StageSkipped
+from local_call_assistant.storage.consent_store import expect_revision
 from local_call_assistant.storage.ingest import ingest_directory, ingest_file
 from local_call_assistant.storage.spool import RecordingSpool, SpoolError
 from local_call_assistant.transcription import transcription_handler
@@ -79,8 +81,20 @@ def _consent_dict(spool: RecordingSpool, job_id: str) -> dict[str, object] | Non
 def cmd_consent(config: Config, args: argparse.Namespace) -> int:
     spool = RecordingSpool(config.runtime_root)
     if args.state != ConsentState.WITHDRAWN:
-        spool.confirm_consent(args.job, _confirmation(config, args))
-        _print_summary_choice(config, spool, args.job, args.home)
+        previous = spool.consent.get(args.job)
+        if previous and previous.state is ConsentState.WITHDRAWN and not args.reconfirm:
+            raise ValueError("Consent was withdrawn. Add --reconfirm only if you have fresh consent.")
+        check = expect_revision(previous)
+        answer = _confirmation(config, args)
+        if args.destinations:
+            if args.summary or args.no_summary or args.remark:
+                raise ValueError("--destinations keeps the existing summary choice and remark")
+            spool.load(args.job)
+            spool.consent.confirm_destinations(args.job, answer, check=check)
+        else:
+            spool.confirm_consent(args.job, answer, check=check)
+            _print_summary_choice(config, spool, args.job, args.home)
+        print(f"Audio: {answer.audio_destination}. Notes folder: {answer.note_destination or 'none'}")
         print(f"{args.job}: consent recorded ({args.state}); run 'lca process {args.job}'")
         return 0
     finished = spool.withdraw_consent(args.job, args.remark)
@@ -96,7 +110,15 @@ def _confirmation(config: Config, args: argparse.Namespace) -> Consent:
         raise ValueError(f"to approve sending the complete recording, add "
                          f"--send-audio-to {config.homeserver.host}")
     summary = config.summaries_by is not None and args.summary
-    return confirmed_now(ConsentState(args.state), args.remark, summary=summary, config=config)
+    answer = confirmed_now(ConsentState(args.state), args.remark, summary=summary, config=config)
+    if args.notes_folder:
+        if str(Path(args.notes_folder).resolve()) != answer.note_destination:
+            raise ValueError("the notes folder does not match the configured inbox")
+    elif answer.note_destination:
+        if getattr(args, "destinations", False):
+            raise ValueError(f'approve the notes folder with --notes-folder "{answer.note_destination}"')
+        answer = replace(answer, note_destination="")
+    return answer
 
 
 def _lca(home: str | None) -> str:
@@ -132,9 +154,9 @@ def cmd_summary(config: Config, args: argparse.Namespace) -> int:
     if args.on and config.summaries_by is None:
         raise ValueError("no service for summaries is switched on in the configuration file")
     spool = RecordingSpool(config.runtime_root)
-    # No page wording to bind here. The store applies the call's choice under its lock.
+    check = expect_revision(spool.consent.get(args.job)) if args.on else None
     finished = spool.set_summary(args.job, args.on, config.summary_recipient,
-                                 remove_names=False, default=config.privacy.remove_names)
+                                 remove_names=False, default=config.privacy.remove_names, check=check)
     print(f"{args.job}: summary switched {'on' if args.on else 'off'}")
     if not finished:
         print(UNFINISHED_MESSAGE)
@@ -242,8 +264,10 @@ def cmd_process(config: Config, args: argparse.Namespace) -> int:
             print(f"{job_id}  stopped: consent was withdrawn")
             continue
         if held := pipeline.held_destination(manifest):
-            print(f"{job_id} held for {held}. Check the destinations in config.toml and "
-                  f"confirm again with lca consent {job_id}.")
+            action = (f"summary {job_id} --on" if held == "analysis" else
+                      f"consent {job_id} --destinations adding --everyone-agreed or --only-me, "
+                      "--send-audio-to HOST and --notes-folder PATH where configured")
+            print(f"{job_id} held for {held}. Check config.toml and run {_lca(args.home)} {action}.")
         summary = {name: str(manifest.stage(name).status) for name in STAGE_ORDER}
         failed |= "failed" in summary.values()
         print(f"{job_id}  " + " ".join(f"{k}={v}" for k, v in summary.items()))
@@ -429,6 +453,9 @@ def parser() -> argparse.ArgumentParser:
     _add_consent_options(ingest, required=False)
     consent = sub.add_parser("consent", help="confirm or withdraw consent for a recording")
     consent.add_argument("job")
+    mode = consent.add_mutually_exclusive_group()
+    mode.add_argument("--destinations", action="store_true", help="keep all other answers")
+    mode.add_argument("--reconfirm", action="store_true", help="replace a withdrawal with fresh consent")
     _add_consent_options(consent, required=True).add_argument(
         "--withdrawn", dest="state", action="store_const", const=str(ConsentState.WITHDRAWN),
         help="stop processing and remove the transcript and analysis")
@@ -482,6 +509,7 @@ def _add_consent_options(command: argparse.ArgumentParser, *, required: bool):
     group.add_argument("--only-me", dest="state", action="store_const",
                        const=str(ConsentState.ONLY_ME), help="nobody else can be heard")
     command.add_argument("--remark", default="", help="for example who agreed, and how")
+    command.add_argument("--notes-folder", metavar="PATH", help="approve the configured draft notes folder")
     command.add_argument("--send-audio-to", metavar="HOST",
                          help="approve the configured second computer for the full recording")
     summaries = command.add_mutually_exclusive_group()

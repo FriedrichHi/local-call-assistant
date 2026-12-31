@@ -39,6 +39,11 @@ def apply_marks(spool: RecordingSpool, job_id: str) -> None:
         return
     _remove(_derived_files(spool, job_id))
     if consent.state is ConsentState.DELETED:
+        # Finalization can have sealed the audio since the first deletion mark.
+        if spool.manifest_path(job_id).exists():
+            checksums = spool._audio_checksums(job_id)
+            if not set(checksums).issubset(consent.audio_sha256):
+                spool.consent.mark_deleted(job_id, checksums)
         _remove(_own_files(spool, job_id))
     else:
         _reset_stages(spool, job_id)

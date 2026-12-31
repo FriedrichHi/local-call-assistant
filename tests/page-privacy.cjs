@@ -347,7 +347,7 @@ test("the open live choices show the submitted modes and warn before loosening",
   const proposal = find("help-proposed");
   assert.match(proposal.textContent, /Ask.*sent as they are.*Web.*taken out/);
   assert.doesNotMatch(proposal.textContent, /currently/);
-  run(`showRecording({...recording.status, live_help:{choice:"asked"}, help_revision:"yes",
+  run(`showRecording({...recording.status, live_help:{choice:"asked"}, help_revision:"yes", consent_revision:"record",
       remove_names:true, web_remove_names:true})`);
   find("help-change").handlers.click();
   assert.match(proposal.textContent, /currently/);
@@ -355,6 +355,7 @@ test("the open live choices show the submitted modes and warn before loosening",
   run('showRecording({...recording.status, name_choices:{...modes, live_help_remove_names:true}})');
   assert.match(proposal.textContent, /Ask.*sent as they are.*Web.*taken out/);
   await run('chooseLiveHelp("already")');
+  assert.equal(run("posts[0].consent_revision"), "record");
   assert.equal(run("posts[0].live_help_remove_names"), false);
   assert.equal(run("posts[0].web_remove_names"), true);
 });
@@ -375,8 +376,10 @@ test("both Web presses carry the revision from the proposal and label the except
   assert.equal(web.children[1].children[1].text, "Private words sent as confirmed");
 });
 
-test("a refused summary refreshes even an unfinished answer", async () => {
-  const {run} = page();
+for (const offline of [false, true]) test("refused controls disabled before refresh, offline=" + offline, async () => {
+  const {run, find} = page();
+  const control = {disabled:false};
+  find("detail").querySelectorAll = () => [control];
   await run(`
     const location = {hash:"#j"};
     document.body.matches = () => false;
@@ -384,14 +387,18 @@ test("a refused summary refreshes even an unfinished answer", async () => {
     byId("detail").querySelector = () => true;
     const job = {job_id:"j", confirmed:true, summaries_by:"Claude", destinations:"old",
       stages:{note:{status:"pending"}, analysis:{status:"pending"}, transcription:{status:"pending"}}, segments:[], messages:[]};
-    let sent, approve;
+    let sent, approve, disabledAtRefresh;
     el = (tag,attrs) => {
       if (attrs?.text === "Let Claude write a summary") approve = attrs.on.click;
       return {};
     };
     job.started_at = "2026-01-01";
     api = async (path, body) => {
-      if (!body) return {...job, destinations:"new"};
+      if (!body) {
+        disabledAtRefresh = byId("detail").querySelectorAll()[0].disabled;
+        if (${offline}) throw Error("offline");
+        return {...job, destinations:"new"};
+      }
       sent = body.destinations;
       readAnswer(409, {error:"Check again"});
     };
@@ -400,5 +407,17 @@ test("a refused summary refreshes even an unfinished answer", async () => {
     approve()
   `);
   assert.equal(run("sent"), "old");
-  assert.match(run("shown"), /"new"/);
+  assert.ok(run("disabledAtRefresh"));
+  if (offline) assert.ok(control.disabled);
+  else assert.match(run("shown"), /"new"/);
+});
+
+test("Continue names the displayed pause, Pause needs no id", async () => {
+  const {find,run} = soundPage();
+  run('showRecording(active)');
+  await find("rec-pause").handlers.click();
+  run('showRecording({...active, state:"paused", pause_id:"pause-one"})');
+  await find("rec-pause").handlers.click();
+  assert.equal(run("posts[0].pause_id"), undefined);
+  assert.equal(run("posts[1].pause_id"), "pause-one");
 });

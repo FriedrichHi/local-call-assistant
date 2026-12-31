@@ -196,12 +196,17 @@ def test_trial_sends_only_filtered_invention(controls, tmp_path, finder, monkeyp
 def test_trial_shows_no_raw_errors(controls, monkeypatch, finder, failure, words):
     pytest.importorskip("numpy")
 
-    def failed(*args, **kwargs):
-        if failure == "timeout":
-            raise subprocess.TimeoutExpired("private", 1)
-        return subprocess.CompletedProcess([], 1, "private output", failure + " private")
+    class Child:
+        returncode = 1
+        __enter__ = lambda self: self
+        __exit__ = kill = lambda self, *args: None
 
-    monkeypatch.setattr(subprocess, "run", failed)
+        def communicate(self, timeout):
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired("private", 1)
+            return "private output", failure + " private"
+
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *args, **kwargs: Child())
     reply = controls.check("trial")["message"]
     assert words in reply and "private" not in reply
 
