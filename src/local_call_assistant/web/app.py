@@ -139,6 +139,7 @@ def serve(config: Config, pipeline: Pipeline, *, open_browser: bool,
         if controls is not None:
             controls.updates.close()
             controls.download.cancel()
+            controls.speakers.cancel()
             controls.speech.cancel()
         if service.live_help is not None:
             service.live_help.dispose("The page closed.")

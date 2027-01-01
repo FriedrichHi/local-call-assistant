@@ -213,7 +213,7 @@ def test_trial_shows_no_raw_errors(controls, monkeypatch, finder, failure, words
 
 def test_routes_and_busy_guards(controls, monkeypatch):
     routes = [(verb, path, local) for verb, path, _, local in ROUTE_SPECS
-              if "check|" in path or path.endswith("download")]
+              if "check|" in path or "(download|speakers)" in path]
     assert len(routes) == 3 and all(local for _, _, local in routes)
     handler = SimpleNamespace(server=SimpleNamespace(controls=controls), _body=lambda: {"path": "x"})
     with pytest.raises(RequestError):
@@ -223,7 +223,8 @@ def test_routes_and_busy_guards(controls, monkeypatch):
     for state in ("recording", "paused", "saving", "setup"):
         controls.service.recorder_status = lambda: {"state": state}
         controls.setup = SimpleNamespace(running=lambda: state == "setup")
-        for action in (controls.start_download, lambda: controls.check("check"),
+        for action in (controls.start_download, lambda: controls.start_download(speakers=True),
+                       lambda: controls.check("check"),
                        lambda: controls.check("trial")):
             with pytest.raises(RequestError, match="recording or setup"):
                 action()

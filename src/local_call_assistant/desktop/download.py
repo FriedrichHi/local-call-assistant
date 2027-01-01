@@ -8,10 +8,11 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from local_call_assistant import settings
+from local_call_assistant import settings, speaker_model
 
 NAME_MB = 355
 NAME_STEPS = ("Downloading the name model", "Checking the tokenizer",
@@ -130,6 +131,71 @@ class Download:
                 self._message = "The model failed its self test. Check the installation."
             else:
                 self._message = "Download failed. Check your connection and disk space, then try again."
+
+
+class SpeakerDownload(Download):
+    """Keep the worker alive through cancellation so it can remove both temporary files."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__((), ("Downloading the speaker model", "Checking the model"), 68)
+        self.root = root
+        self.stop = threading.Event()
+        self._percent = 0
+
+    def reserve(self) -> bool:
+        with self._lock:
+            if not super().reserve():
+                return False
+            self.stop.clear()
+            self._percent = 0
+            return True
+
+    def launch(self) -> dict[str, Any]:
+        try:
+            threading.Thread(target=self._install, daemon=False).start()
+        except RuntimeError:
+            with self._lock:
+                self._launching = False
+                self._message = "Could not start the download."
+        return self.state()
+
+    def cancel(self, run: int | None = None) -> dict[str, Any]:
+        with self._lock:
+            if self._launching and run in (None, self._run):
+                self.stop.set()
+            if run is None:  # shutdown needs no disk check
+                return super().state()
+        return self.state()
+
+    def running(self) -> bool:
+        return super().state()["running"]
+
+    def _progress(self, size: int) -> None:
+        with self._lock:
+            self._percent = min(99, 100 * size // speaker_model.ARCHIVE_SIZE)
+            self._done = int(size == speaker_model.ARCHIVE_SIZE)
+            self._message = (self.steps[1] if self._done else
+                             f"{self.steps[0]} ({size // 1_000_000} of 68 MB)")
+
+    def _install(self) -> None:
+        try:
+            if shutil.disk_usage(self.root).free < speaker_model.ARCHIVE_SIZE + speaker_model.SIZE:
+                message = "Make room for 172 MB and try again."
+            else:
+                speaker_model.install(self.root, self.stop, self._progress)
+                message = "The speaker model is ready. Turn on Tell voices apart and save."
+        except Exception:  # Never expose download URLs, local paths or library messages.
+            message = ("Download cancelled." if self.stop.is_set() else
+                       "Download or model check failed. Check your connection and disk space, then try again.")
+        with self._lock:
+            self._message = message
+            self._launching = False
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            state = {**super().state(), "percent": self._percent}
+        ready = not state["running"] and speaker_model.valid(speaker_model.path(self.root))
+        return {**state, "ready": ready, "done": state["total"] if ready else state["done"]}
 
 
 class SpeechDownload(Download):

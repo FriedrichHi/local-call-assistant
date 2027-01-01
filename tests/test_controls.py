@@ -54,7 +54,7 @@ def test_these_routes_are_checked_like_all_others_and_stay_on_this_computer(page
                               cookie="", host=host, origin=PUBLIC)
     elsewhere = headers["set-cookie"].split(";")[0]
     for route in CONTROL_ROUTES:
-        path = _example(route).replace("check|trial|notice", "check")
+        path = _example(route).replace("check|trial|notice", "check").replace("download|speakers", "download")
         path = path.replace("controls.js|controls.css|sources.js|setup.js|setup.css|updates.js", "setup.js")
         assert not route.public
         assert page.call(route.method, path, host="evil.example")[0] == 421
@@ -480,7 +480,7 @@ def test_settings_are_shown_saved_and_take_effect_by_starting_again(
         page: Page, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     made, ends = with_controls(page, monkeypatch, desktop=True)
     shown = page.json("GET", "/api/app/settings")
-    assert shown["values"] == {"mark_speakers": False, "terms": "", "transcription": True,
+    assert shown["values"] == {"speakers": False, "mark_speakers": False, "terms": "", "transcription": True,
                                "model": "small", "language": "",
                                "device": "auto", "live": False, "summaries": False,
                                "remove_names": True, "web_remove_names": True,
@@ -931,3 +931,28 @@ def test_closing_the_last_window_waits_for_a_speech_download(speech_controls, mo
     while c.outcome is None and time.monotonic() < deadline:
         time.sleep(0.01)
     assert c.outcome == CLOSED
+
+
+def test_speaker_download_requires_a_local_click_and_shares_the_download_slot(speech_controls, monkeypatch):
+    controls = speech_controls
+    routes = [(verb, local) for verb, path, _, local in controls_module.ROUTE_SPECS
+              if re.fullmatch(path, "/api/app/settings/speakers")]
+    assert routes == [("GET", True), ("POST", True)]
+    handler = Mock()
+    handler.server.controls = controls
+    launch = Mock(return_value={})
+    monkeypatch.setattr(controls.speakers, "launch", launch)
+    controls_module.get_download(handler, "speakers")
+    handler._body.return_value = {"url": "other"}
+    with pytest.raises(controls_module.RequestError):
+        controls_module.post_download(handler, "speakers")
+    launch.assert_not_called()
+    handler._body.return_value = {}
+    controls_module.post_download(handler, "speakers")
+    launch.assert_called_once()
+    assert controls.busy() == "download"
+    with pytest.raises(controls_module.RequestError):
+        controls.start_speech("small")
+    handler._body.return_value = {"cancel": 1}
+    controls_module.post_download(handler, "speakers")
+    assert controls.speakers.stop.is_set()

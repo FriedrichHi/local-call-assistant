@@ -8,9 +8,9 @@ const source = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant
 const html = fs.readFileSync(path.join(__dirname, "../src/local_call_assistant/web/static/page.html"), "utf8");
 
 const FILE = {
-  values: { terms: "", mark_speakers: false, call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
+  values: { terms: "", mark_speakers: false, speakers: false, call_end: "auto", transcription: true, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
-  defaults: { terms: "", mark_speakers: false, call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
+  defaults: { terms: "", mark_speakers: false, speakers: false, call_end: "auto", transcription: false, model: "small", language: "", device: "auto", live: false,
     summaries: false, live_help: false, remove_names: true, web_remove_names: true, inbox: "" },
   models: [{ name: "small", megabytes: 464, about: "good", here: true }],
   live_model: { name: "small", megabytes: 464, here: true },
@@ -46,7 +46,7 @@ async function openWindow(change = {}, desktop = false) {
   const find = (id) => {
     if (!elements.has(id)) {
       const select = ["set-model", "set-language", "set-device", "set-call_end", "claude-choice"].includes(id);
-      const box = /^set-(mark_speakers|transcription|live|summaries|live_help|remove_names|web_remove_names|icon-.*)$/.test(id);
+      const box = /^set-(speakers|mark_speakers|transcription|live|summaries|live_help|remove_names|web_remove_names|icon-.*)$/.test(id);
       elements.set(id, Object.assign(made(select ? "SELECT" : "INPUT"), { type: box ? "checkbox" : "" }));
     }
     return elements.get(id);
@@ -69,6 +69,7 @@ async function openWindow(change = {}, desktop = false) {
       if (address.startsWith("/api/app/settings/")) {
         const action = address.split("/").pop();
         (app.actions ||= []).push([action, options.body ? JSON.parse(options.body) : null]);
+        if (action === "speakers") return { status: 200, json: async () => structuredClone(file.speakers) };
         if (action === "speech") return { status: 200, json: async () => structuredClone(file.speech) };
         const response = { notice: { warn: true }, check: { lines: ["Found"], can_try: true },
           trial: { message: "It works." } };
@@ -445,4 +446,36 @@ test("only typed terms go back to Settings", async () => {
   page.pick("terms", "Vulori\nLumo");
   await page.save();
   assert.deepEqual(page.sent, [{terms:"Vulori\nLumo"}]);
+});
+
+test("voices need a separate download click, cancellation follows the run, then a separate yes", async () => {
+  const page = await openWindow();
+  assert.match(html, /68 MB to download, 104 MB on disk/);
+  const field = page.find("set-speakers");
+  assert.equal(field.disabled, true);
+  assert.ok(!page.app.actions.some(([what]) => what === "speakers"));
+  const button = page.find("speakers-download");
+  page.file.speakers = {running:true, run:4, percent:31, message:"Downloading"};
+  button.fire("click");
+  await page.settle();
+  assert.deepEqual(page.app.actions.at(-1), ["speakers", {}]);
+  assert.equal(page.find("speakers-progress").hidden, false);
+  assert.equal(page.find("speakers-progress").value, 31);
+  page.file.speakers = {running:false, run:4, message:"Cancelled"};
+  page.find("speakers-cancel").fire("click");
+  await page.settle();
+  assert.deepEqual(page.app.actions.at(-1), ["speakers", {cancel:4}]);
+  assert.equal(page.find("speakers-state").textContent, "Cancelled");
+  assert.equal(field.disabled, true);
+  page.file.speakers = {running:true, run:5, done:1, total:2, message:"Checking"};
+  button.fire("click");
+  await page.settle();
+  page.file.speakers = {running:false, run:5, ready:true, message:"Ready"};
+  await page.poll();
+  assert.equal(field.disabled, false);
+  assert.equal(field.checked, false);
+  assert.equal(button.hidden, true);
+  page.turn("speakers", true);
+  await page.save();
+  assert.deepEqual(page.sent, [{speakers:true}]);
 });

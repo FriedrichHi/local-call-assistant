@@ -725,3 +725,37 @@ test("the recording row explains a lost connection and offers the existing retry
   assert.equal(run("state(job)[0]"), run("message"));
   assert.equal(run("results(job, f => f)[0].children.at(-1).text"), "Try again");
 });
+
+test("a name is text on every matching line, only saved to this job, and clearing restores the number", async () => {
+  const {run, find} = page();
+  run(`
+    el = (tag, options, ...children) => ({tag, ...options, children,
+      addEventListener(event, fn) { this[event] = fn; }});
+    const posts = [];
+    api = async (path, body) => posts.push({path, ...body});
+    const job = { job_id:"abc", transcript_revision:"one", segments:[
+      {text:"Speaker 1: Blue", speaker:0}, {text:"You: Grey"}, {text:"Speaker 1: Red", speaker:0}],
+      voices:[{speaker:0, name:"", seconds:8, sample:[2,6]}] };
+    const items = job.segments.map(transcriptLine);
+    const row = voiceFields(job, items).children[0];
+    const input = row.children[0];
+    const words = () => items.map(i => i.children[1].textContent || i.children[1].text).join("|");
+  `);
+  assert.equal(run("input.placeholder"), "Speaker 1");
+  assert.match(run("voiceFields(job, items).children.at(-1).text"), /Unreliable when several people talk over each other/);
+  assert.equal(run("input.maxlength"), 60);
+  await run('input.value = "<b>Zela</b>"; input.blur()');
+  assert.equal(run("words()"), "<b>Zela</b>: Blue|You: Grey|<b>Zela</b>: Red");
+  assert.deepEqual(JSON.parse(run("JSON.stringify(posts)")),
+    [{path:"/api/jobs/abc/speaker", revision:"one", speaker:0, name:"<b>Zela</b>"}]);
+  await run('input.value = ""; input.blur()');
+  assert.equal(run("words()"), "Speaker 1: Blue|You: Grey|Speaker 1: Red");
+  const player = find("player");
+  player.play = async () => {};
+  run("row.children[2].on.click()");
+  assert.equal(player.currentTime, 2);
+  player.currentTime = 6;
+  find("transcript").children = [];
+  run("playerCard({confirmed:true,segments:[]}).on.timeupdate({target:byId('player')})");
+  assert.equal(player.paused, true);
+});

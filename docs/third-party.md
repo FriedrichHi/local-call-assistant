@@ -1,9 +1,29 @@
-# Licences of what it downloads
+# Third-party licences
 
-This repository contains only its own code, under the [MIT licence](../LICENSE). Installing it
-downloads libraries, and using it downloads two models. Each has its own licence. Checked on
+The project's own code is under the [MIT licence](../LICENSE). The speaker
+engine includes a port under Apache-2.0. Libraries and models each have their
+own licence. The original list was checked on
 26 December 2026 against the installed packages, PyPI and the model pages; it is not legal
 advice.
+
+## Speaker engine
+
+[`speakers.py`](../src/local_call_assistant/speakers.py) adapts the windowing,
+speaker cache, frame selection and inference logic from
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/tree/master/sherpa-onnx/csrc)
+(`nemotron-diarization.cc`, `nemotron-diarization-model.cc` and their headers).
+Copyright (c) 2026 Xiaomi Corporation and Pingfeng Luo.
+The [Apache License 2.0](../src/local_call_assistant/licenses/sherpa-onnx-LICENSE.txt)
+applies to the port. The Python version uses NumPy, supports only the 30.4 second
+profile and numbers speakers in order of first speech.
+
+The engine takes a local ONNX export of
+[NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)
+(OpenMDW-1.1). Settings offers the separate
+[sherpa-onnx int8 export](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-nemotron-3-diarization-int8-2026-12-21.tar.bz2)
+from GitHub. Only **Download** fetches it. The app checks the archive and
+the single ONNX file against the sizes and SHA-256 hashes in
+[`speaker_model.py`](../src/local_call_assistant/speaker_model.py).
 
 ## Page window
 
@@ -43,7 +63,7 @@ They are downloaded from Hugging Face to your computer and are not part of this 
 | [pypdf](https://github.com/py-pdf/pypdf) 7.4.2 | PDF text for call packages, included in Windows setup and optional with the `documents` extra | BSD-3-Clause |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with CTranslate2 | transcription | MIT |
 | [PyAV](https://github.com/PyAV-Org/PyAV) | reading audio files | BSD-3-Clause for its own code. The ready-made Linux package of version 18.1.1 contains FFmpeg with the video encoders x264 and x265, which are under the GPL |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name model | MIT |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | running the name and speaker models | MIT |
 | [tokenizers](https://github.com/huggingface/tokenizers), [huggingface-hub](https://github.com/huggingface/huggingface_hub) | the name model and downloads | Apache-2.0 |
 | [NumPy](https://github.com/numpy/numpy) | audio and numbers | BSD-3-Clause and others |
 | [PyAudioWPatch](https://github.com/s0d3s/PyAudioWPatch) | recording on Windows | Apache-2.0 |

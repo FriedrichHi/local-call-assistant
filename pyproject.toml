@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-call-assistant"
-version = "0.2.0b10"
+version = "0.2.0b11"
 description = "Record or import a call, transcribe it on your own computer, and do nothing without consent"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/local_call_assistant/licenses/sherpa-onnx-LICENSE.txt"]
 dependencies = []
 
 [project.urls]

@@ -339,6 +339,14 @@ class Handler(BaseHTTPRequestHandler):
                                     summary_remove_names=body.get("summary_remove_names") is not False)
         self._json({})
 
+    def post_speaker(self, job_id: str) -> None:
+        body = self._body()
+        if set(body) != {"revision", "speaker", "name"}:
+            raise RequestError("the request is malformed")
+        self.server.service.rename_speaker(job_id, _text(body, "revision"), _number(body, "speaker"),
+                                           _text(body, "name"))
+        self._json({})
+
     def post_summary(self, job_id: str) -> None:
         body = self._body()
         allowed = _flag(body, "allowed")
@@ -687,6 +695,7 @@ ROUTES = (
     _route("GET", f"{JOB}/audio", Handler.get_audio),
     _route("POST", "/api/import", Handler.post_import),
     _route("POST", f"{JOB}/consent", Handler.post_consent),
+    _route("POST", f"{JOB}/speaker", Handler.post_speaker),
     _route("POST", f"{JOB}/summary", Handler.post_summary),
     _route("POST", f"{JOB}/withdraw", Handler.post_withdraw),
     _route("POST", f"{JOB}/delete", Handler.post_delete),

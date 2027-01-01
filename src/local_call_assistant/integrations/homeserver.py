@@ -38,7 +38,7 @@ from local_call_assistant.config import HomeserverConfig, TranscriptionConfig
 from local_call_assistant.integrations import homeserver_server as server
 from local_call_assistant.processing import StageContext, StageSkipped
 from local_call_assistant.transcription import (
-    Transcript, for_recording, transcript_from_dict, write_transcript,
+    Transcript, finish_transcript, for_recording, transcript_from_dict,
 )
 
 SSH_SAFETY_OPTIONS = (
@@ -138,7 +138,7 @@ def homeserver_handler(transcription: TranscriptionConfig, config: HomeserverCon
             raise StageSkipped("transcription is disabled in the configuration")
         result = transcribe_remote(config, transcription, context.audio_path,
                                    context.manifest.sha256, resolve, context)
-        return write_transcript(context.spool.root, context.manifest.job_id, result, "homeserver")
+        return finish_transcript(context, for_recording(transcription, context), result, "homeserver")
     return handle
 
 

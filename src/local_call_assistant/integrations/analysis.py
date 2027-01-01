@@ -64,7 +64,13 @@ def local_names() -> NameFinder:
 def cleaned_transcript(spool: RecordingSpool, outputs: dict[str, Any],
                        names: Callable[[], NameFinder] = local_names, *,
                        remove_names: bool = True) -> Outgoing:
-    lines = [" ".join(s.text.split()) for s in load_segments(spool.root, outputs)]
+    originals: list[str] = []
+    for line in load_segments(spool.root, outputs):
+        if line.continued and originals:
+            originals[-1] += line.text
+        else:
+            originals.append(line.text)
+    lines = [" ".join(text.split()) for text in originals]
     if not any(lines):
         raise StageSkipped("no speech was found in this recording")
     finder = names() if remove_names else None

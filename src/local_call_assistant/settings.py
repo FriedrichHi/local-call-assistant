@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from local_call_assistant import call_programs
+from local_call_assistant import call_programs, speaker_model
 from local_call_assistant.config import (
     CALL_END_MODES, LANGUAGE_PATTERN, LIVE_HELP_RULE_FILE, WHISPER_MODEL_PATTERN, ClaudeConfig, Config,
     LiveConfig, LiveHelpConfig, TranscriptionConfig, _from_dict, checked_terms, config_path,
@@ -92,6 +92,7 @@ ONLY_IN_FILE = (
 
 # What the program does when the file says nothing, for the "Default" marks of the page.
 DEFAULTS = {"terms": "", "mark_speakers": TranscriptionConfig().mark_speakers,
+            "speakers": TranscriptionConfig().speakers,
             "call_start": Config.call_start, "call_end": Config.call_end,
             "transcription": TranscriptionConfig().enabled, "model": TranscriptionConfig().model,
             "language": TranscriptionConfig().language or "", "device": TranscriptionConfig().device,
@@ -125,7 +126,7 @@ def describe(config: Config) -> dict[str, Any]:
         "values": {
             "call_start": config.call_start, "call_end": config.call_end,
             "terms": "\n".join(transcription.terms),
-            "mark_speakers": transcription.mark_speakers,
+            "mark_speakers": transcription.mark_speakers, "speakers": transcription.speakers,
             "transcription": transcription.enabled, "model": str(transcription.model),
             "language": transcription.language or "", "device": str(transcription.device),
             "live": config.live.enabled, "summaries": config.claude.enabled,
@@ -243,7 +244,7 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     for name, value in body.items():
         if name not in now:
             raise SettingsError("the page cannot change this setting")
-        if name in ("remove_names", "web_remove_names", "mark_speakers") and type(value) is not bool:
+        if name in ("remove_names", "web_remove_names", "mark_speakers", "speakers") and type(value) is not bool:
             raise SettingsError("say yes or no")
         if value != now[name]:
             change = _change(name, value, current.runtime_root)
@@ -255,10 +256,17 @@ def changes_from(body: dict[str, Any], current: Config) -> list[Change]:
     return changes
 
 
+def _require_speaker_model(root: Path) -> None:
+    if not speaker_model.valid(speaker_model.path(root)):
+        raise SettingsError("Download the speaker model before turning this on.")
+
+
 def _change(name: str, value: Any, root: Path) -> Change:
     if name in ("remove_names", "web_remove_names"):
         return Change("privacy", name, value)
-    if name == "mark_speakers":
+    if name in ("mark_speakers", "speakers"):
+        if name == "speakers" and value:
+            _require_speaker_model(root)
         return Change("transcription", name, value)
     if name in SWITCHES:
         if not isinstance(value, bool):
@@ -350,6 +358,8 @@ def _checked(runtime_root: Path, text: str, changes: list[Change]) -> Config:
         found = section.get(change.key) if isinstance(section, dict) else object()
         if found != change.value:
             raise SettingsError(_BY_HAND)
+        if change.section == "transcription" and change.key == "speakers" and found:
+            _require_speaker_model(runtime_root)
         if change.section == "obsidian" and change.key == "inbox" and found:
             _folder(found, runtime_root)
     return config

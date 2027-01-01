@@ -60,9 +60,12 @@ class TranscriptionConfig:
     language: str | None = None
     mark_speakers: bool = False
     terms: tuple[str, ...] = field(default=(), repr=False)
+    speakers: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "terms", checked_terms(self.terms))
+        if type(self.speakers) is not bool:
+            raise ValueError("[transcription] speakers must be true or false")
         if type(self.mark_speakers) is not bool:
             raise ValueError("[transcription] mark_speakers must be true or false")
 

@@ -89,6 +89,8 @@ body:not(.summaries) .for-summaries { display: none; }
 .state-done { color: var(--accent); }
 
 audio { width: 100%; margin: .5rem 0; }
+.voice-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .4rem; }
+.voice-row input[type=text] { width: 12rem; max-width: 100%; }
 .transcript { margin: 0; padding: 0; list-style: none; }
 .transcript li { display: flex; gap: .8rem; padding: .25rem 0; }
 .transcript span { flex: 1; cursor: pointer; }
