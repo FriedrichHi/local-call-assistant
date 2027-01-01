@@ -1227,7 +1227,9 @@ function voiceFields(job, items) {
         disabled: !sample, on: { click: () => playFrom(...sample) } }), status);
   });
   return el("div", {}, ...rows, el("p", { class: "hint",
-    text: "If one person got two numbers, give both the same name. Names stay with this recording." }));
+    text: "If one person got two numbers, give both the same name. Names stay with this recording." }),
+  el("p", { class: "hint",
+    text: "Unreliable when several people talk over each other: lines can then show the wrong person. Play a line to check who said it." }));
 }
 
 function results(job, act) {

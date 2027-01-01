@@ -133,6 +133,11 @@ people it was 86%. In real meetings it got 89–91% right, falling
 to 81–83% with 27% overlap. These figures measure turns with known boundaries.
 Short replies and lines containing two voices can be harder.
 
+**It is unreliable when several people talk over each other.** In finished
+transcripts of invented calls with four people and 27% overlap, 22% of the
+speaking time in German and 34% in English stood under the wrong person. With
+two or three people it was 1–4%. Play a line to check who said it.
+
 It sometimes invented an extra speaker, including nine seconds in a
 one-person German call and a fifth person in some four-person English calls.
 It merged two people in one real meeting. It can tell at most eight voices

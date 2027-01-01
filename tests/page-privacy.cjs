@@ -742,6 +742,7 @@ test("a name is text on every matching line, only saved to this job, and clearin
     const words = () => items.map(i => i.children[1].textContent || i.children[1].text).join("|");
   `);
   assert.equal(run("input.placeholder"), "Speaker 1");
+  assert.match(run("voiceFields(job, items).children.at(-1).text"), /Unreliable when several people talk over each other/);
   assert.equal(run("input.maxlength"), 60);
   await run('input.value = "<b>Zela</b>"; input.blur()');
   assert.equal(run("words()"), "<b>Zela</b>: Blue|You: Grey|<b>Zela</b>: Red");
